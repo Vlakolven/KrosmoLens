@@ -1,4 +1,4 @@
-﻿"""Verification suite for KrosmoLens parser, tailer, multi-language i18n, and Wakfu UI."""
+"""Verification suite for KrosmoLens parser, tailer, multi-language i18n, and Wakfu UI."""
 
 from __future__ import annotations
 
@@ -3398,6 +3398,291 @@ class TestWakfuParser(unittest.TestCase):
             finally:
                 app.processEvents()
                 win.close()
+
+
+    def test_audio_chimes_use_cached_file_async_playback(self) -> None:
+        from types import SimpleNamespace
+        from unittest import mock
+        import audio
+
+        calls: list[tuple[str, int]] = []
+        fake_ws = SimpleNamespace(
+            SND_FILENAME=0x20000,
+            SND_ASYNC=0x1,
+            SND_NODEFAULT=0x2,
+            SND_MEMORY=0x4,
+            PlaySound=lambda path, flags: calls.append((path, flags)),
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            with mock.patch.object(audio, "winsound", fake_ws), mock.patch.object(
+                audio.tempfile, "gettempdir", return_value=tmp_dir
+            ):
+                audio.play_alert_chime(0.25)
+                audio.play_alert_chime(0.25)
+                audio.play_state_expire_chime(0.22)
+                audio.play_vip_loot_chime(0.28)
+
+            self.assertEqual(len(calls), 4)
+            # Identical chime + volume reuses the exact same cached WAV file
+            self.assertEqual(calls[0][0], calls[1][0])
+            expected_flags = fake_ws.SND_FILENAME | fake_ws.SND_ASYNC | fake_ws.SND_NODEFAULT
+            for wav_path, flags in calls:
+                self.assertEqual(flags, expected_flags)
+                self.assertFalse(flags & fake_ws.SND_MEMORY)
+                p = Path(wav_path)
+                self.assertTrue(p.is_file())
+                self.assertTrue(p.read_bytes().startswith(b"RIFF"))
+
+    def test_config_atomic_save_corrupt_recovery_and_deepcopy(self) -> None:
+        import audio
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            cfg_path = Path(tmp_dir) / "config.json"
+            cfg1 = audio.load_config(cfg_path)
+            cfg1["builder_builds"]["slot_a"] = {"id": 99}
+            cfg1["theorycraft_calc"]["base_dmg"] = 123
+            self.assertEqual(audio.DEFAULT_CONFIG["builder_builds"], {})
+            self.assertEqual(audio.DEFAULT_CONFIG["theorycraft_calc"], {})
+
+            audio.save_config(cfg_path, cfg1)
+            self.assertFalse(cfg_path.with_suffix(".json.tmp").exists())
+            reloaded = audio.load_config(cfg_path)
+            self.assertEqual(reloaded["builder_builds"]["slot_a"]["id"], 99)
+
+            # Corrupt JSON falls back cleanly and saves a .corrupt backup
+            cfg_path.write_text("{corrupt_json", encoding="utf-8")
+            recovered = audio.load_config(cfg_path)
+            self.assertEqual(recovered["language"], audio.DEFAULT_CONFIG["language"])
+            self.assertTrue(cfg_path.with_suffix(".json.corrupt").is_file())
+
+    def test_narrator_voice_volume_and_priority_queue(self) -> None:
+        import array
+        import io
+        import threading
+        import wave
+        from types import SimpleNamespace
+        from unittest import mock
+        import narrator as _nar
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp = Path(tmp_dir)
+            # Generate 4 small distinct 16-bit mono WAV files
+            wavs: dict[str, Path] = {}
+            pcm_full = array.array("h", [16000, -16000] * 400).tobytes()
+            for name in ("first", "low", "mid", "crit", "crit2"):
+                p = tmp / f"{name}.wav"
+                with wave.open(str(p), "wb") as wf:
+                    wf.setnchannels(1)
+                    wf.setsampwidth(2)
+                    wf.setframerate(22050)
+                    wf.writeframes(pcm_full)
+                wavs[name] = p
+
+            # Volume scaling: 1.0 + none stays None; 0.25 scales amplitude down cleanly
+            self.assertIsNone(_nar.process_voice_wav_fx(wavs["first"], "none", volume=1.0))
+            quiet_bytes = _nar.process_voice_wav_fx(wavs["first"], "none", volume=0.25)
+            self.assertIsNotNone(quiet_bytes)
+            assert quiet_bytes is not None
+            with wave.open(io.BytesIO(quiet_bytes), "rb") as wf:
+                q_samples = array.array("h")
+                q_samples.frombytes(wf.readframes(wf.getnframes()))
+            peak = max(abs(s) for s in q_samples)
+            self.assertGreater(peak, 3000)
+            self.assertLess(peak, 5000)
+
+            # Queue ordering, bounded overflow drop, and mute at volume=0
+            played: list[str] = []
+            first_started = threading.Event()
+            release_first = threading.Event()
+
+            def fake_play(path_str: str, flags: int) -> None:
+                stem = Path(path_str).stem
+                played.append(stem)
+                if stem == "first":
+                    first_started.set()
+                    release_first.wait(timeout=2.0)
+
+            fake_ws = SimpleNamespace(
+                SND_FILENAME=0x20000,
+                SND_NODEFAULT=0x2,
+                PlaySound=fake_play,
+            )
+            with mock.patch.object(_nar, "winsound", fake_ws), mock.patch.object(
+                _nar.tempfile, "gettempdir", return_value=tmp_dir
+            ):
+                self.assertFalse(_nar.play_voice_wav(wavs["first"], volume=0.0))
+                self.assertTrue(_nar.play_voice_wav(wavs["first"], volume=1.0, priority=1))
+                self.assertTrue(first_started.wait(timeout=2.0))
+                # Enqueue 4 clips while "first" is playing -> cap=3 drops "low" (priority=2)
+                _nar.play_voice_wav(wavs["low"], volume=1.0, priority=2)
+                _nar.play_voice_wav(wavs["mid"], volume=1.0, priority=1)
+                _nar.play_voice_wav(wavs["crit"], volume=1.0, priority=0)
+                _nar.play_voice_wav(wavs["crit2"], volume=1.0, priority=0)
+                release_first.set()
+                self.assertTrue(_nar.wait_voice_queue_idle(timeout=2.0))
+
+            self.assertEqual(played, ["first", "crit", "crit2", "mid"])
+
+    def test_block2_wakfu_dir_single_instance_history_filters_build_code_charts_and_version(self) -> None:
+        import os
+        import time
+        from PyQt5.QtWidgets import QApplication
+        import art
+        import builder_ui
+        import krosmolens as kl
+        import parser as wakfu_parser
+        import wakfu_builder_data as wb
+
+        app = QApplication.instance() or QApplication([])
+
+        # 1. Wakfu folder discovery & set_wakfu_dir normalization
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "SteamWakfu"
+            jar = root / "contents" / "gui_jar" / "gui.jar"
+            jar.parent.mkdir(parents=True, exist_ok=True)
+            jar.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+            self.assertEqual(art._normalize_wakfu_contents(root), root / "contents")
+            self.assertEqual(art._normalize_wakfu_contents(jar), root / "contents")
+            self.assertIsNone(art._normalize_wakfu_contents(Path(tmp_dir) / "empty"))
+            prev_custom = art._CUSTOM_WAKFU_DIR
+            try:
+                self.assertEqual(art.set_wakfu_dir(root), root / "contents")
+                self.assertEqual(art.default_gui_jar_path(), jar)
+            finally:
+                art.set_wakfu_dir(prev_custom)
+
+        # 2. Single-instance guard IPC
+        srv_name = f"KrosmoLens.TestGuard.{os.getpid()}.{time.time_ns()}"
+        g1 = kl._SingleInstanceGuard(srv_name)
+        g2 = kl._SingleInstanceGuard(srv_name)
+        signaled: list[bool] = []
+        g1.set_callback(lambda: signaled.append(True))
+        try:
+            self.assertTrue(g1.try_acquire())
+            self.assertFalse(g2.try_acquire())
+            for _ in range(15):
+                app.processEvents()
+                if signaled:
+                    break
+                time.sleep(0.02)
+            self.assertTrue(signaled)
+        finally:
+            g2.close()
+            g1.close()
+
+        # 3. HistoryView search, outcome/tag filters & FightCompareDialog
+        st = wakfu_parser.WakfuState()
+        f1 = wakfu_parser.FightStats(number=1, damage_dealt=4000, damage_taken=500, turns=3, xp=1200, kamas=150, build_tag="Fuego")
+        f1.enemies.add("Jalató")
+        f1.turn_history = [
+            wakfu_parser.TurnStats(number=1, damage_dealt=1500, healing=200, damage_taken=100),
+            wakfu_parser.TurnStats(number=2, damage_dealt=2500, healing=0, damage_taken=400),
+        ]
+        f2 = wakfu_parser.FightStats(number=2, damage_dealt=9500, damage_taken=1200, turns=4, xp=3500, kamas=600, player_ko=True, build_tag="Agua")
+        f2.enemies.add("Abráknido")
+        st.fight_history.extend([f1, f2])
+
+        hv = kl.HistoryView()
+        hv.update_history(st, True, time.monotonic())
+        self.assertEqual(len(hv._card_frames), 2)
+        hv.search_edit.setText("abrák")
+        self.assertEqual(list(hv._card_frames.keys()), [1])
+        hv.search_edit.clear()
+        hv.outcome_combo.setCurrentIndex(hv.outcome_combo.findData("win"))
+        self.assertEqual(list(hv._card_frames.keys()), [0])
+        hv.outcome_combo.setCurrentIndex(hv.outcome_combo.findData("all"))
+        hv.tag_combo.setCurrentIndex(hv.tag_combo.findData("Agua"))
+        self.assertEqual(list(hv._card_frames.keys()), [1])
+        hv.tag_combo.setCurrentIndex(0)
+        hv.toggle_compare_pick(0)
+        self.assertFalse(hv.compare_btn.isEnabled())
+        hv.toggle_compare_pick(1)
+        self.assertTrue(hv.compare_btn.isEnabled())
+        cmp_dlg = hv.open_compare_dialog()
+        self.assertIsNotNone(cmp_dlg)
+        if cmp_dlg is not None:
+            cmp_dlg.close()
+
+        # 4. Shareable build code KRL1 round-trip & validation
+        snap = {
+            "level": 230,
+            "breed": 20,
+            "sex": 1,
+            "slots": {"HEAD": 1001, "BELT": 2002},
+            "enchants": {"HEAD": {"sockets": [{"color": 1, "shard_id": 10, "level": 9}], "sub_id": 555}},
+            "epic_sub": 777,
+            "relic_sub": 888,
+            "aptitudes": {"int_res": 10, "str_elem": 20},
+        }
+        code = wb.encode_build_code(snap, name="Ouginak Crit")
+        self.assertTrue(code.startswith("KRL1:"))
+        dec_name, dec_entry = wb.decode_build_code(code)
+        self.assertEqual(dec_name, "Ouginak Crit")
+        self.assertEqual(dec_entry["slots"], {"HEAD": 1001, "BELT": 2002})
+        self.assertEqual(dec_entry["epic_sub"], 777)
+        self.assertEqual(dec_entry["aptitudes"]["int_res"], 10)
+        with self.assertRaises(ValueError):
+            wb.decode_build_code("INVALID:abc")
+
+        with tempfile.TemporaryDirectory() as tmp_b:
+            bv = builder_ui.BuilderView(base_dir=Path(tmp_b))
+            self.assertTrue(bv.import_build_code(code))
+            self.assertEqual(bv._current_level, 230)
+            self.assertEqual(bv._current_slots.get("HEAD"), 1001)
+            re_code = bv.export_build_code(copy_clipboard=False)
+            self.assertTrue(re_code.startswith("KRL1:"))
+            self.assertFalse(bv.import_build_code("BROKEN"))
+            bv.close()
+
+        # 5. Native QPainter charts render cleanly in both modes
+        t_chart = kl._MiniMetricChart("turns")
+        t_chart.set_turn_series(f1)
+        self.assertTrue(t_chart.isVisibleTo(t_chart) or not t_chart.isHidden())
+        t_chart.resize(260, 88)
+        self.assertFalse(t_chart.grab().isNull())
+
+        s_chart = kl._MiniMetricChart("session")
+        s_chart.set_session_series([f1, f2])
+        self.assertFalse(s_chart.isHidden())
+        s_chart.resize(260, 88)
+        self.assertFalse(s_chart.grab().isNull())
+
+        # 6. Semver comparison & centralized APP_VERSION
+        self.assertTrue(kl._parse_semver("v1.2.0") > kl._parse_semver(kl.APP_VERSION))
+        self.assertFalse(kl._parse_semver(f"v{kl.APP_VERSION}") > kl._parse_semver(kl.APP_VERSION))
+
+    def test_art_jar_cache_idle_close_and_async_warmup(self) -> None:
+        import threading
+        import zipfile
+        import art
+
+        # 1. Temp jars are never left locked on Windows
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            zpath = Path(tmp_dir) / "mini.jar"
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("hello.txt", b"ok")
+            names = art._jar_namelist(zpath)
+            self.assertIn("hello.txt", names)
+            self.assertEqual(art._read_jar_entry(zpath, "hello.txt"), b"ok")
+            self.assertNotIn(str(zpath), art._JAR_HANDLES)
+
+        # 2. Real gui.jar (when present) caches namelist, closes cleanly, and warms asynchronously
+        jar = art.default_gui_jar_path()
+        if jar.is_file():
+            art.close_jar_caches(clear_names=True)
+            names = art._jar_namelist(jar)
+            self.assertGreater(len(names), 100)
+            self.assertIn(str(jar), art._JAR_HANDLES)
+            art.close_jar_caches()
+            self.assertEqual(len(art._JAR_HANDLES), 0)
+
+            done = threading.Event()
+            t = art.warmup_game_indices_async(on_ready=done.set)
+            self.assertIsNotNone(t)
+            self.assertTrue(done.wait(timeout=15.0))
+            self.assertTrue(len(art._LOADED_I18N_JARS) >= 1)
+            self.assertIsNotNone(art._BDATA_INDEX_KEY)
+            art.close_jar_caches()
 
 
 if __name__ == "__main__":

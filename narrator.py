@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import array
 import hashlib
 import html
 import io
@@ -9,6 +10,8 @@ import random
 import re
 import sys
 import tempfile
+import threading
+import time
 import unicodedata
 import wave
 from collections import OrderedDict, deque
@@ -1165,10 +1168,8 @@ VOICE_FX_PRESETS: tuple[tuple[str, str], ...] = (
 )
 VALID_VOICE_FX: frozenset[str] = frozenset(k for k, _ in VOICE_FX_PRESETS)
 
-_FX_WAV_CACHE: OrderedDict[tuple[str, int, str], bytes] = OrderedDict()
+_FX_WAV_CACHE: OrderedDict[tuple[str, int, str, int], bytes] = OrderedDict()
 _FX_CACHE_MAX = 48
-# Keep last async SND_MEMORY buffer referenced so GC never frees it while winsound plays.
-_ACTIVE_PLAY_BUFFER: bytes | None = None
 
 
 def _dsp_eq_channel(
@@ -1286,16 +1287,26 @@ def _dsp_apply_preset(samples: Any, sr: int, fx_preset: str) -> Any:
     return np.clip(out, -1.0, 1.0)
 
 
-def process_voice_wav_fx(path: Path, fx_preset: str) -> bytes | None:
-    """Return non-destructive in-memory 16-bit PCM WAV bytes with `fx_preset` applied (cached)."""
+def process_voice_wav_fx(
+    path: Path, fx_preset: str, volume: float = 1.0
+) -> bytes | None:
+    """Return non-destructive in-memory 16-bit PCM WAV bytes with `fx_preset` and `volume` applied (cached)."""
     fx = str(fx_preset or "none").strip().lower()
-    if fx not in VALID_VOICE_FX or fx == "none" or np is None or not path.is_file():
+    vol = max(0.0, min(1.0, float(volume)))
+    vol_pct = int(round(vol * 100))
+    if fx not in VALID_VOICE_FX or not path.is_file():
         return None
+    if fx == "none" and vol_pct >= 100:
+        return None
+    if fx != "none" and np is None:
+        if vol_pct >= 100:
+            return None
+        fx = "none"
     try:
         mtime = int(path.stat().st_mtime_ns)
     except OSError:
         return None
-    ckey = (str(path), mtime, fx)
+    ckey = (str(path), mtime, fx, vol_pct)
     cached = _FX_WAV_CACHE.get(ckey)
     if cached is not None:
         _FX_WAV_CACHE.move_to_end(ckey)
@@ -1309,10 +1320,24 @@ def process_voice_wav_fx(path: Path, fx_preset: str) -> bytes | None:
             if sw != 2 or nch not in (1, 2) or sr < 8000 or nframes <= 0:
                 return None
             raw = wf.readframes(nframes)
-        arr = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
-        samples = arr.reshape(-1, nch)
-        processed = _dsp_apply_preset(samples, sr, fx)
-        pcm16 = np.round(processed * 32767.0).astype("<i2").tobytes()
+        if np is not None:
+            arr = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+            samples = arr.reshape(-1, nch)
+            processed = _dsp_apply_preset(samples, sr, fx) if fx != "none" else samples
+            if vol_pct < 100:
+                processed = np.clip(processed * vol, -1.0, 1.0)
+            pcm16 = np.round(processed * 32767.0).astype("<i2").tobytes()
+        else:
+            pcm = array.array("h")
+            pcm.frombytes(raw)
+            if sys.byteorder != "little":
+                pcm.byteswap()
+            scaled = array.array(
+                "h", (max(-32767, min(32767, int(round(s * vol)))) for s in pcm)
+            )
+            if sys.byteorder != "little":
+                scaled.byteswap()
+            pcm16 = scaled.tobytes()
         buf = io.BytesIO()
         with wave.open(buf, "wb") as out_wf:
             out_wf.setnchannels(nch)
@@ -1328,33 +1353,112 @@ def process_voice_wav_fx(path: Path, fx_preset: str) -> bytes | None:
         return None
 
 
-def _fx_cache_file(path: Path, mtime: int, fx: str, fx_bytes: bytes) -> Path:
-    """Persist processed FX WAV to OS temp cache so winsound can play it with SND_FILENAME | SND_ASYNC."""
+def _fx_cache_file(
+    path: Path, mtime: int, fx: str, fx_bytes: bytes, vol_pct: int = 100
+) -> Path:
+    """Persist processed FX WAV to OS temp cache so winsound can play it with SND_FILENAME."""
     cache_dir = Path(tempfile.gettempdir()) / "krosmolens_voice_fx"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    digest = hashlib.sha1(f"{path}:{mtime}:{fx}".encode("utf-8", errors="ignore")).hexdigest()[:16]
-    out = cache_dir / f"{digest}_{fx}.wav"
+    digest = hashlib.sha1(
+        f"{path}:{mtime}:{fx}:{vol_pct}".encode("utf-8", errors="ignore")
+    ).hexdigest()[:16]
+    out = cache_dir / f"{digest}_{fx}_{vol_pct}.wav"
     if not out.is_file() or out.stat().st_size != len(fx_bytes):
-        out.write_bytes(fx_bytes)
+        tmp = out.with_suffix(".tmp")
+        tmp.write_bytes(fx_bytes)
+        tmp.replace(out)
     return out
 
 
-def play_voice_wav(path: Path | None, fx_preset: str = "none") -> bool:
-    """Play a local Option-A WAV clip asynchronously with optional non-destructive DSP FX."""
+class _VoicePlaybackQueue:
+    """Short prioritized playback queue so consecutive narrator clips do not cut each other off."""
+
+    _MAX_PENDING = 3
+    _MAX_AGE_S = 6.0
+
+    def __init__(self) -> None:
+        self._cond = threading.Condition()
+        self._pending: list[tuple[int, int, float, Path]] = []
+        self._seq = 0
+        self._playing = False
+        self._worker: threading.Thread | None = None
+
+    def enqueue(self, target: Path, priority: int = 1) -> None:
+        with self._cond:
+            self._seq += 1
+            self._pending.append((int(priority), self._seq, time.monotonic(), target))
+            while len(self._pending) > self._MAX_PENDING:
+                # Drop oldest clip from the lowest-importance tier first.
+                victim = max(self._pending, key=lambda item: (item[0], -item[1]))
+                self._pending.remove(victim)
+            self._pending.sort(key=lambda item: (item[0], item[1]))
+            if self._worker is None or not self._worker.is_alive():
+                self._worker = threading.Thread(
+                    target=self._run, name="KrosmoLensVoiceQueue", daemon=True
+                )
+                self._worker.start()
+            self._cond.notify()
+
+    def wait_idle(self, timeout: float = 2.0) -> bool:
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        with self._cond:
+            while self._playing or self._pending:
+                rem = deadline - time.monotonic()
+                if rem <= 0:
+                    return False
+                self._cond.wait(rem)
+            return True
+
+    def _run(self) -> None:
+        while True:
+            with self._cond:
+                while not self._pending:
+                    self._playing = False
+                    self._cond.notify_all()
+                    self._cond.wait()
+                _, _, enqueued_at, target = self._pending.pop(0)
+                if (time.monotonic() - enqueued_at) > self._MAX_AGE_S:
+                    continue
+                self._playing = True
+            try:
+                if winsound is not None and target.is_file():
+                    winsound.PlaySound(
+                        str(target),
+                        winsound.SND_FILENAME | winsound.SND_NODEFAULT,
+                    )
+            except Exception:
+                pass
+
+
+_VOICE_QUEUE = _VoicePlaybackQueue()
+
+
+def wait_voice_queue_idle(timeout: float = 2.0) -> bool:
+    """Wait until queued voice clips finish playing (useful for tests/shutdown)."""
+    return _VOICE_QUEUE.wait_idle(timeout=timeout)
+
+
+def play_voice_wav(
+    path: Path | None,
+    fx_preset: str = "none",
+    volume: float = 1.0,
+    priority: int = 1,
+) -> bool:
+    """Queue a local Option-A WAV clip asynchronously with optional DSP FX and master volume."""
     if path is None or winsound is None or not path.is_file():
+        return False
+    vol = max(0.0, min(1.0, float(volume)))
+    if vol <= 0.001:
         return False
     try:
         fx = str(fx_preset or "none").strip().lower()
+        vol_pct = int(round(vol * 100))
         target = path
-        if fx != "none":
-            fx_bytes = process_voice_wav_fx(path, fx)
-            if fx_bytes is not None:
-                mtime = int(path.stat().st_mtime_ns)
-                target = _fx_cache_file(path, mtime, fx, fx_bytes)
-        winsound.PlaySound(
-            str(target),
-            winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT,
-        )
+        fx_bytes = process_voice_wav_fx(path, fx, volume=vol)
+        if fx_bytes is not None:
+            mtime = int(path.stat().st_mtime_ns)
+            target = _fx_cache_file(path, mtime, fx, fx_bytes, vol_pct=vol_pct)
+        _VOICE_QUEUE.enqueue(target, priority=priority)
         return True
     except Exception:
         return False

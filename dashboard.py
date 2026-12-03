@@ -54,29 +54,17 @@ from i18n import (
     tr_element,
     tr_role,
 )
-from krosmolens import (
+from ui_common import (
+    APP_VERSION,
     ELEM_ICON_NAMES,
-    AlertsView,
-    FightDetailView,
-    GlobalSessionView,
-    HistoryView,
-    LootView,
-    PartyView,
-    SessionTabView,
-    SplitsView,
-    StatesView,
-    TimerStripWidget,
     _apply_game_icon,
     _bind_i18n,
     _clear_layout,
     _FitWidthScrollArea,
     _get_player_art_prefs,
     _HDR_BTN_QSS,
-    _HeroArtStage,
-    _make_segmented_pill_css,
     _MENU_QSS,
     _mini_pill,
-    _open_character_image_menu,
     _save_player_art_pref,
     _SCROLLBAR_QSS,
     _WakfuAnimatedStack,
@@ -89,6 +77,21 @@ from krosmolens import (
     get_official_legal_urls,
     localized_enemy_summary,
     open_external_url,
+)
+from krosmolens import (
+    AlertsView,
+    FightDetailView,
+    GlobalSessionView,
+    HistoryView,
+    LootView,
+    PartyView,
+    SessionTabView,
+    SplitsView,
+    StatesView,
+    TimerStripWidget,
+    _HeroArtStage,
+    _make_segmented_pill_css,
+    _open_character_image_menu,
 )
 
 if TYPE_CHECKING:
@@ -1020,6 +1023,8 @@ class DashboardWindow(QMainWindow):
                 ("tool_csv", "collect", self.main._export_csv),
                 ("btn_clear_history", "history", lambda: self.main._open_clear_history_dialog(self)),
                 ("tool_alerts_cfg", "bell", self.main._open_alert_config),
+                ("tool_wakfu_dir", "collect", lambda: self.main._pick_wakfu_dir(self)),
+                ("btn_check_updates", "flag", lambda: self.main.check_for_updates(self)),
             )
         ):
             ub = _bind_i18n(QPushButton(tr(lbl_key)), lbl_key)
@@ -1568,6 +1573,12 @@ class DashboardWindow(QMainWindow):
             "color: #8c939e; font-size: 9px; background: transparent; border: none;"
         )
         hl.addWidget(self.ip_footer_lbl, 1)
+
+        self.version_lbl = QLabel(f"v{APP_VERSION}")
+        self.version_lbl.setStyleSheet(
+            "color: #6f818c; font-size: 9px; font-weight: bold; background: transparent; border: none;"
+        )
+        hl.addWidget(self.version_lbl)
 
         link_css = (
             "QPushButton { background: transparent; color: #d9c796; border: none; "
@@ -2194,7 +2205,9 @@ class DashboardWindow(QMainWindow):
             rebuild=rebuild_lists,
             farm_goal=self.main.cfg.get("farm_goal"),
         )
-        self.session_view.update_session(ses, rebuild_lists, now_wall)
+        self.session_view.update_session(
+            ses, rebuild_lists, now_wall, fight_history=state.fight_history
+        )
         self.global_session_view.update_global(state, now_wall, rebuild=rebuild_lists)
         self.splits_view.update_splits(
             state,

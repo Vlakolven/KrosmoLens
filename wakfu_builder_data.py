@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import re
 import unicodedata
 import urllib.request
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -918,3 +920,110 @@ class BuilderCatalog:
             "eff_res_pct": eff_res_pct,
             "calc_export": calc_export,
         }
+
+
+_BUILD_CODE_PREFIX = "KRL1:"
+_VALID_SLOT_KEYS: frozenset[str] = frozenset(sk for sk, _ in ALL_SLOTS)
+
+
+def encode_build_code(build: dict[str, Any], name: str = "") -> str:
+    """Serialize a BuilderView build snapshot into a compact shareable `KRL1:...` code."""
+    payload = {
+        "v": 1,
+        "name": str(name or "").strip()[:32],
+        "level": max(1, min(245, int(build.get("level", 230)))),
+        "breed": max(0, int(build.get("breed", 0) or 0)),
+        "sex": build.get("sex") if build.get("sex") in (0, 1) else None,
+        "slots": {
+            str(k): int(v)
+            for k, v in (build.get("slots") or {}).items()
+            if str(k) in _VALID_SLOT_KEYS and int(v or 0) > 0
+        },
+        "enchants": {
+            str(k): {
+                "sockets": [
+                    {
+                        "color": max(0, min(4, int(s.get("color", 0) or 0))),
+                        "shard_id": int(s.get("shard_id", 0) or 0),
+                        "level": max(0, min(10, int(s.get("level", 0) or 0))),
+                    }
+                    for s in (v.get("sockets") or [])[:4]
+                    if isinstance(s, dict)
+                ],
+                "sub_id": max(0, int(v.get("sub_id", 0) or 0)),
+            }
+            for k, v in (build.get("enchants") or {}).items()
+            if str(k) in _VALID_SLOT_KEYS and isinstance(v, dict)
+        },
+        "epic_sub": int(build.get("epic_sub") or 0) or None,
+        "relic_sub": int(build.get("relic_sub") or 0) or None,
+        "aptitudes": {
+            str(k): max(0, int(v))
+            for k, v in (build.get("aptitudes") or {}).items()
+            if int(v or 0) > 0
+        },
+    }
+    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    comp = zlib.compress(raw, level=9)
+    b64 = base64.urlsafe_b64encode(comp).rstrip(b"=").decode("ascii")
+    return f"{_BUILD_CODE_PREFIX}{b64}"
+
+
+def decode_build_code(code: str) -> tuple[str, dict[str, Any]]:
+    """Decode and strictly validate a `KRL1:...` build code into `(name, snapshot_dict)`."""
+    clean = str(code or "").strip()
+    if not clean.startswith(_BUILD_CODE_PREFIX) or len(clean) > 16384:
+        raise ValueError("Invalid KrosmoLens build code prefix or length")
+    b64 = clean[len(_BUILD_CODE_PREFIX):]
+    pad = "=" * ((4 - len(b64) % 4) % 4)
+    try:
+        comp = base64.urlsafe_b64decode(b64 + pad)
+        decomp = zlib.decompressobj()
+        raw = decomp.decompress(comp, 65536)
+        if decomp.unconsumed_tail:
+            raise ValueError("Build code payload too large")
+        data = json.loads(raw.decode("utf-8"))
+    except Exception as exc:
+        raise ValueError("Malformed KrosmoLens build code") from exc
+    if not isinstance(data, dict) or data.get("v") != 1:
+        raise ValueError("Unsupported KrosmoLens build code version")
+
+    slots_in = data.get("slots") if isinstance(data.get("slots"), dict) else {}
+    ench_in = data.get("enchants") if isinstance(data.get("enchants"), dict) else {}
+    apt_in = data.get("aptitudes") if isinstance(data.get("aptitudes"), dict) else {}
+
+    entry: dict[str, Any] = {
+        "level": max(1, min(245, int(data.get("level", 230)))),
+        "breed": max(0, int(data.get("breed", 0) or 0)),
+        "sex": data.get("sex") if data.get("sex") in (0, 1) else None,
+        "slots": {
+            str(k): int(v)
+            for k, v in slots_in.items()
+            if str(k) in _VALID_SLOT_KEYS and int(v or 0) > 0
+        },
+        "enchants": {
+            str(k): {
+                "sockets": [
+                    {
+                        "color": max(0, min(4, int(s.get("color", 0) or 0))),
+                        "shard_id": int(s.get("shard_id", 0) or 0),
+                        "level": max(0, min(10, int(s.get("level", 0) or 0))),
+                    }
+                    for s in (v.get("sockets") or [])[:4]
+                    if isinstance(s, dict)
+                ],
+                "sub_id": max(0, int(v.get("sub_id", 0) or 0)),
+            }
+            for k, v in ench_in.items()
+            if str(k) in _VALID_SLOT_KEYS and isinstance(v, dict)
+        },
+        "epic_sub": int(data.get("epic_sub") or 0) or None,
+        "relic_sub": int(data.get("relic_sub") or 0) or None,
+        "aptitudes": {
+            str(k): max(0, int(v))
+            for k, v in apt_in.items()
+            if int(v or 0) > 0
+        },
+    }
+    name = str(data.get("name") or "").strip()[:32]
+    return name, entry

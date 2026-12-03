@@ -55,6 +55,8 @@ from wakfu_builder_data import (
     STAT_FILTER_KEYS,
     BuilderCatalog,
     aptitude_budgets,
+    decode_build_code,
+    encode_build_code,
     fetch_and_cache_catalog,
     load_cached_catalog,
     max_shard_level_for_item,
@@ -1353,7 +1355,7 @@ class BuilderView(QWidget):
         catalog_override: BuilderCatalog | None = None,
     ) -> None:
         super().__init__()
-        from krosmolens import _FitWidthScrollArea, _SCROLLBAR_QSS, _bind_i18n
+        from ui_common import _FitWidthScrollArea, _SCROLLBAR_QSS, _bind_i18n
 
         self._base_dir = Path(base_dir)
         self._on_save_builds = on_save_builds
@@ -1782,11 +1784,15 @@ class BuilderView(QWidget):
         )
         self.send_b_btn.clicked.connect(lambda: self._send_to_calc("b"))
         act_row.addWidget(self.send_b_btn, 1)
+        sfl.addLayout(act_row)
+
+        share_row = QHBoxLayout()
+        share_row.setSpacing(6)
 
         self.export_png_btn = self._bind_i18n(
             QPushButton(tr("bld_export_png")), "bld_export_png", tip_key="bld_export_png_tip"
         )
-        self.export_png_btn.setFixedHeight(27)
+        self.export_png_btn.setFixedHeight(26)
         self.export_png_btn.setCursor(Qt.PointingHandCursor)
         self.export_png_btn.setStyleSheet(
             "QPushButton { background: rgba(34, 86, 78, 230); color: #e4fff8; "
@@ -1794,15 +1800,33 @@ class BuilderView(QWidget):
             "QPushButton:hover { background: rgba(46, 112, 102, 245); border-color: #9bf5e6; }"
         )
         self.export_png_btn.clicked.connect(lambda: self.export_build_png())
-        act_row.addWidget(self.export_png_btn)
+        share_row.addWidget(self.export_png_btn, 1)
+
+        self.export_code_btn = self._bind_i18n(
+            QPushButton(tr("bld_copy_code")), "bld_copy_code", tip_key="bld_copy_code_tip"
+        )
+        self.export_code_btn.setFixedHeight(26)
+        self.export_code_btn.setCursor(Qt.PointingHandCursor)
+        self.export_code_btn.setStyleSheet(btn_css)
+        self.export_code_btn.clicked.connect(lambda: self.export_build_code())
+        share_row.addWidget(self.export_code_btn, 1)
+
+        self.import_code_btn = self._bind_i18n(
+            QPushButton(tr("bld_import_code")), "bld_import_code", tip_key="bld_import_code_tip"
+        )
+        self.import_code_btn.setFixedHeight(26)
+        self.import_code_btn.setCursor(Qt.PointingHandCursor)
+        self.import_code_btn.setStyleSheet(btn_css)
+        self.import_code_btn.clicked.connect(lambda: self.import_build_code())
+        share_row.addWidget(self.import_code_btn, 1)
 
         self.clear_all_btn = self._bind_i18n(QPushButton(tr("bld_clear_all")), "bld_clear_all")
-        self.clear_all_btn.setFixedHeight(27)
+        self.clear_all_btn.setFixedHeight(26)
         self.clear_all_btn.setCursor(Qt.PointingHandCursor)
         self.clear_all_btn.setStyleSheet(btn_css)
         self.clear_all_btn.clicked.connect(self._clear_all_slots)
-        act_row.addWidget(self.clear_all_btn)
-        sfl.addLayout(act_row)
+        share_row.addWidget(self.clear_all_btn)
+        sfl.addLayout(share_row)
 
         split.addWidget(stats_frame)
         split.setSizes([415, 495])
@@ -2301,6 +2325,90 @@ class BuilderView(QWidget):
         pm.save(str(dest), "PNG")
         self.notice_lbl.setText(tr("bld_png_copied_saved", name=dest.name))
         return dest
+
+    def export_build_code(self, copy_clipboard: bool = True) -> str:
+        """Encode the active build snapshot as a compact `KRL1:...` string and copy it."""
+        name = self.preset_combo.currentText().strip() or self._active_build_name
+        code = encode_build_code(self._current_preset_snapshot(), name=name)
+        if copy_clipboard:
+            cb = QApplication.clipboard()
+            if cb is not None:
+                cb.setText(code)
+            self.notice_lbl.setText(tr("bld_code_copied"))
+        return code
+
+    def import_build_code(self, raw_code: str | None = None) -> bool:
+        """Decode a `KRL1:...` build code (prompting via WakfuDialog when `raw_code` is None)."""
+        code = raw_code
+        if code is None:
+            dlg = WakfuDialog(
+                self,
+                title=tr("bld_import_code"),
+                icon_name="book",
+            )
+            dlg.setMinimumSize(420, 140)
+            lbl = QLabel(tr("bld_import_prompt"))
+            lbl.setWordWrap(True)
+            lbl.setStyleSheet("color: #dbe5e8; font-size: 10px; background: transparent; border: none;")
+            dlg.body_layout.addWidget(lbl)
+            inp = QLineEdit()
+            inp.setPlaceholderText("KRL1:...")
+            inp.setStyleSheet(
+                "QLineEdit { background: #151b21; color: #f3ede0; border: 1px solid #3c5460; "
+                "border-radius: 4px; padding: 5px 8px; font-size: 10px; }"
+            )
+            cb = QApplication.clipboard()
+            if cb is not None:
+                clip = (cb.text() or "").strip()
+                if clip.startswith("KRL1:"):
+                    inp.setText(clip)
+                    inp.selectAll()
+            dlg.body_layout.addWidget(inp)
+            row = QHBoxLayout()
+            row.addStretch(1)
+            cancel_b = QPushButton(tr("btn_cancel"))
+            ok_b = QPushButton(tr("bld_import_code"))
+            for b, sty in (
+                (
+                    cancel_b,
+                    "QPushButton { background: #232a31; color: #c7d5da; border: 1px solid #41505a; "
+                    "border-radius: 4px; padding: 4px 12px; font-size: 10px; font-weight: bold; }",
+                ),
+                (
+                    ok_b,
+                    "QPushButton { background: rgba(34, 86, 78, 230); color: #e4fff8; border: 1px solid #5cc4b4; "
+                    "border-radius: 4px; padding: 4px 12px; font-size: 10px; font-weight: bold; }",
+                ),
+            ):
+                b.setCursor(Qt.PointingHandCursor)
+                b.setStyleSheet(sty)
+            cancel_b.clicked.connect(dlg.reject)
+            ok_b.clicked.connect(dlg.accept)
+            row.addWidget(cancel_b)
+            row.addWidget(ok_b)
+            dlg.body_layout.addLayout(row)
+            if dlg.exec_() != QDialog.Accepted:
+                return False
+            code = inp.text()
+
+        try:
+            name, entry = decode_build_code(code or "")
+        except ValueError:
+            self.notice_lbl.setText(tr("bld_code_invalid"))
+            return False
+
+        if self.catalog is not None:
+            entry["slots"] = {
+                sk: iid for sk, iid in entry["slots"].items() if iid in self.catalog.items_by_id
+            }
+        target_name = name or f"Imported Nv.{entry['level']}"
+        self._load_preset_dict(target_name, entry)
+        self._builds[target_name] = self._current_preset_snapshot()
+        self._sync_preset_combo()
+        self._persist_builds()
+        self._refresh_builder()
+        self.notice_lbl.setText(tr("bld_code_imported", name=target_name))
+        return True
 
 
 def _aptitude_compact_summary(aptitudes: dict[str, int]) -> list[tuple[str, str]]:

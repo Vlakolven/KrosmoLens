@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import atexit
 import base64
 import ctypes
 import io
+import json
 import os
 import struct
 import subprocess
 import sys
+import tempfile
+import threading
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from PIL import Image
 from PyQt5.QtCore import QPoint, QRectF, Qt
@@ -298,9 +302,138 @@ _DOFUS_MAP: dict[str, tuple[str, str, str]] = {
 }
 
 
+_CUSTOM_WAKFU_DIR: Path | None = None
+_AUTO_WAKFU_CONTENTS_CACHE: Path | None = None
+
+
+def _normalize_wakfu_contents(candidate: Path | None) -> Path | None:
+    """Resolve a user or auto-detected Wakfu path to its `contents` directory containing `gui_jar/gui.jar`."""
+    if candidate is None:
+        return None
+    try:
+        p = Path(candidate).expanduser()
+    except Exception:
+        return None
+    probes = (
+        p.parent.parent if p.name.lower() == "gui.jar" else p,
+        p.parent if p.name.lower() == "gui_jar" else p,
+        p,
+        p / "contents",
+        p / "game" / "contents",
+        p / "Wakfu" / "contents",
+    )
+    seen: set[str] = set()
+    for probe in probes:
+        key = str(probe).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            if (probe / "gui_jar" / "gui.jar").is_file():
+                return probe
+        except OSError:
+            continue
+    return None
+
+
+def _zaap_candidate_dirs() -> list[Path]:
+    """Read Ankama Launcher (Zaap) local settings read-only to discover custom Wakfu install folders."""
+    out: list[Path] = []
+    appdata = os.environ.get("APPDATA", "")
+    if not appdata:
+        return out
+    zaap_dir = Path(appdata) / "zaap"
+    for rel in ("settings", "repositories/production/wakfu/main/release.json"):
+        cfg_file = zaap_dir / rel
+        if not cfg_file.is_file():
+            continue
+        try:
+            raw = json.loads(cfg_file.read_text(encoding="utf-8", errors="ignore"))
+        except Exception:
+            continue
+        stack: list[Any] = [raw]
+        while stack:
+            node = stack.pop()
+            if isinstance(node, dict):
+                stack.extend(node.values())
+            elif isinstance(node, list):
+                stack.extend(node)
+            elif isinstance(node, str) and "wakfu" in node.lower() and (":\\" in node or node.startswith("/")):
+                out.append(Path(node))
+    return out
+
+
+def discover_wakfu_contents_dir(custom_dir: str | Path | None = None) -> Path:
+    """Locate Wakfu's `contents` directory (custom > Ankama default > Zaap > Steam/common drives)."""
+    if custom_dir is not None and str(custom_dir).strip():
+        norm = _normalize_wakfu_contents(Path(str(custom_dir).strip()))
+        if norm is not None:
+            return norm
+    if _CUSTOM_WAKFU_DIR is not None:
+        return _CUSTOM_WAKFU_DIR
+
+    global _AUTO_WAKFU_CONTENTS_CACHE
+    if _AUTO_WAKFU_CONTENTS_CACHE is not None and (
+        _AUTO_WAKFU_CONTENTS_CACHE / "gui_jar" / "gui.jar"
+    ).is_file():
+        return _AUTO_WAKFU_CONTENTS_CACHE
+
+    default_contents = Path(os.path.expandvars(r"%LOCALAPPDATA%\Ankama\Wakfu\contents"))
+    candidates: list[Path] = [default_contents]
+    candidates.extend(_zaap_candidate_dirs())
+    pf86 = os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")
+    pf64 = os.environ.get("PROGRAMFILES", r"C:\Program Files")
+    candidates.extend(
+        [
+            Path(pf86) / "Steam" / "steamapps" / "common" / "Wakfu",
+            Path(pf64) / "Steam" / "steamapps" / "common" / "Wakfu",
+            Path(os.path.expandvars(r"%LOCALAPPDATA%\Ankama\zaap\wakfu")),
+        ]
+    )
+    for drive in ("C:", "D:", "E:", "F:"):
+        candidates.extend(
+            [
+                Path(f"{drive}\\Ankama\\Wakfu"),
+                Path(f"{drive}\\Games\\Wakfu"),
+                Path(f"{drive}\\SteamLibrary\\steamapps\\common\\Wakfu"),
+                Path(f"{drive}\\Steam\\steamapps\\common\\Wakfu"),
+            ]
+        )
+
+    for cand in candidates:
+        norm = _normalize_wakfu_contents(cand)
+        if norm is not None:
+            _AUTO_WAKFU_CONTENTS_CACHE = norm
+            return norm
+    return default_contents
+
+
+def set_wakfu_dir(path: str | Path | None) -> Path | None:
+    """Set (or clear) a custom Wakfu install folder and reset art caches if it changed."""
+    global _CUSTOM_WAKFU_DIR, _AUTO_WAKFU_CONTENTS_CACHE, _I18N_INDEX_KEY, _BDATA_INDEX_KEY
+    new_dir: Path | None = None
+    if path is not None and str(path).strip():
+        new_dir = _normalize_wakfu_contents(Path(str(path).strip()))
+    if new_dir == _CUSTOM_WAKFU_DIR:
+        return _CUSTOM_WAKFU_DIR
+    with _INDEX_LOCK:
+        _CUSTOM_WAKFU_DIR = new_dir
+        _AUTO_WAKFU_CONTENTS_CACHE = None
+        _I18N_INDEX_KEY = None
+        _BDATA_INDEX_KEY = None
+        _LOADED_I18N_JARS.clear()
+        _GUI_ICON_IDS_CACHE.clear()
+        _ART_CACHE.clear()
+        _QPIXMAP_CACHE.clear()
+        _TEXTURE_QPIXMAP_CACHE.clear()
+        _DATA_URI_CACHE.clear()
+        close_jar_caches(clear_names=True)
+    return _CUSTOM_WAKFU_DIR
+
+
 def default_gui_jar_path() -> Path:
-    """Return the default Ankama Wakfu gui.jar path on Windows."""
-    return Path(os.path.expandvars(r"%LOCALAPPDATA%\Ankama\Wakfu\contents\gui_jar\gui.jar"))
+    """Return Wakfu's gui.jar path (custom > auto-detected Ankama/Zaap/Steam > Windows default)."""
+    return discover_wakfu_contents_dir() / "gui_jar" / "gui.jar"
 
 
 def default_i18n_jar_path(lang: str | None = None) -> Path:
@@ -341,15 +474,141 @@ def breed_name(breed_id: int | None, lang: str | None = None) -> str:
     return BREED_NAMES.get(breed_id, i18n.tr("class_fallback_title", name=f"#{breed_id}"))
 
 
+_JAR_LOCK = threading.RLock()
+_INDEX_LOCK = threading.RLock()
+_JAR_HANDLES: dict[str, tuple[int, zipfile.ZipFile]] = {}
+_JAR_NAMES_CACHE: dict[tuple[str, int], frozenset[str]] = {}
+_JAR_IDLE_TIMER: threading.Timer | None = None
+_JAR_IDLE_CLOSE_S = 4.0
+_JAR_MAX_OPEN = 6
+
+
+def _is_temp_path(p: Path) -> bool:
+    try:
+        return str(p.resolve()).lower().startswith(str(Path(tempfile.gettempdir()).resolve()).lower())
+    except OSError:
+        return False
+
+
+def close_jar_caches(clear_names: bool = False) -> None:
+    """Close any cached read-only ZipFile handles so Wakfu updates never hit file locks."""
+    global _JAR_IDLE_TIMER
+    with _JAR_LOCK:
+        if _JAR_IDLE_TIMER is not None:
+            _JAR_IDLE_TIMER.cancel()
+            _JAR_IDLE_TIMER = None
+        for _mtime, zf in _JAR_HANDLES.values():
+            try:
+                zf.close()
+            except Exception:
+                pass
+        _JAR_HANDLES.clear()
+        if clear_names:
+            _JAR_NAMES_CACHE.clear()
+
+
+atexit.register(close_jar_caches)
+
+
+def _schedule_jar_idle_close() -> None:
+    global _JAR_IDLE_TIMER
+    if _JAR_IDLE_TIMER is not None:
+        _JAR_IDLE_TIMER.cancel()
+    t = threading.Timer(_JAR_IDLE_CLOSE_S, close_jar_caches)
+    t.daemon = True
+    t.start()
+    _JAR_IDLE_TIMER = t
+
+
+def _get_open_jar(jar: Path) -> tuple[zipfile.ZipFile, int, bool] | None:
+    """Return `(ZipFile, mtime_ns, close_after)` reusing cached handles for non-temp jars."""
+    try:
+        mtime = int(jar.stat().st_mtime_ns)
+    except OSError:
+        return None
+    if _is_temp_path(jar):
+        return zipfile.ZipFile(jar, "r"), mtime, True
+    key = str(jar)
+    cur = _JAR_HANDLES.get(key)
+    if cur is not None:
+        cur_mtime, cur_zf = cur
+        if cur_mtime == mtime and cur_zf.fp is not None:
+            _schedule_jar_idle_close()
+            return cur_zf, mtime, False
+        try:
+            cur_zf.close()
+        except Exception:
+            pass
+        _JAR_HANDLES.pop(key, None)
+    if len(_JAR_HANDLES) >= _JAR_MAX_OPEN:
+        old_key, (_old_m, old_zf) = next(iter(_JAR_HANDLES.items()))
+        _JAR_HANDLES.pop(old_key, None)
+        try:
+            old_zf.close()
+        except Exception:
+            pass
+    zf = zipfile.ZipFile(jar, "r")
+    _JAR_HANDLES[key] = (mtime, zf)
+    _schedule_jar_idle_close()
+    return zf, mtime, False
+
+
+def _jar_namelist(jar: Path) -> frozenset[str]:
+    """Return cached frozenset of archive entry names for `jar` (validated by mtime)."""
+    if not jar.is_file():
+        return frozenset()
+    try:
+        mtime = int(jar.stat().st_mtime_ns)
+    except OSError:
+        return frozenset()
+    nkey = (str(jar), mtime)
+    with _JAR_LOCK:
+        cached = _JAR_NAMES_CACHE.get(nkey)
+        if cached is not None:
+            return cached
+        res = _get_open_jar(jar)
+        if res is None:
+            return frozenset()
+        zf, _m, close_after = res
+        try:
+            names = frozenset(zf.namelist())
+        except Exception:
+            names = frozenset()
+        finally:
+            if close_after:
+                zf.close()
+        if not close_after:
+            _JAR_NAMES_CACHE[nkey] = names
+        return names
+
+
+def _read_jar_entry(jar: Path, entry: str) -> bytes | None:
+    """Read raw bytes of a single archive entry using the idle-closing ZipFile cache."""
+    if not jar.is_file():
+        return None
+    with _JAR_LOCK:
+        res = _get_open_jar(jar)
+        if res is None:
+            return None
+        zf, _m, close_after = res
+        try:
+            return zf.read(entry)
+        except Exception:
+            return None
+        finally:
+            if close_after:
+                zf.close()
+
+
 def _read_jar_image(jar: Path, candidates: tuple[str, ...]) -> Image.Image | None:
     if not jar.is_file():
         return None
     try:
-        with zipfile.ZipFile(jar, "r") as zf:
-            names = set(zf.namelist())
-            for entry in candidates:
-                if entry in names:
-                    raw = zf.read(entry)
+        names = _jar_namelist(jar)
+        for entry in candidates:
+            if entry in names:
+                raw = _read_jar_entry(jar, entry)
+                if raw is not None:
                     return Image.open(io.BytesIO(raw)).convert("RGBA")
     except Exception:
         return None
@@ -521,35 +780,37 @@ def _ensure_i18n_index(gui_jar: Path, i18n_jar: Path) -> None:
     pair_key = (str(gui_jar), str(i18n_jar))
     if pair_key in _LOADED_I18N_JARS:
         return
-    if _I18N_INDEX_KEY is not None and _I18N_INDEX_KEY[0] != str(gui_jar):
-        _LOADED_I18N_JARS.clear()
-        _SPELL_NAME_TO_ID = {}
-        _SPELL_NAME_TO_SID = {}
-        _SPELL_ID_TO_NAME = {}
-        _SPELL_ID_TO_DESC = {}
-        _SPELL_NAME_TO_DESC = {}
-        _SPELL_NAME_TO_DESC_CANDIDATES = {}
-        _STATE_NAME_TO_ID = {}
-        _STATE_ID_TO_NAME = {}
-        _STATE_ID_TO_DESC = {}
-        _STATE_NAME_TO_DESC = {}
-        _MONSTER_NAME_TO_ID = {}
-        _MONSTER_ID_TO_NAME = {}
-        _ITEM_NAME_TO_IDS = {}
-        _ITEM_ID_TO_NAME = {}
-        _BREED_NAMES_BY_LANG = {}
-        _BREED_TITLES_BY_LANG = {}
-        _BREED_DESCS_BY_LANG = {}
-    _I18N_INDEX_KEY = pair_key
-    _LOADED_I18N_JARS.add(pair_key)
-    if not gui_jar.is_file() or not i18n_jar.is_file():
-        return
-    lang_code = _jar_lang_code(i18n_jar)
-    try:
-        g_key = str(gui_jar)
-        if g_key not in _GUI_ICON_IDS_CACHE:
-            with zipfile.ZipFile(gui_jar, "r") as z_gui:
-                names = z_gui.namelist()
+    with _INDEX_LOCK:
+        if pair_key in _LOADED_I18N_JARS:
+            return
+        if _I18N_INDEX_KEY is not None and _I18N_INDEX_KEY[0] != str(gui_jar):
+            _LOADED_I18N_JARS.clear()
+            _SPELL_NAME_TO_ID = {}
+            _SPELL_NAME_TO_SID = {}
+            _SPELL_ID_TO_NAME = {}
+            _SPELL_ID_TO_DESC = {}
+            _SPELL_NAME_TO_DESC = {}
+            _SPELL_NAME_TO_DESC_CANDIDATES = {}
+            _STATE_NAME_TO_ID = {}
+            _STATE_ID_TO_NAME = {}
+            _STATE_ID_TO_DESC = {}
+            _STATE_NAME_TO_DESC = {}
+            _MONSTER_NAME_TO_ID = {}
+            _MONSTER_ID_TO_NAME = {}
+            _ITEM_NAME_TO_IDS = {}
+            _ITEM_ID_TO_NAME = {}
+            _BREED_NAMES_BY_LANG = {}
+            _BREED_TITLES_BY_LANG = {}
+            _BREED_DESCS_BY_LANG = {}
+        _I18N_INDEX_KEY = pair_key
+        if not gui_jar.is_file() or not i18n_jar.is_file():
+            _LOADED_I18N_JARS.add(pair_key)
+            return
+        lang_code = _jar_lang_code(i18n_jar)
+        try:
+            g_key = str(gui_jar)
+            if g_key not in _GUI_ICON_IDS_CACHE:
+                names = _jar_namelist(gui_jar)
                 spell_ids = {
                     n[16:-4]
                     for n in names
@@ -560,143 +821,152 @@ def _ensure_i18n_index(gui_jar: Path, i18n_jar: Path) -> None:
                     for n in names
                     if n.startswith("icons/states/") and n.endswith(".tga")
                 }
-            _GUI_ICON_IDS_CACHE[g_key] = (spell_ids, state_ids)
-        spell_icon_ids, state_icon_ids = _GUI_ICON_IDS_CACHE[g_key]
+                _GUI_ICON_IDS_CACHE[g_key] = (spell_ids, state_ids)
+            spell_icon_ids, state_icon_ids = _GUI_ICON_IDS_CACHE[g_key]
 
-        with zipfile.ZipFile(i18n_jar, "r") as z_i18n:
-            z_names = z_i18n.namelist()
-            preferred = f"texts_{lang_code}.properties"
-            prop_name = (
-                preferred
-                if preferred in z_names
-                else next(
-                    (
-                        n
-                        for n in z_names
-                        if n.startswith("texts_")
-                        and n.endswith(".properties")
-                        and "cleaned" not in n
-                    ),
-                    None,
+            with zipfile.ZipFile(i18n_jar, "r") as z_i18n:
+                z_names = z_i18n.namelist()
+                preferred = f"texts_{lang_code}.properties"
+                prop_name = (
+                    preferred
+                    if preferred in z_names
+                    else next(
+                        (
+                            n
+                            for n in z_names
+                            if n.startswith("texts_")
+                            and n.endswith(".properties")
+                            and "cleaned" not in n
+                        ),
+                        None,
+                    )
                 )
-            )
-            if prop_name is None:
-                return
-            raw = z_i18n.read(prop_name).decode("utf-8", errors="replace")
+                if prop_name is None:
+                    _LOADED_I18N_JARS.add(pair_key)
+                    return
+                raw = z_i18n.read(prop_name).decode("utf-8", errors="replace")
 
-        state_pairs: list[tuple[str, str]] = []
-        state_descs: dict[str, str] = {}
-        spell_names: dict[str, str] = {}
-        spell_descs: dict[str, str] = {}
-        b_names = _BREED_NAMES_BY_LANG.setdefault(lang_code, {})
-        b_titles = _BREED_TITLES_BY_LANG.setdefault(lang_code, {})
-        b_descs = _BREED_DESCS_BY_LANG.setdefault(lang_code, {})
-        lang_state_desc = _STATE_NAME_TO_DESC.setdefault(lang_code, {})
-        lang_spell_desc = _SPELL_NAME_TO_DESC.setdefault(lang_code, {})
-        lang_spell_desc_cands = _SPELL_NAME_TO_DESC_CANDIDATES.setdefault(lang_code, {})
-        lang_spell_id_desc = _SPELL_ID_TO_DESC.setdefault(lang_code, {})
-        lang_state_id_name = _STATE_ID_TO_NAME.setdefault(lang_code, {})
-        lang_state_id_desc = _STATE_ID_TO_DESC.setdefault(lang_code, {})
-        lang_monster_id_name = _MONSTER_ID_TO_NAME.setdefault(lang_code, {})
-        lang_item_id_name = _ITEM_ID_TO_NAME.setdefault(lang_code, {})
+            _index_i18n_properties(raw, lang_code, spell_icon_ids, state_icon_ids)
+        except Exception:
+            pass
+        _LOADED_I18N_JARS.add(pair_key)
 
-        for ln in raw.splitlines():
-            if ln.startswith("content.3."):
-                eq = ln.find("=")
-                if eq > 10:
-                    sid = ln[10:eq]
-                    raw_name = ln[eq + 1 :].strip()
-                    sname = raw_name.lower()
-                    if sname:
-                        spell_names[sid] = sname
-                        _SPELL_ID_TO_NAME.setdefault(lang_code, {}).setdefault(sid, raw_name)
-                        _SPELL_NAME_TO_SID.setdefault(sname, sid)
-                        if sid in spell_icon_ids:
-                            _SPELL_NAME_TO_ID.setdefault(sname, sid)
-            elif ln.startswith("content.4."):
-                eq = ln.find("=")
-                if eq > 10:
-                    sid = ln[10:eq]
-                    sdesc = ln[eq + 1 :].strip().replace("\\n", " ")
-                    if sdesc:
-                        spell_descs[sid] = sdesc
-                        lang_spell_id_desc.setdefault(sid, sdesc)
-            elif ln.startswith("content.7."):
-                eq = ln.find("=")
-                if eq > 10:
-                    mid = ln[10:eq]
-                    if mid.isdigit():
-                        raw_mname = ln[eq + 1 :].strip()
-                        mname = raw_mname.lower()
-                        if mname:
-                            mid_i = int(mid)
-                            _MONSTER_NAME_TO_ID.setdefault(mname, mid_i)
-                            lang_monster_id_name.setdefault(mid_i, raw_mname)
-            elif ln.startswith("content.8."):
-                eq = ln.find("=")
-                if eq > 10:
-                    sid = ln[10:eq]
-                    raw_st = ln[eq + 1 :].strip()
-                    st_name = raw_st.lower()
-                    if st_name:
-                        state_pairs.append((sid, st_name))
-                        lang_state_id_name.setdefault(sid, raw_st)
-            elif ln.startswith("content.9."):
-                eq = ln.find("=")
-                if eq > 10:
-                    sid = ln[10:eq]
-                    desc = ln[eq + 1 :].strip()
-                    if desc:
-                        state_descs[sid] = desc
-                        lang_state_id_desc.setdefault(sid, desc)
-            elif ln.startswith("content.15."):
-                eq = ln.find("=")
-                if eq > 11:
-                    iid = ln[11:eq]
-                    if iid.isdigit():
-                        raw_iname = ln[eq + 1 :].strip()
-                        iname = raw_iname.lower()
-                        if iname:
-                            iid_i = int(iid)
-                            _ITEM_NAME_TO_IDS.setdefault(iname, []).append(iid_i)
-                            lang_item_id_name.setdefault(iid_i, raw_iname)
-            elif ln.startswith("breed."):
-                eq = ln.find("=")
-                if eq > 6:
-                    bid_s = ln[6:eq]
-                    if bid_s.isdigit():
-                        b_names[int(bid_s)] = ln[eq + 1 :].strip()
-            elif ln.startswith("breedLongName."):
-                eq = ln.find("=")
-                if eq > 14:
-                    bid_s = ln[14:eq]
-                    if bid_s.isdigit():
-                        b_titles[int(bid_s)] = ln[eq + 1 :].strip()
-            elif ln.startswith("breedLongDesc."):
-                eq = ln.find("=")
-                if eq > 14:
-                    bid_s = ln[14:eq]
-                    if bid_s.isdigit():
-                        b_descs[int(bid_s)] = ln[eq + 1 :].strip().replace("\\n", " ")
 
-        for sid, st_name in state_pairs:
-            if sid in state_icon_ids and _STATE_NAME_TO_ID.get(st_name) not in state_icon_ids:
-                _STATE_NAME_TO_ID[st_name] = sid
-            elif st_name not in _STATE_NAME_TO_ID:
-                _STATE_NAME_TO_ID[st_name] = sid
-            if st_name not in lang_state_desc and sid in state_descs:
-                lang_state_desc[st_name] = state_descs[sid]
-        for sid, sname in spell_names.items():
-            sdesc = spell_descs.get(sid)
-            if not sdesc:
-                continue
-            if sname not in lang_spell_desc:
-                lang_spell_desc[sname] = sdesc
-            cands = lang_spell_desc_cands.setdefault(sname, [])
-            if all(csid != sid for csid, _cd in cands):
-                cands.append((sid, sdesc))
-    except Exception:
-        pass
+def _index_i18n_properties(
+    raw: str, lang_code: str, spell_icon_ids: set[str], state_icon_ids: set[str]
+) -> None:
+    """Populate spell/state/monster/item/breed lookup tables from a decoded properties file."""
+    state_pairs: list[tuple[str, str]] = []
+    state_descs: dict[str, str] = {}
+    spell_names: dict[str, str] = {}
+    spell_descs: dict[str, str] = {}
+    b_names = _BREED_NAMES_BY_LANG.setdefault(lang_code, {})
+    b_titles = _BREED_TITLES_BY_LANG.setdefault(lang_code, {})
+    b_descs = _BREED_DESCS_BY_LANG.setdefault(lang_code, {})
+    lang_state_desc = _STATE_NAME_TO_DESC.setdefault(lang_code, {})
+    lang_spell_desc = _SPELL_NAME_TO_DESC.setdefault(lang_code, {})
+    lang_spell_desc_cands = _SPELL_NAME_TO_DESC_CANDIDATES.setdefault(lang_code, {})
+    lang_spell_id_desc = _SPELL_ID_TO_DESC.setdefault(lang_code, {})
+    lang_state_id_name = _STATE_ID_TO_NAME.setdefault(lang_code, {})
+    lang_state_id_desc = _STATE_ID_TO_DESC.setdefault(lang_code, {})
+    lang_monster_id_name = _MONSTER_ID_TO_NAME.setdefault(lang_code, {})
+    lang_item_id_name = _ITEM_ID_TO_NAME.setdefault(lang_code, {})
+
+    for ln in raw.splitlines():
+        if ln.startswith("content.3."):
+            eq = ln.find("=")
+            if eq > 10:
+                sid = ln[10:eq]
+                raw_name = ln[eq + 1 :].strip()
+                sname = raw_name.lower()
+                if sname:
+                    spell_names[sid] = sname
+                    _SPELL_ID_TO_NAME.setdefault(lang_code, {}).setdefault(sid, raw_name)
+                    _SPELL_NAME_TO_SID.setdefault(sname, sid)
+                    if sid in spell_icon_ids:
+                        _SPELL_NAME_TO_ID.setdefault(sname, sid)
+        elif ln.startswith("content.4."):
+            eq = ln.find("=")
+            if eq > 10:
+                sid = ln[10:eq]
+                sdesc = ln[eq + 1 :].strip().replace("\\n", " ")
+                if sdesc:
+                    spell_descs[sid] = sdesc
+                    lang_spell_id_desc.setdefault(sid, sdesc)
+        elif ln.startswith("content.7."):
+            eq = ln.find("=")
+            if eq > 10:
+                mid = ln[10:eq]
+                if mid.isdigit():
+                    raw_mname = ln[eq + 1 :].strip()
+                    mname = raw_mname.lower()
+                    if mname:
+                        mid_i = int(mid)
+                        _MONSTER_NAME_TO_ID.setdefault(mname, mid_i)
+                        lang_monster_id_name.setdefault(mid_i, raw_mname)
+        elif ln.startswith("content.8."):
+            eq = ln.find("=")
+            if eq > 10:
+                sid = ln[10:eq]
+                raw_st = ln[eq + 1 :].strip()
+                st_name = raw_st.lower()
+                if st_name:
+                    state_pairs.append((sid, st_name))
+                    lang_state_id_name.setdefault(sid, raw_st)
+        elif ln.startswith("content.9."):
+            eq = ln.find("=")
+            if eq > 10:
+                sid = ln[10:eq]
+                desc = ln[eq + 1 :].strip()
+                if desc:
+                    state_descs[sid] = desc
+                    lang_state_id_desc.setdefault(sid, desc)
+        elif ln.startswith("content.15."):
+            eq = ln.find("=")
+            if eq > 11:
+                iid = ln[11:eq]
+                if iid.isdigit():
+                    raw_iname = ln[eq + 1 :].strip()
+                    iname = raw_iname.lower()
+                    if iname:
+                        iid_i = int(iid)
+                        _ITEM_NAME_TO_IDS.setdefault(iname, []).append(iid_i)
+                        lang_item_id_name.setdefault(iid_i, raw_iname)
+        elif ln.startswith("breed."):
+            eq = ln.find("=")
+            if eq > 6:
+                bid_s = ln[6:eq]
+                if bid_s.isdigit():
+                    b_names[int(bid_s)] = ln[eq + 1 :].strip()
+        elif ln.startswith("breedLongName."):
+            eq = ln.find("=")
+            if eq > 14:
+                bid_s = ln[14:eq]
+                if bid_s.isdigit():
+                    b_titles[int(bid_s)] = ln[eq + 1 :].strip()
+        elif ln.startswith("breedLongDesc."):
+            eq = ln.find("=")
+            if eq > 14:
+                bid_s = ln[14:eq]
+                if bid_s.isdigit():
+                    b_descs[int(bid_s)] = ln[eq + 1 :].strip().replace("\\n", " ")
+
+    for sid, st_name in state_pairs:
+        if sid in state_icon_ids and _STATE_NAME_TO_ID.get(st_name) not in state_icon_ids:
+            _STATE_NAME_TO_ID[st_name] = sid
+        elif st_name not in _STATE_NAME_TO_ID:
+            _STATE_NAME_TO_ID[st_name] = sid
+        if st_name not in lang_state_desc and sid in state_descs:
+            lang_state_desc[st_name] = state_descs[sid]
+    for sid, sname in spell_names.items():
+        sdesc = spell_descs.get(sid)
+        if not sdesc:
+            continue
+        if sname not in lang_spell_desc:
+            lang_spell_desc[sname] = sdesc
+        cands = lang_spell_desc_cands.setdefault(sname, [])
+        if all(csid != sid for csid, _cd in cands):
+            cands.append((sid, sdesc))
 
 
 def _ensure_all_i18n_langs(gui_jar: Path) -> None:
@@ -1324,122 +1594,173 @@ def _ensure_bdata_index(gui_jar: Path, bdata_dir: Path) -> None:
     key = (str(gui_jar), str(bdata_dir))
     if _BDATA_INDEX_KEY == key:
         return
-    _BDATA_INDEX_KEY = key
-    _MONSTER_ID_TO_ICON_PATH = {}
-    _ITEM_ID_TO_GFX = {}
-    _ITEM_ID_TO_RARITY = {}
-    if not gui_jar.is_file() or not bdata_dir.is_dir():
-        return
-    try:
-        with zipfile.ZipFile(gui_jar, "r") as z_gui:
-            names = z_gui.namelist()
-        monster_illus = {
-            int(n[27:-4])
-            for n in names
-            if n.startswith("icons/monsterIllustrations/")
-            and n.endswith(".tga")
-            and n[27:-4].isdigit()
-        }
-        monster_fams = {
-            int(n[21:-4])
-            for n in names
-            if n.startswith("icons/monstersFamily/")
-            and n.endswith(".tga")
-            and n[21:-4].isdigit()
-        }
-        item_icons = {
-            int(n[15:-4])
-            for n in names
-            if n.startswith("icons/items/64/")
-            and n.endswith(".tga")
-            and n[15:-4].isdigit()
-        }
+    with _INDEX_LOCK:
+        if _BDATA_INDEX_KEY == key:
+            return
+        mon_map: dict[int, str] = {}
+        item_gfx: dict[int, int] = {}
+        item_rar: dict[int, int] = {}
+        if not gui_jar.is_file() or not bdata_dir.is_dir():
+            _MONSTER_ID_TO_ICON_PATH = mon_map
+            _ITEM_ID_TO_GFX = item_gfx
+            _ITEM_ID_TO_RARITY = item_rar
+            _BDATA_INDEX_KEY = key
+            return
+        try:
+            names = _jar_namelist(gui_jar)
+            _populate_bdata_maps(names, bdata_dir, mon_map, item_gfx, item_rar)
+        except Exception:
+            mon_map, item_gfx, item_rar = {}, {}, {}
+        _MONSTER_ID_TO_ICON_PATH = mon_map
+        _ITEM_ID_TO_GFX = item_gfx
+        _ITEM_ID_TO_RARITY = item_rar
+        _BDATA_INDEX_KEY = key
 
-        items_tbl = _parse_bdata_table(bdata_dir / "35.jar", 35)
-        if items_tbl is not None:
-            ver35, rows35, data35 = items_tbl
-            data35_len = len(data35)
-            for _rid, off, sz, seed in rows35:
-                if off >= 0 and sz >= 10 and off + 10 <= data35_len:
-                    dr = _BDataReader(data35, 35, ver35, pos=off, seed=seed)
-                    iid = dr.r_i32()
-                    dr.r_i16()
-                    gfx_id = dr.r_i32()
-                    if gfx_id in item_icons:
-                        _ITEM_ID_TO_GFX[iid] = gfx_id
-                    if sz >= 36 and off + sz <= data35_len:
-                        try:
-                            dr.r_i32()  # femaleGfxId
-                            dr.r_i32()  # floorGfxId
-                            dr.r_i16()  # level
-                            c_cnt = dr.r_i32()
-                            if 0 <= c_cnt <= 50:
-                                for _ in range(c_cnt):
-                                    dr.r_str()
-                                dr.r_i32()  # itemTypeId
-                                dr.r_i16()  # maxStackHeight
-                                dr.r_i8()  # useCostAP
-                                dr.r_i8()  # useCostMP
-                                dr.r_i8()  # useCostWP
-                                dr.r_i32()  # useRangeMin
-                                dr.r_i32()  # useRangeMax
-                                dr.r_i8()  # useTestFreeCell
-                                dr.r_i8()  # useTestNotBorderCell
-                                dr.r_i8()  # useTestLos
-                                dr.r_i8()  # useTestOnlyLine
-                                rar = dr.r_i16()
-                                if rar in ITEM_RARITY_META:
-                                    _ITEM_ID_TO_RARITY[iid] = rar
-                        except Exception:
-                            pass
 
-        monsters_tbl = _parse_bdata_table(bdata_dir / "42.jar", 42)
-        if monsters_tbl is not None:
-            ver42, rows42, data42 = monsters_tbl
-            data_len = len(data42)
-            for _rid, off, sz, seed in rows42:
-                if off < 0 or sz < 16 or off + sz > data_len:
-                    continue
-                dr = _BDataReader(data42, 42, ver42, pos=off, seed=seed)
-                mid = dr.r_i32()
-                fam_id = dr.r_i32()
-                found: int | None = None
+def _populate_bdata_maps(
+    names: frozenset[str],
+    bdata_dir: Path,
+    mon_map: dict[int, str],
+    item_gfx: dict[int, int],
+    item_rar: dict[int, int],
+) -> None:
+    monster_illus = {
+        int(n[27:-4])
+        for n in names
+        if n.startswith("icons/monsterIllustrations/")
+        and n.endswith(".tga")
+        and n[27:-4].isdigit()
+    }
+    monster_fams = {
+        int(n[21:-4])
+        for n in names
+        if n.startswith("icons/monstersFamily/")
+        and n.endswith(".tga")
+        and n[21:-4].isdigit()
+    }
+    item_icons = {
+        int(n[15:-4])
+        for n in names
+        if n.startswith("icons/items/64/")
+        and n.endswith(".tga")
+        and n[15:-4].isdigit()
+    }
 
-                # Pass 1: exact 16-byte tail checksum when trailing arrays are empty
-                p1 = off + sz - 16
-                r0, r1, r2, r3 = struct.unpack_from("<4i", data42, p1)
-                if -128 <= r2 <= 127 and -128 <= r3 <= 127 and _sb(r2 + 42 * (p1 + 12) + ver42) == r3:
-                    s2 = _sb(r2 - (42 * (p1 + 8) + ver42))
-                    s1 = _sb(s2 - (42 * (p1 + 4) + ver42))
-                    gfx = r0 - s1
-                    tgfx = r1 - s2
-                    if tgfx in monster_illus:
-                        found = tgfx
-                    elif gfx in monster_illus:
-                        found = gfx
+    items_tbl = _parse_bdata_table(bdata_dir / "35.jar", 35)
+    if items_tbl is not None:
+        ver35, rows35, data35 = items_tbl
+        data35_len = len(data35)
+        for _rid, off, sz, seed in rows35:
+            if off >= 0 and sz >= 10 and off + 10 <= data35_len:
+                dr = _BDataReader(data35, 35, ver35, pos=off, seed=seed)
+                iid = dr.r_i32()
+                dr.r_i16()
+                gfx_id = dr.r_i32()
+                if gfx_id in item_icons:
+                    item_gfx[iid] = gfx_id
+                if sz >= 36 and off + sz <= data35_len:
+                    try:
+                        dr.r_i32()  # femaleGfxId
+                        dr.r_i32()  # floorGfxId
+                        dr.r_i16()  # level
+                        c_cnt = dr.r_i32()
+                        if 0 <= c_cnt <= 50:
+                            for _ in range(c_cnt):
+                                dr.r_str()
+                            dr.r_i32()  # itemTypeId
+                            dr.r_i16()  # maxStackHeight
+                            dr.r_i8()  # useCostAP
+                            dr.r_i8()  # useCostMP
+                            dr.r_i8()  # useCostWP
+                            dr.r_i32()  # useRangeMin
+                            dr.r_i32()  # useRangeMax
+                            dr.r_i8()  # useTestFreeCell
+                            dr.r_i8()  # useTestNotBorderCell
+                            dr.r_i8()  # useTestLos
+                            dr.r_i8()  # useTestOnlyLine
+                            rar = dr.r_i16()
+                            if rar in ITEM_RARITY_META:
+                                item_rar[iid] = rar
+                    except Exception:
+                        pass
 
-                # Pass 2: fallback scan before non-empty trailing arrays (timelineGfx == -1 check)
-                if found is None:
-                    start_rel = max(8, sz - 160)
-                    for rel in range(sz - 12, start_rel - 1, -1):
-                        p_scan = off + rel
-                        scan_r1, scan_r2 = struct.unpack_from("<2i", data42, p_scan)
-                        s2 = scan_r2 + 1
-                        if -128 <= s2 <= 127:
-                            s1 = _sb(s2 - (42 * (p_scan + 4) + ver42))
-                            cand = scan_r1 - s1
-                            if cand in monster_illus and cand >= 10000:
-                                found = cand
-                                break
+    monsters_tbl = _parse_bdata_table(bdata_dir / "42.jar", 42)
+    if monsters_tbl is not None:
+        ver42, rows42, data42 = monsters_tbl
+        data_len = len(data42)
+        for _rid, off, sz, seed in rows42:
+            if off < 0 or sz < 16 or off + sz > data_len:
+                continue
+            dr = _BDataReader(data42, 42, ver42, pos=off, seed=seed)
+            mid = dr.r_i32()
+            fam_id = dr.r_i32()
+            found: int | None = None
 
-                if found is not None:
-                    _MONSTER_ID_TO_ICON_PATH[mid] = f"icons/monsterIllustrations/{found}.tga"
-                elif fam_id in monster_fams:
-                    _MONSTER_ID_TO_ICON_PATH[mid] = f"icons/monstersFamily/{fam_id}.tga"
-    except Exception:
-        _MONSTER_ID_TO_ICON_PATH = {}
-        _ITEM_ID_TO_GFX = {}
-        _ITEM_ID_TO_RARITY = {}
+            # Pass 1: exact 16-byte tail checksum when trailing arrays are empty
+            p1 = off + sz - 16
+            r0, r1, r2, r3 = struct.unpack_from("<4i", data42, p1)
+            if -128 <= r2 <= 127 and -128 <= r3 <= 127 and _sb(r2 + 42 * (p1 + 12) + ver42) == r3:
+                s2 = _sb(r2 - (42 * (p1 + 8) + ver42))
+                s1 = _sb(s2 - (42 * (p1 + 4) + ver42))
+                gfx = r0 - s1
+                tgfx = r1 - s2
+                if tgfx in monster_illus:
+                    found = tgfx
+                elif gfx in monster_illus:
+                    found = gfx
+
+            # Pass 2: fallback scan before non-empty trailing arrays (timelineGfx == -1 check)
+            if found is None:
+                start_rel = max(8, sz - 160)
+                for rel in range(sz - 12, start_rel - 1, -1):
+                    p_scan = off + rel
+                    scan_r1, scan_r2 = struct.unpack_from("<2i", data42, p_scan)
+                    s2 = scan_r2 + 1
+                    if -128 <= s2 <= 127:
+                        s1 = _sb(s2 - (42 * (p_scan + 4) + ver42))
+                        cand = scan_r1 - s1
+                        if cand in monster_illus and cand >= 10000:
+                            found = cand
+                            break
+
+            if found is not None:
+                mon_map[mid] = f"icons/monsterIllustrations/{found}.tga"
+            elif fam_id in monster_fams:
+                mon_map[mid] = f"icons/monstersFamily/{fam_id}.tga"
+
+
+_WARMUP_THREAD: threading.Thread | None = None
+
+
+def warmup_game_indices_async(
+    on_ready: Callable[[], None] | None = None,
+) -> threading.Thread | None:
+    """Pre-warm gui.jar, i18n_*.jar, and bdata indices in a background daemon thread."""
+    global _WARMUP_THREAD
+    if _WARMUP_THREAD is not None and _WARMUP_THREAD.is_alive():
+        return _WARMUP_THREAD
+    g_jar = default_gui_jar_path()
+    if not g_jar.is_file():
+        return None
+    b_dir = default_bdata_dir()
+
+    def _job() -> None:
+        try:
+            _jar_namelist(g_jar)
+            _ensure_all_i18n_langs(g_jar)
+            _ensure_bdata_index(g_jar, b_dir)
+        except Exception:
+            pass
+        if on_ready is not None:
+            try:
+                on_ready()
+            except Exception:
+                pass
+
+    t = threading.Thread(target=_job, name="KrosmoLensArtWarmup", daemon=True)
+    _WARMUP_THREAD = t
+    t.start()
+    return t
 
 
 def load_monster_icon(

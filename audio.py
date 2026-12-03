@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import io
 import json
 import math
 import struct
+import tempfile
 import wave
 from pathlib import Path
 from typing import Any
@@ -17,6 +20,7 @@ except ImportError:  # pragma: no cover - non-Windows platforms
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "log_path": "",
+    "wakfu_dir": "",
     "language": "en",
     "first_run_language_chosen": False,
     "tutorial_completed": False,
@@ -73,24 +77,20 @@ _VALID_PILL_CHANNELS = frozenset({"states", "farm", "alerts", "turns"})
 
 def load_config(path: Path) -> dict[str, Any]:
     """Load JSON config and fill in any missing default keys."""
-    cfg = dict(DEFAULT_CONFIG)
-    cfg["window"] = {}
-    cfg["character_art"] = {}
-    cfg["panels"] = []
-    cfg["alert_keywords"] = []
-    cfg["state_rules"] = {}
-    cfg["orb"] = {}
-    cfg["hub_window"] = {}
-    cfg["undocked_modules"] = []
-    cfg["records"] = {}
-    cfg["dashboard_window"] = {}
-    cfg["pills_metrics"] = list(DEFAULT_CONFIG["pills_metrics"])
-    cfg["farm_goal"] = {}
-    cfg["friend_watchlist"] = []
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
     if path.exists():
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, dict):
-            cfg.update(data)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                cfg.update(data)
+        except (OSError, ValueError):
+            # Preserve unreadable config for inspection before falling back to defaults.
+            try:
+                corrupt_bak = path.with_suffix(path.suffix + ".corrupt")
+                if not corrupt_bak.exists():
+                    corrupt_bak.write_bytes(path.read_bytes())
+            except OSError:
+                pass
     raw_pm = cfg.get("pills_metrics")
     if not isinstance(raw_pm, list) or any(k not in _VALID_PILL_CHANNELS for k in raw_pm):
         # Migrate legacy generic stat pill keys cleanly to the 3 purposeful channels
@@ -119,12 +119,31 @@ def _synthesize_wav_bytes(tones: tuple[tuple[float, float, float], ...], volume:
     return buf.getvalue()
 
 
+def _chime_cache_file(tones: tuple[tuple[float, float, float], ...], volume: float) -> Path:
+    """Persist synthesized chime WAV to OS temp cache for SND_FILENAME | SND_ASYNC playback."""
+    gain = round(max(0.02, min(0.55, float(volume))), 3)
+    cache_dir = Path(tempfile.gettempdir()) / "krosmolens_chimes"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    digest = hashlib.sha1(f"{tones}:{gain:.3f}".encode("ascii")).hexdigest()[:16]
+    out = cache_dir / f"chime_{digest}.wav"
+    if not out.is_file() or out.stat().st_size == 0:
+        wav_data = _synthesize_wav_bytes(tones, gain)
+        tmp = out.with_suffix(".tmp")
+        tmp.write_bytes(wav_data)
+        tmp.replace(out)
+    return out
+
+
 def _play_tones(tones: tuple[tuple[float, float, float], ...], volume: float) -> None:
     if winsound is None:
         return
     try:
-        wav_data = _synthesize_wav_bytes(tones, volume)
-        winsound.PlaySound(wav_data, winsound.SND_MEMORY | winsound.SND_ASYNC)
+        # Windows winsound rejects SND_MEMORY | SND_ASYNC, so play from a cached temp WAV.
+        wav_path = _chime_cache_file(tones, volume)
+        winsound.PlaySound(
+            str(wav_path),
+            winsound.SND_FILENAME | winsound.SND_ASYNC | winsound.SND_NODEFAULT,
+        )
     except Exception:
         pass
 
@@ -145,9 +164,11 @@ def play_vip_loot_chime(volume: float = 0.28) -> None:
 
 
 def save_config(path: Path, cfg: dict[str, Any]) -> None:
-    """Persist config dictionary to JSON cleanly."""
+    """Persist config dictionary to JSON atomically."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.replace(path)
 
 
 def ensure_defaults(base_dir: Path) -> tuple[Path, dict[str, Any]]:

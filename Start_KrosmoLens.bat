@@ -24,7 +24,7 @@ if not defined PY_CMD (
     exit /b 1
 )
 
-%PY_CMD% -c "import PyQt5, PIL" >nul 2>&1
+%PY_CMD% -c "import PyQt5, PIL, numpy" >nul 2>&1
 if not %errorlevel%==0 (
     echo [KrosmoLens] Installing dependencies from requirements.txt...
     %PY_CMD% -m pip install -r requirements.txt

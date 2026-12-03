@@ -1,0 +1,802 @@
+"""Wakfu-styled modal dialogs (notices, legal, language, Dofus emblem, history clear) for KrosmoLens."""
+
+from __future__ import annotations
+
+import ctypes
+import faulthandler
+import html
+import json
+import os
+import re
+import sys
+import time
+import traceback
+import urllib.request
+import uuid
+from collections import Counter
+from pathlib import Path
+from typing import Any, Callable
+
+from PyQt5.QtCore import (
+    QBuffer,
+    QDate,
+    QIODevice,
+    QEasingCurve,
+    QEvent,
+    QObject,
+    QPoint,
+    QPointF,
+    QRect,
+    QRectF,
+    Qt,
+    QThread,
+    QTimer,
+    QUrl,
+    QVariantAnimation,
+    pyqtSignal,
+)
+from PyQt5.QtGui import (
+    QColor,
+    QDesktopServices,
+    QFont,
+    QGuiApplication,
+    QIcon,
+    QLinearGradient,
+    QMouseEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QRadialGradient,
+    QRegion,
+    QTransform,
+)
+from PyQt5.QtWidgets import (
+    QAbstractButton,
+    QAction,
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QDateEdit,
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QGraphicsOpacityEffect,
+    QGridLayout,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLayout,
+    QLineEdit,
+    QMenu,
+    QPlainTextEdit,
+    QProgressBar,
+    QPushButton,
+    QRadioButton,
+    QScrollArea,
+    QSizePolicy,
+    QSpinBox,
+    QStackedWidget,
+    QSystemTrayIcon,
+    QVBoxLayout,
+    QWidget,
+)
+
+try:
+    from PyQt5.QtNetwork import QLocalServer, QLocalSocket
+except ImportError:  # pragma: no cover
+    QLocalServer = None  # type: ignore[assignment]
+    QLocalSocket = None  # type: ignore[assignment]
+
+from art import (
+    BREED_ROLES,
+    DOFUS_CATALOG,
+    WakfuDialog,
+    _normalize_wakfu_contents,
+    breed_name,
+    close_jar_caches,
+    default_shortcut_path,
+    discover_wakfu_contents_dir,
+    dofus_accent,
+    dofus_label,
+    format_item_rarity,
+    game_icon_data_uri,
+    item_display_name,
+    load_bellaphone_border_qpixmap,
+    load_breed_background,
+    load_breed_icon,
+    load_character_art,
+    load_class_info,
+    load_dofus_qpixmap,
+    load_full_character_art,
+    load_game_qpixmap,
+    load_item_qpixmap,
+    load_item_rarity,
+    load_lang_flag_qpixmap,
+    load_monster_qpixmap,
+    load_spell_qpixmap,
+    load_state_qpixmap,
+    load_texture_qpixmap,
+    monster_display_name,
+    pil_to_qpixmap,
+    resolve_launch_target,
+    save_dofus_ico,
+    set_wakfu_dir,
+    spell_description,
+    spell_display_name,
+    state_description,
+    state_display_name,
+    update_windows_shortcut_icon,
+    warmup_game_indices_async,
+)
+from narrator import (
+    VALID_VOICE_FX,
+    NarrationBeat,
+    NarratorEngine,
+    build_rich_subtitle_html,
+    ensure_voice_folders,
+    generate_voice_script_markdown,
+    play_voice_wav,
+)
+from audio import (
+    ensure_defaults,
+    play_alert_chime,
+    play_state_expire_chime,
+    play_vip_loot_chime,
+    save_config,
+)
+from i18n import (
+    LANG_LABELS,
+    LANGS,
+    get_language,
+    has_key,
+    set_language as set_i18n_language,
+    tr,
+    tr_chars_count,
+    tr_dofus,
+    tr_element,
+    tr_role,
+)
+from parser import (
+    ActiveState,
+    ChatAlert,
+    FightStats,
+    GlobalSessionSummary,
+    LogTailer,
+    PartyMemberStats,
+    SessionStats,
+    SpellStats,
+    TurnStats,
+    WakfuState,
+    default_log_path,
+    export_session_csv,
+    export_session_json,
+    load_persisted_history,
+    save_persisted_history,
+)
+
+
+from ui_common import (
+    APP_VERSION,
+    GITHUB_RELEASES_API_URL,
+    GITHUB_RELEASES_PAGE_URL,
+    _parse_semver,
+    _UpdateCheckWorker,
+    ELEM_COLORS,
+    ELEM_ICON_NAMES,
+    CUSTOM_METRICS,
+    DETACH_TREE,
+    _CAT_I18N_KEYS,
+    _MOD_I18N_KEYS,
+    localized_module_title,
+    _bind_i18n,
+    _retranslate_tree,
+    _REC_MONSTER_SUFFIX_RE,
+    localized_enemy_summary,
+    localized_source_label,
+    localized_record_label,
+    _SCROLLBAR_QSS,
+    _PANEL_QSS,
+    _DOCK_CARD_QSS,
+    _WAKFU_BTN_HERO_TEAL,
+    _WAKFU_BTN_HERO_GOLD,
+    _WAKFU_BTN_HERO_DANGER,
+    _WAKFU_PILL_ON,
+    _WAKFU_PILL_OFF,
+    _SECTION_TITLE_QSS,
+    _HDR_BTN_QSS,
+    _HEADER_BAR_QSS,
+    _MENU_QSS,
+    _WAKFU_DIALOG_QSS,
+    fmt_int,
+    fmt_compact,
+    fmt_duration,
+    fmt_stopwatch,
+    _make_monster_portrait_label,
+    _make_item_icon_label,
+    _render_autopsy_html,
+    _format_stat_mods_line,
+    _render_control_mods_html,
+    render_fight_card_png,
+    _clear_layout,
+    _FitWidthScrollArea,
+    _animations_enabled,
+    get_official_legal_urls,
+    open_external_url,
+    _WakfuCopperBar,
+    _WakfuAnimatedTabBar,
+    _WakfuAnimatedStack,
+    _make_section_header,
+    _mini_pill,
+    _parse_element_key,
+    _element_color,
+    _apply_game_icon,
+    _inline_icon_html,
+    _element_badge_html,
+    _format_damage_html,
+    _make_kpi_tile,
+    _make_stat_pair,
+    _render_elements_html,
+    _SpellTipPopup,
+    _SpellTipRow,
+    _seal_spell_row,
+    _create_spell_table_widget,
+    _populate_spell_table,
+    _choose_custom_image_path,
+    _get_player_art_prefs,
+    _save_player_art_pref,
+    snap_widget_position,
+    _WakfuHeaderBar,
+    _WakfuShellFrame,
+    DungeonStopwatch,
+)
+
+class NoticeDialog(WakfuDialog):
+    """Compact Wakfu-styled notice dialog replacing native QMessageBox popups."""
+
+    def __init__(
+        self,
+        parent: QWidget | None,
+        title: str,
+        message: str,
+        icon_name: str = "collect",
+        warning: bool = False,
+    ) -> None:
+        super().__init__(parent, title=title, icon_name=icon_name, on_top=True)
+        self.setMinimumWidth(340)
+        self.setMaximumWidth(480)
+        self.setStyleSheet(_WAKFU_DIALOG_QSS)
+
+        msg = QLabel(message)
+        msg.setWordWrap(True)
+        msg.setTextFormat(Qt.PlainText)
+        msg.setStyleSheet(
+            "color: #f0c9a0; font-size: 11px; font-weight: bold;"
+            if warning
+            else "color: #e8dfc8; font-size: 11px;"
+        )
+        self.body_layout.addWidget(msg)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        ok_btn = QPushButton(tr("dialog_ok"))
+        ok_btn.setObjectName("saveBtn")
+        ok_btn.setFixedHeight(28)
+        ok_btn.setMinimumWidth(96)
+        ok_btn.clicked.connect(self.accept)
+        btn_row.addWidget(ok_btn)
+        self.body_layout.addLayout(btn_row)
+
+
+def _notify(
+    parent: QWidget | None,
+    title: str,
+    message: str,
+    icon_name: str = "collect",
+    warning: bool = False,
+) -> None:
+    """Show a Wakfu-styled notice dialog (replacement for QMessageBox popups)."""
+    NoticeDialog(parent, title, message, icon_name=icon_name, warning=warning).exec_()
+
+
+class RunSplitDialog(WakfuDialog):
+    """Prompt for an optional custom name when saving a dungeon run split."""
+
+    def __init__(self, parent: QWidget | None, default_name: str) -> None:
+        super().__init__(parent, title=tr("run_save_title"), icon_name="dungeon", on_top=True)
+        self.setMinimumWidth(340)
+        self.setMaximumWidth(460)
+        self.setStyleSheet(_WAKFU_DIALOG_QSS)
+
+        lbl = QLabel(tr("run_name_label"))
+        lbl.setStyleSheet(
+            "color: #cfd6dd; font-size: 10px; background: transparent; border: none;"
+        )
+        self.body_layout.addWidget(lbl)
+
+        self.name_edit = QLineEdit(default_name)
+        self.name_edit.setPlaceholderText(tr("run_name_ph"))
+        self.name_edit.setStyleSheet(
+            "QLineEdit { background: #14181f; color: #f2ead9; border: 1px solid #3e4752; "
+            "border-radius: 4px; padding: 4px 8px; font-size: 11px; }"
+            "QLineEdit:focus { border-color: #e8d189; }"
+        )
+        self.name_edit.returnPressed.connect(self.accept)
+        self.body_layout.addWidget(self.name_edit)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        cancel_btn = QPushButton(tr("dialog_cancel"))
+        cancel_btn.setFixedHeight(28)
+        cancel_btn.clicked.connect(self.reject)
+        ok_btn = QPushButton(tr("dialog_ok"))
+        ok_btn.setObjectName("saveBtn")
+        ok_btn.setFixedHeight(28)
+        ok_btn.setMinimumWidth(96)
+        ok_btn.clicked.connect(self.accept)
+        btn_row.addWidget(cancel_btn)
+        btn_row.addWidget(ok_btn)
+        self.body_layout.addLayout(btn_row)
+
+    def run_name(self) -> str:
+        return self.name_edit.text().strip()
+
+
+class ClearHistoryDialog(WakfuDialog):
+    """Wakfu-styled dialog to clear persisted combat history by date range or all."""
+
+    def __init__(self, parent: QWidget | None, state: WakfuState) -> None:
+        super().__init__(parent, title=tr("hist_clear_title"), icon_name="clock", on_top=True)
+        self._state = state
+        self._dates_touched = False
+        self.setMinimumWidth(375)
+        self.setStyleSheet(_WAKFU_DIALOG_QSS)
+
+        layout = self.body_layout
+
+        hint = QLabel(tr("hist_clear_desc"))
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #9ac6ce; font-size: 11px;")
+        layout.addWidget(hint)
+
+        mode_box = QFrame()
+        mode_box.setStyleSheet(_PANEL_QSS)
+        mb_l = QVBoxLayout(mode_box)
+        mb_l.setContentsMargins(10, 9, 10, 9)
+        mb_l.setSpacing(7)
+
+        self.range_radio = QRadioButton(tr("hist_clear_mode_range"))
+        self.range_radio.setChecked(True)
+        self.range_radio.setStyleSheet("color: #f2ead9; font-weight: bold;")
+        mb_l.addWidget(self.range_radio)
+
+        self.range_row_w = QWidget()
+        self.range_row_w.setStyleSheet("background: transparent; border: none;")
+        r_row = QHBoxLayout(self.range_row_w)
+        r_row.setContentsMargins(18, 0, 0, 2)
+        r_row.setSpacing(8)
+
+        date_qss = (
+            "QDateEdit { background: #141d23; color: #f2ead9; border: 1px solid #356c77; "
+            "border-radius: 4px; padding: 3px 6px; font-size: 10px; font-weight: bold; }"
+            "QDateEdit:focus { border-color: #f2dc7e; }"
+        )
+        r_row.addWidget(QLabel(tr("hist_clear_from")))
+        self.from_edit = QDateEdit()
+        self.from_edit.setCalendarPopup(True)
+        self.from_edit.setDisplayFormat("yyyy-MM-dd")
+        self.from_edit.setStyleSheet(date_qss)
+        r_row.addWidget(self.from_edit, 1)
+
+        r_row.addWidget(QLabel(tr("hist_clear_to")))
+        self.to_edit = QDateEdit()
+        self.to_edit.setCalendarPopup(True)
+        self.to_edit.setDisplayFormat("yyyy-MM-dd")
+        self.to_edit.setStyleSheet(date_qss)
+        r_row.addWidget(self.to_edit, 1)
+        mb_l.addWidget(self.range_row_w)
+
+        self.all_radio = QRadioButton(tr("hist_clear_mode_all"))
+        self.all_radio.setStyleSheet("color: #f2ead9; font-weight: bold;")
+        mb_l.addWidget(self.all_radio)
+
+        char_cnt = len(
+            [p for p in state.characters.values() if p.fight_history]
+        ) or (1 if state.fight_history else 0)
+        self.all_chars_chk = QCheckBox(
+            tr("hist_clear_all_chars", n=max(1, char_cnt))
+        )
+        self.all_chars_chk.setChecked(state.total_history_count("all") > len(state.fight_history))
+        self.all_chars_chk.setVisible(
+            len(state.characters) > 1 or state.total_history_count("all") > len(state.fight_history)
+        )
+        mb_l.addWidget(self.all_chars_chk)
+        layout.addWidget(mode_box)
+
+        self.preview_lbl = QLabel("")
+        self.preview_lbl.setStyleSheet("color: #ebd084; font-size: 10px; font-weight: bold;")
+        layout.addWidget(self.preview_lbl)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        cancel_btn = QPushButton(tr("dialog_cancel"))
+        cancel_btn.setFixedHeight(28)
+        cancel_btn.clicked.connect(self.reject)
+        self.delete_btn = QPushButton(tr("hist_clear_confirm"))
+        self.delete_btn.setFixedHeight(28)
+        self.delete_btn.setStyleSheet(_WAKFU_BTN_HERO_DANGER)
+        self.delete_btn.clicked.connect(self.accept)
+        btn_row.addWidget(cancel_btn)
+        btn_row.addWidget(self.delete_btn)
+        layout.addLayout(btn_row)
+
+        self._sync_default_dates()
+        self.from_edit.dateChanged.connect(self._on_date_edited)
+        self.to_edit.dateChanged.connect(self._on_date_edited)
+        self.range_radio.toggled.connect(self._update_preview)
+        self.all_radio.toggled.connect(self._update_preview)
+        self.all_chars_chk.toggled.connect(self._on_scope_toggled)
+        self._update_preview()
+
+    def _scope(self) -> str:
+        return "all" if (self.all_chars_chk.isVisible() and self.all_chars_chk.isChecked()) else "character"
+
+    def _sync_default_dates(self) -> None:
+        min_d, max_d = self._state.history_date_bounds(scope=self._scope())
+        today = QDate.currentDate()
+        qd_min = QDate.fromString(min_d, "yyyy-MM-dd") if min_d else today
+        qd_max = QDate.fromString(max_d, "yyyy-MM-dd") if max_d else today
+        for w, val in ((self.from_edit, qd_min), (self.to_edit, qd_max)):
+            w.blockSignals(True)
+            w.setDate(val if val.isValid() else today)
+            w.blockSignals(False)
+
+    def _on_scope_toggled(self) -> None:
+        if not self._dates_touched:
+            self._sync_default_dates()
+        self._update_preview()
+
+    def _on_date_edited(self) -> None:
+        self._dates_touched = True
+        self._update_preview()
+
+    def selection(self) -> tuple[str | None, str | None, str]:
+        """Return (start_YYYY_MM_DD_or_None, end_YYYY_MM_DD_or_None, scope)."""
+        scope = self._scope()
+        if self.all_radio.isChecked():
+            return (None, None, scope)
+        return (
+            self.from_edit.date().toString("yyyy-MM-dd"),
+            self.to_edit.date().toString("yyyy-MM-dd"),
+            scope,
+        )
+
+    def _update_preview(self) -> None:
+        is_range = self.range_radio.isChecked()
+        self.range_row_w.setEnabled(is_range)
+        s_d, e_d, scope = self.selection()
+        cnt = self._state.count_history_matches(s_d, e_d, scope=scope)
+        if cnt > 0:
+            self.preview_lbl.setText(tr("hist_clear_preview", n=cnt))
+            self.preview_lbl.setStyleSheet("color: #ebd084; font-size: 10px; font-weight: bold;")
+        else:
+            self.preview_lbl.setText(tr("hist_clear_none"))
+            self.preview_lbl.setStyleSheet("color: #8ea0a8; font-size: 10px;")
+        self.delete_btn.setEnabled(cnt > 0)
+
+
+class LegalNoticeDialog(WakfuDialog):
+    """Wakfu-themed Legal Notice, KrosmoLens Terms of Use, and official Ankama/Wakfu CGU links."""
+
+    def __init__(self, parent: QWidget | None, base_dir: Path) -> None:
+        super().__init__(parent, title=tr("legal_dlg_title"), icon_name="book", on_top=True)
+        self.base_dir = Path(base_dir)
+        self.setMinimumWidth(530)
+        self.setStyleSheet(_WAKFU_DIALOG_QSS)
+
+        root = self.body_layout
+
+        hdr = _WakfuCopperBar(self, height=34)
+        hl = QHBoxLayout(hdr)
+        hl.setContentsMargins(10, 4, 10, 4)
+        hl.setSpacing(7)
+        ico_pm = load_game_qpixmap("book", 16, "#f5e3a4")
+        if ico_pm is not None and not ico_pm.isNull():
+            il = QLabel()
+            il.setPixmap(ico_pm)
+            il.setFixedSize(16, 16)
+            il.setStyleSheet("background: transparent; border: none;")
+            hl.addWidget(il)
+        sub_lbl = QLabel(tr("legal_dlg_subtitle"))
+        sub_lbl.setWordWrap(True)
+        sub_lbl.setStyleSheet(
+            "color: #fbf3de; font-size: 11px; font-weight: bold; background: transparent; border: none;"
+        )
+        hl.addWidget(sub_lbl, 1)
+        root.addWidget(hdr)
+
+        def _sec_card(title_key: str, body_key: str, accent: str) -> QFrame:
+            box = QFrame()
+            box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+            box.setStyleSheet(
+                f"QFrame {{ background: rgba(29, 33, 40, 235); border: 1px solid #373d47; "
+                f"border-left: 3px solid {accent}; border-radius: 5px; }}"
+            )
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(10, 7, 10, 7)
+            bl.setSpacing(3)
+            tl = QLabel(tr(title_key))
+            tl.setStyleSheet(
+                f"color: {accent}; font-size: 11px; font-weight: bold; background: transparent; border: none;"
+            )
+            bd = QLabel(tr(body_key))
+            bd.setWordWrap(True)
+            bd.setStyleSheet(
+                "color: #d6d9df; font-size: 10px; background: transparent; border: none;"
+            )
+            bl.addWidget(tl)
+            bl.addWidget(bd)
+            return box
+
+        root.addWidget(_sec_card("legal_sec_passive", "legal_sec_passive_body", "#52b89d"))
+        root.addWidget(_sec_card("legal_sec_terms", "legal_sec_terms_body", "#e8d189"))
+        root.addWidget(_sec_card("legal_sec_ip", "legal_sec_ip_body", "#c79a63"))
+
+        urls = get_official_legal_urls()
+        links_box = QFrame()
+        links_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+        links_box.setStyleSheet(_PANEL_QSS)
+        ll = QVBoxLayout(links_box)
+        ll.setContentsMargins(10, 7, 10, 8)
+        ll.setSpacing(6)
+        l_hdr = QLabel(tr("legal_sec_official"))
+        l_hdr.setStyleSheet(
+            "color: #f0e6cc; font-size: 10px; font-weight: bold; background: transparent; border: none;"
+        )
+        ll.addWidget(l_hdr)
+
+        btn_grid = QGridLayout()
+        btn_grid.setSpacing(6)
+        link_specs = (
+            ("legal_btn_wakfu_cgu", urls["wakfu_cgu"], "book"),
+            ("legal_btn_ankama_cgu", urls["ankama_cgu"], "compass"),
+            ("legal_btn_ankama_legal", urls["wakfu_legal"], "flag"),
+            ("legal_btn_privacy", urls["ankama_privacy"], "lock"),
+        )
+        for idx, (lbl_k, url_str, ico_nm) in enumerate(link_specs):
+            b = QPushButton(tr(lbl_k))
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolTip(url_str)
+            b.setStyleSheet(_WAKFU_BTN_HERO_GOLD)
+            pm = load_game_qpixmap(ico_nm, 12, "#f5e3a4")
+            if pm is not None and not pm.isNull():
+                b.setIcon(QIcon(pm))
+                b.setIconSize(pm.size())
+            b.clicked.connect(lambda _c=False, u=url_str: open_external_url(u))
+            btn_grid.addWidget(b, idx // 2, idx % 2)
+        ll.addLayout(btn_grid)
+        td_row = QHBoxLayout()
+        td_row.setSpacing(6)
+        for lbl_k, u_str, ico_nm in (
+            ("legal_btn_ankama_takedown", urls["ankama_takedown"], "bell"),
+            ("legal_btn_ankama_email", urls["ankama_takedown_email"], "chat"),
+        ):
+            tb = QPushButton(tr(lbl_k))
+            tb.setCursor(Qt.PointingHandCursor)
+            tb.setToolTip(u_str)
+            tb.setStyleSheet(_WAKFU_BTN_HERO_GOLD)
+            tpm = load_game_qpixmap(ico_nm, 12, "#f5e3a4")
+            if tpm is not None and not tpm.isNull():
+                tb.setIcon(QIcon(tpm))
+                tb.setIconSize(tpm.size())
+            tb.clicked.connect(lambda _c=False, u=u_str: open_external_url(u))
+            td_row.addWidget(tb, 1)
+        ll.addLayout(td_row)
+        root.addWidget(links_box)
+        root.addStretch(1)
+
+        footer = QHBoxLayout()
+        legal_md = self.base_dir / "LEGAL.md"
+        if legal_md.is_file():
+            open_doc_btn = QPushButton(tr("legal_open_file"))
+            open_doc_btn.setFixedHeight(28)
+            open_doc_btn.setCursor(Qt.PointingHandCursor)
+            open_doc_btn.setStyleSheet(_WAKFU_BTN_HERO_TEAL)
+            open_doc_btn.clicked.connect(lambda: open_external_url(str(legal_md)))
+            footer.addWidget(open_doc_btn)
+        footer.addStretch()
+        close_btn = QPushButton(tr("btn_close"))
+        close_btn.setFixedHeight(28)
+        close_btn.setMinimumWidth(90)
+        close_btn.setCursor(Qt.PointingHandCursor)
+        close_btn.setStyleSheet(
+            "QPushButton { background: #262a32; color: #f2ead8; border: 1px solid #595244; "
+            "border-radius: 4px; font-size: 10px; font-weight: bold; padding: 3px 14px; }"
+            "QPushButton:hover { background: #463f31; border-color: #e8d189; color: #ffffff; }"
+        )
+        close_btn.clicked.connect(self.accept)
+        footer.addWidget(close_btn)
+        root.addLayout(footer)
+
+
+class LanguagePickerDialog(WakfuDialog):
+    """First-run Wakfu-themed language selector shown before the interactive tutorial."""
+
+    def __init__(self, parent: QWidget | None, current_lang: str = "en") -> None:
+        super().__init__(
+            parent,
+            title="Welcome to KrosmoLens · Choose Language",
+            icon_name="compass",
+            on_top=True,
+        )
+        _c = (current_lang or "en").strip().lower()
+        self.selected_lang: str = _c if _c in LANGS else "en"
+        self.setMinimumWidth(410)
+        self.setStyleSheet(_WAKFU_DIALOG_QSS)
+
+        lay = self.body_layout
+        sub = QLabel(
+            "Select your preferred language before starting the quick interactive tour:"
+        )
+        sub.setWordWrap(True)
+        sub.setStyleSheet("color: #9ac6ce; font-size: 11px;")
+        lay.addWidget(sub)
+
+        grid = QGridLayout()
+        grid.setSpacing(7)
+        for idx, code in enumerate(LANGS):
+            btn = QPushButton(LANG_LABELS.get(code, code.upper()))
+            btn.setMinimumHeight(40)
+            btn.setCursor(Qt.PointingHandCursor)
+            flag_pm = load_lang_flag_qpixmap(code, 22)
+            if flag_pm is not None and not flag_pm.isNull():
+                btn.setIcon(QIcon(flag_pm))
+                btn.setIconSize(flag_pm.size())
+            is_sel = code == self.selected_lang
+            btn.setStyleSheet(
+                _WAKFU_BTN_HERO_TEAL
+                if is_sel
+                else "QPushButton { background: #1d222b; color: #ece5d5; border: 1px solid #48505e; "
+                "border-radius: 5px; font-size: 11px; font-weight: bold; padding: 6px 10px; }"
+                "QPushButton:hover { background: #2c3542; border-color: #e8d189; }"
+            )
+            btn.clicked.connect(lambda _c=False, c=code: self._choose(c))
+            grid.addWidget(btn, idx // 2, idx % 2)
+        lay.addLayout(grid)
+
+    def _choose(self, code: str) -> None:
+        _c = (code or "en").strip().lower()
+        self.selected_lang = _c if _c in LANGS else "en"
+        self.accept()
+
+
+class DofusPickerDialog(WakfuDialog):
+    """Wakfu-styled picker dialog to choose one of the 6 Primordial Dofus for KrosmoLens."""
+
+    def __init__(
+        self,
+        parent: QWidget | None,
+        cfg: dict[str, Any],
+        base_dir: Path,
+        on_select: Callable[..., None],
+        on_apply_shortcut: Callable[[str], Path | None] | None = None,
+    ) -> None:
+        super().__init__(
+            parent,
+            title=tr("dofus_picker_title"),
+            icon_name=str(cfg.get("hub_dofus", "emeraude")),
+            on_top=True,
+        )
+        self.cfg = cfg
+        self.base_dir = base_dir
+        self._on_select = on_select
+        self._on_apply_shortcut = on_apply_shortcut
+        self.setMinimumWidth(400)
+        self.setStyleSheet(_WAKFU_DIALOG_QSS)
+
+        layout = self.body_layout
+
+        hint = QLabel(tr("dofus_picker_hint"))
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #9ac6ce; font-size: 11px;")
+        layout.addWidget(hint)
+
+        cur_key = str(cfg.get("hub_dofus", "emeraude"))
+        if cur_key not in {d[0] for d in DOFUS_CATALOG}:
+            cur_key = "emeraude"
+        self._selected_key = cur_key
+        self._choice_btns: dict[str, tuple[QPushButton, str]] = {}
+
+        grid_box = QFrame()
+        grid_box.setStyleSheet(_PANEL_QSS)
+        grid = QGridLayout(grid_box)
+        grid.setContentsMargins(8, 8, 8, 8)
+        grid.setSpacing(6)
+
+        for idx, (dkey, _label, _path, accent) in enumerate(DOFUS_CATALOG):
+            disp_name = tr_dofus(dkey)
+            btn = QPushButton(disp_name)
+            pm = load_dofus_qpixmap(dkey, 32)
+            if pm is not None and not pm.isNull():
+                btn.setIcon(QIcon(pm))
+                btn.setIconSize(pm.size())
+            btn.setToolTip(disp_name)
+            btn.setMinimumHeight(44)
+            btn.setCursor(Qt.PointingHandCursor)
+            btn.clicked.connect(lambda _c=False, k=dkey: self._choose(k))
+            self._choice_btns[dkey] = (btn, accent)
+            grid.addWidget(btn, idx // 2, idx % 2)
+
+        self._style_choice_buttons()
+        layout.addWidget(grid_box)
+
+        btn_row = QHBoxLayout()
+        self.shortcut_btn = QPushButton(tr("dofus_apply_shortcut"))
+        self.shortcut_btn.setStyleSheet(_WAKFU_BTN_HERO_GOLD)
+        self.shortcut_btn.setCursor(Qt.PointingHandCursor)
+        self.shortcut_btn.clicked.connect(self._apply_to_shortcut)
+        btn_row.addWidget(self.shortcut_btn)
+        btn_row.addStretch()
+        cancel_btn = QPushButton(tr("btn_close"))
+        cancel_btn.clicked.connect(self.accept)
+        btn_row.addWidget(cancel_btn)
+        layout.addLayout(btn_row)
+
+    def _style_choice_buttons(self) -> None:
+        for dkey, (btn, accent) in self._choice_btns.items():
+            selected = dkey == self._selected_key
+            border = f"2px solid {accent}" if selected else "1px solid #30414a"
+            bg = "rgba(38, 88, 96, 145)" if selected else "#181d22"
+            btn.setStyleSheet(
+                f"QPushButton {{ background: {bg}; color: #f2ead9; border: {border}; "
+                "border-radius: 5px; font-size: 11px; font-weight: bold; "
+                "text-align: left; padding: 4px 8px; }"
+                f"QPushButton:hover {{ background: #23333b; border-color: {accent}; }}"
+            )
+
+    def _choose(self, dofus_key: str) -> None:
+        self._selected_key = dofus_key
+        self._style_choice_buttons()
+        try:
+            self._on_select(dofus_key, "")
+        except TypeError:
+            self._on_select(dofus_key)
+
+    def _apply_to_shortcut(self) -> None:
+        dkey = self._selected_key
+        self._choose(dkey)
+        lnk_path: Path | None = None
+        if self._on_apply_shortcut is not None:
+            lnk_path = self._on_apply_shortcut(dkey)
+        else:
+            ico_path = self.base_dir / "krosmolens_icon.ico"
+            if save_dofus_ico(dkey, ico_path) is not None:
+                lnk_path = default_shortcut_path(self.base_dir)
+                target_exe, launch_args, work_dir = resolve_launch_target(self.base_dir)
+                if not update_windows_shortcut_icon(
+                    target_path=target_exe,
+                    ico_path=ico_path,
+                    shortcut_path=lnk_path,
+                    create_if_missing=True,
+                    arguments=launch_args,
+                    working_dir=work_dir,
+                    description="KrosmoLens - Passive Wakfu Companion",
+                ):
+                    lnk_path = None
+        if lnk_path is not None:
+            _notify(
+                self,
+                tr("dofus_picker_title"),
+                tr("dofus_shortcut_ok", dofus=tr_dofus(dkey), path=str(lnk_path)),
+                icon_name="collect",
+            )
+        else:
+            _notify(
+                self,
+                tr("dofus_picker_title"),
+                tr("dofus_shortcut_err"),
+                icon_name="bell",
+                warning=True,
+            )
+
+

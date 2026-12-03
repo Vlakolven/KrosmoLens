@@ -1,15 +1,17 @@
-﻿"""KrosmoLens: 100% passive read-only Wakfu-styled modular combat & session companion."""
+"""KrosmoLens: 100% passive read-only Wakfu-styled modular combat & session companion."""
 
 from __future__ import annotations
 
 import ctypes
 import faulthandler
 import html
+import json
 import os
 import re
 import sys
 import time
 import traceback
+import urllib.request
 import uuid
 from collections import Counter
 from pathlib import Path
@@ -27,9 +29,11 @@ from PyQt5.QtCore import (
     QRect,
     QRectF,
     Qt,
+    QThread,
     QTimer,
     QUrl,
     QVariantAnimation,
+    pyqtSignal,
 )
 from PyQt5.QtGui import (
     QColor,
@@ -73,16 +77,26 @@ from PyQt5.QtWidgets import (
     QSizePolicy,
     QSpinBox,
     QStackedWidget,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
+
+try:
+    from PyQt5.QtNetwork import QLocalServer, QLocalSocket
+except ImportError:  # pragma: no cover
+    QLocalServer = None  # type: ignore[assignment]
+    QLocalSocket = None  # type: ignore[assignment]
 
 from art import (
     BREED_ROLES,
     DOFUS_CATALOG,
     WakfuDialog,
+    _normalize_wakfu_contents,
     breed_name,
+    close_jar_caches,
     default_shortcut_path,
+    discover_wakfu_contents_dir,
     dofus_accent,
     dofus_label,
     format_item_rarity,
@@ -107,11 +121,13 @@ from art import (
     pil_to_qpixmap,
     resolve_launch_target,
     save_dofus_ico,
+    set_wakfu_dir,
     spell_description,
     spell_display_name,
     state_description,
     state_display_name,
     update_windows_shortcut_icon,
+    warmup_game_indices_async,
 )
 from narrator import (
     VALID_VOICE_FX,
@@ -159,2207 +175,104 @@ from parser import (
     save_persisted_history,
 )
 
-ELEM_COLORS: dict[str, str] = {
-    "Fuego": "#d96b43",
-    "Agua": "#35a7d8",
-    "Tierra": "#7ab839",
-    "Aire": "#a864c9",
-    "Luz": "#f2dc7e",
-    "Stasis": "#c864b8",
-    "Neutral": "#b0bcc2",
-    "Otro": "#9aa5ad",
-}
 
-ELEM_ICON_NAMES: dict[str, str] = {
-    "Fuego": "elem_fuego",
-    "Agua": "elem_agua",
-    "Tierra": "elem_tierra",
-    "Aire": "elem_aire",
-    "Luz": "elem_luz",
-    "Stasis": "elem_stasis",
-    "Neutral": "elem_neutral",
-}
-
-CUSTOM_METRICS: list[tuple[str, str]] = [
-    ("art", "Arte del personaje"),
-    ("turn_stats", "Turno actual: daño y hechizos"),
-    ("timers", "Cronómetro: combate y mazmorra"),
-    ("states", "Estados: activos propios y enemigos"),
-    ("combat_dmg", "Combate: Daño y DPS"),
-    ("combat_def", "Combate: Daño recibido, curas y armadura"),
-    ("combat_crit", "Combate: Críticos, anticipación y mejor golpe"),
-    ("combat_kills_turns", "Combate: Bajas, duración y turnos"),
-    ("combat_elements", "Combate: Daño por elementos"),
-    ("combat_spells", "Combate: Tabla de hechizos usados"),
-    ("autopsy", "Autopsia: daño recibido por hechizo"),
-    ("xp", "Sesión/Combate: XP y XP/hora"),
-    ("next_lvl", "Progreso: XP para próximo nivel"),
-    ("kamas", "Economía: Kamas (combate y sesión)"),
-    ("economy", "Economía: kamas/h, reciclaje y logros"),
-    ("rewards_drops", "Botín: Retos, misiones y drops"),
-]
-
-DETACH_TREE: list[tuple[str, str | None, Any]] = [
-    (
-        "Personaje y Arte",
-        "book",
-        [
-            ("art", "Panel completo (Arte + clase + XP)"),
-            ("art_portrait", "Solo retrato / arte"),
-            ("art_xp", "Solo barra de progreso XP"),
-        ],
-    ),
-    (
-        "Cronómetro",
-        "hourglass",
-        [
-            ("timer", "Completo (Combate + Mazmorra)"),
-            ("timer_combat", "Solo reloj de combate"),
-            ("timer_dungeon", "Solo cronómetro de mazmorra"),
-        ],
-    ),
-    (
-        "Combate en vivo",
-        "sword",
-        [
-            ("combat", "Panel completo de combate"),
-            ("combat_kpi", "Cabecera y KPIs (Daño / DPS / Mejor golpe)"),
-            ("turn", "Turno actual (con navegación < >)"),
-            ("combat_stats", "Resumen defensivo (Recibido / Curas / Armadura)"),
-            ("combat_elements", "Daño por elementos"),
-            ("combat_spells", "Tabla de hechizos usados"),
-            ("combat_rewards", "Recompensas del combate"),
-            ("combat_autopsy", "Autopsia de daño recibido"),
-        ],
-    ),
-    (
-        "Estados",
-        "spell",
-        [
-            ("states", "Panel completo (Propios + Enemigos)"),
-            ("states_player", "Solo mis estados"),
-            ("states_enemies", "Solo estados en enemigos"),
-        ],
-    ),
-    (
-        "Sesión",
-        "timeline",
-        [
-            ("session", "Panel completo de sesión"),
-            ("session_kpi", "KPIs de sesión (Daño / XP / Balance)"),
-            ("session_combat", "Resumen de combate acumulado"),
-            ("session_economy", "Economía y progreso (Kamas/h, Logros, Drops)"),
-            ("session_spells", "Hechizos y elementos de sesión"),
-        ],
-    ),
-    ("global_session", "compass", "Sesión global (cuenta)"),
-    ("loot", "collect", "Botín / Drops"),
-    ("party", "battle", "Grupo / Aliados"),
-    ("splits", "trophy", "Récords / Splits"),
-    ("history", "book", "Historial de combates"),
-    ("alerts", "bell", "Alertas de chat"),
-    ("narrator", "sword", "Narrador en vivo (subtítulo + voz)"),
-]
-
-_CAT_I18N_KEYS: dict[str, str] = {
-    "Personaje y Arte": "cat_art",
-    "Cronómetro": "cat_timer",
-    "Combate en vivo": "cat_combat",
-    "Estados": "cat_states",
-    "Sesión": "cat_session",
-}
-
-_MOD_I18N_KEYS: dict[str, str] = {
-    k: f"mod_{k}"
-    for k in (
-        "art",
-        "art_portrait",
-        "art_xp",
-        "timer",
-        "timer_combat",
-        "timer_dungeon",
-        "combat",
-        "combat_kpi",
-        "turn",
-        "combat_stats",
-        "combat_elements",
-        "combat_spells",
-        "combat_rewards",
-        "combat_autopsy",
-        "states",
-        "states_player",
-        "states_enemies",
-        "session",
-        "session_kpi",
-        "session_combat",
-        "session_economy",
-        "session_spells",
-        "global_session",
-        "loot",
-        "party",
-        "splits",
-        "history",
-        "alerts",
-        "narrator",
-    )
-}
-
-
-def localized_module_title(kind: str, fallback: str = "") -> str:
-    mkey = _MOD_I18N_KEYS.get(kind)
-    return tr(mkey) if mkey else fallback
-
-
-def _bind_i18n(
-    widget: QWidget,
-    key: str = "",
-    prefix: str = "",
-    upper: bool = False,
-    tip_key: str | None = None,
-) -> QWidget:
-    if key:
-        widget.setProperty("_i18n_key", key)
-        widget.setProperty("_i18n_prefix", prefix)
-        widget.setProperty("_i18n_upper", upper)
-    if tip_key:
-        widget.setProperty("_i18n_tip_key", tip_key)
-    return widget
-
-
-def _retranslate_tree(root: QWidget) -> None:
-    for child in root.findChildren(QWidget):
-        k = child.property("_i18n_key")
-        if k:
-            val = tr(str(k))
-            if child.property("_i18n_upper"):
-                val = val.upper()
-            prefix = str(child.property("_i18n_prefix") or "")
-            txt = f"{prefix}{val}"
-            if isinstance(child, (QLabel, QAbstractButton)):
-                child.setText(txt)
-            elif hasattr(child, "setPlaceholderText"):
-                child.setPlaceholderText(txt)
-        tk = child.property("_i18n_tip_key")
-        if tk:
-            child.setToolTip(tr(str(tk)))
-
-
-_REC_MONSTER_SUFFIX_RE = re.compile(r"^(.*?)(?:\s+(x\d+|\+\d+))?$")
-
-
-def localized_enemy_summary(fight: FightStats, lang: str | None = None) -> str:
-    """Return fight enemy summary localized to the active app language."""
-    names = fight.initial_enemy_names or sorted(fight.enemies)
-    if not names:
-        return tr("scope_fight")
-    code = lang or get_language()
-    counts = Counter(names)
-    items = [
-        (monster_display_name(nm, breed_id=fight.enemy_breeds.get(nm), lang=code), cnt)
-        for nm, cnt in counts.items()
-    ]
-    if len(items) == 1:
-        name, cnt = items[0]
-        return f"{name} x{cnt}" if cnt > 1 else name
-    if len(items) == 2:
-        return ", ".join(f"{n} x{c}" if c > 1 else n for n, c in items)
-    first_n, first_c = items[0]
-    head = f"{first_n} x{first_c}" if first_c > 1 else first_n
-    extra = sum(c for _, c in items[1:])
-    return f"{head} +{extra}"
-
-
-def localized_source_label(
-    src: str,
-    enemy_breeds: dict[str, int] | None = None,
-    lang: str | None = None,
-) -> str:
-    """Localize 'Monster · Spell' incoming-damage source labels for display."""
-    raw = (src or "").strip()
-    if not raw:
-        return raw
-    code = lang or get_language()
-    if " · " in raw:
-        left, right = raw.split(" · ", 1)
-        left_s, right_s = left.strip(), right.strip()
-        bid = enemy_breeds.get(left_s) if enemy_breeds else None
-        return f"{monster_display_name(left_s, breed_id=bid, lang=code)} · {spell_display_name(right_s, lang=code)}"
-    bid = enemy_breeds.get(raw) if enemy_breeds else None
-    return monster_display_name(raw, breed_id=bid, lang=code)
-
-
-def localized_record_label(
-    label: str,
-    kind: str = "fight",
-    primary_enemy: str = "",
-    breed_id: int | None = None,
-    lang: str | None = None,
-) -> str:
-    """Localize saved fight-record enemy summaries without touching custom dungeon run names."""
-    raw = (label or "").strip()
-    if not raw:
-        return tr("scope_fight") if kind == "fight" else raw
-    if kind != "fight":
-        return raw
-    if raw == "Combate":
-        return tr("scope_fight")
-    code = lang or get_language()
-    p_low = (primary_enemy or "").strip().lower()
-    parts: list[str] = []
-    for piece in raw.split(", "):
-        m = _REC_MONSTER_SUFFIX_RE.match(piece.strip())
-        if not m:
-            parts.append(piece)
-            continue
-        base = m.group(1).strip()
-        suf = m.group(2) or ""
-        bid = breed_id if (breed_id is not None and base.lower() == p_low) else None
-        disp = monster_display_name(base, breed_id=bid, lang=code)
-        parts.append(f"{disp} {suf}".strip())
-    return ", ".join(parts)
-
-_SCROLLBAR_QSS = (
-    "QScrollArea { background: transparent; border: none; }"
-    "QScrollArea > QWidget > QWidget { background: transparent; }"
-    "QScrollBar:vertical { background: #14171c; width: 6px; margin: 0; border-radius: 3px; }"
-    "QScrollBar::handle:vertical { background: #5a5242; min-height: 20px; border-radius: 3px; }"
-    "QScrollBar::handle:vertical:hover { background: #8c7e62; }"
-    "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
-    "QScrollBar:horizontal { background: #14171c; height: 6px; margin: 0; border-radius: 3px; }"
-    "QScrollBar::handle:horizontal { background: #5a5242; min-width: 20px; border-radius: 3px; }"
-    "QScrollBar::handle:horizontal:hover { background: #8c7e62; }"
-    "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }"
+from ui_common import (
+    APP_VERSION,
+    GITHUB_RELEASES_API_URL,
+    GITHUB_RELEASES_PAGE_URL,
+    _parse_semver,
+    _UpdateCheckWorker,
+    ELEM_COLORS,
+    ELEM_ICON_NAMES,
+    CUSTOM_METRICS,
+    DETACH_TREE,
+    _CAT_I18N_KEYS,
+    _MOD_I18N_KEYS,
+    localized_module_title,
+    _bind_i18n,
+    _retranslate_tree,
+    _REC_MONSTER_SUFFIX_RE,
+    localized_enemy_summary,
+    localized_source_label,
+    localized_record_label,
+    _SCROLLBAR_QSS,
+    _PANEL_QSS,
+    _DOCK_CARD_QSS,
+    _WAKFU_BTN_HERO_TEAL,
+    _WAKFU_BTN_HERO_GOLD,
+    _WAKFU_BTN_HERO_DANGER,
+    _WAKFU_PILL_ON,
+    _WAKFU_PILL_OFF,
+    _SECTION_TITLE_QSS,
+    _HDR_BTN_QSS,
+    _HEADER_BAR_QSS,
+    _MENU_QSS,
+    _WAKFU_DIALOG_QSS,
+    fmt_int,
+    fmt_compact,
+    fmt_duration,
+    fmt_stopwatch,
+    _make_monster_portrait_label,
+    _make_item_icon_label,
+    _render_autopsy_html,
+    _format_stat_mods_line,
+    _render_control_mods_html,
+    render_fight_card_png,
+    _clear_layout,
+    _FitWidthScrollArea,
+    _animations_enabled,
+    get_official_legal_urls,
+    open_external_url,
+    _WakfuCopperBar,
+    _WakfuAnimatedTabBar,
+    _WakfuAnimatedStack,
+    _make_section_header,
+    _mini_pill,
+    _parse_element_key,
+    _element_color,
+    _apply_game_icon,
+    _inline_icon_html,
+    _element_badge_html,
+    _format_damage_html,
+    _make_kpi_tile,
+    _make_stat_pair,
+    _render_elements_html,
+    _SpellTipPopup,
+    _SpellTipRow,
+    _seal_spell_row,
+    _create_spell_table_widget,
+    _populate_spell_table,
+    _choose_custom_image_path,
+    _get_player_art_prefs,
+    _save_player_art_pref,
+    snap_widget_position,
+    _WakfuHeaderBar,
+    _WakfuShellFrame,
+    DungeonStopwatch,
 )
-
-# Authentic Wakfu Neo-UI surfaces (sampled from gui.jar NP-window-1 / NP-BG-1 / HeaderMediumCopper)
-_PANEL_QSS = (
-    "QFrame { background: rgba(31, 35, 42, 232); border: 1px solid #353b45; border-radius: 5px; }"
+from pills_hud import (
+    NarratorTickerView,
+    NarratorToastWindow,
+    _is_wakfu_or_krosmolens_foreground,
+    _passes_min_rarity,
+    _is_vip_rarity,
+    _chat_channel_style,
+    _make_pill_badge,
+    _CountdownCardBase,
+    _WakfuStatPill,
+    _WakfuLootBundleCard,
+    _WakfuRankingPillCard,
+    PillHudWindow,
 )
-
-_DOCK_CARD_QSS = (
-    "QFrame { background: rgba(26, 29, 36, 234); border: 1px solid #383e48; border-radius: 6px; }"
+from dialogs import (
+    NoticeDialog,
+    _notify,
+    RunSplitDialog,
+    ClearHistoryDialog,
+    LegalNoticeDialog,
+    LanguagePickerDialog,
+    DofusPickerDialog,
 )
-
-_WAKFU_BTN_HERO_TEAL = (
-    "QPushButton { "
-    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #267c8a, stop:0.55 #1d6470, stop:1 #164e58); "
-    "color: #f6f3e8; border: 1px solid #3b9aa9; border-top-color: #6bc8d6; border-radius: 4px; "
-    "font-size: 10px; font-weight: bold; padding: 5px 8px; text-align: left; }"
-    "QPushButton:hover { "
-    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2d92a2, stop:0.55 #237786, stop:1 #1b5c68); "
-    "border-color: #e8d189; color: #ffffff; }"
-)
-
-_WAKFU_BTN_HERO_GOLD = (
-    "QPushButton { "
-    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #776a52, stop:0.55 #5a503d, stop:1 #443c2d); "
-    "color: #faf2dc; border: 1px solid #a89670; border-top-color: #e8d189; border-radius: 4px; "
-    "font-size: 10px; font-weight: bold; padding: 5px 8px; }"
-    "QPushButton:hover { "
-    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #8d7e62, stop:0.55 #6e614a, stop:1 #524836); "
-    "border-color: #f5e2a8; color: #ffffff; }"
-)
-
-_WAKFU_BTN_HERO_DANGER = (
-    "QPushButton { "
-    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #632c32, stop:0.55 #492025, stop:1 #331619); "
-    "color: #fae0e0; border: 1px solid #964850; border-top-color: #c96c74; border-radius: 4px; "
-    "font-size: 10px; font-weight: bold; padding: 5px 8px; }"
-    "QPushButton:hover { "
-    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #7a373f, stop:0.55 #5c282e, stop:1 #411c20); "
-    "border-color: #ef99a0; color: #ffffff; }"
-)
-
-_WAKFU_PILL_ON = (
-    "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-    "stop:0 rgba(108, 97, 74, 215), stop:1 rgba(54, 49, 40, 215)); color: #fff6dc; "
-    "border: 1px solid #cbb67c; border-left: 3px solid #e8d189; border-radius: 4px; "
-    "font-size: 10px; font-weight: bold; text-align: left; padding: 4px 7px; }"
-    "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-    "stop:0 rgba(126, 113, 86, 235), stop:1 rgba(68, 61, 49, 235)); }"
-)
-
-_WAKFU_PILL_OFF = (
-    "QPushButton { background: #1c2027; color: #c4c8cf; border: 1px solid #2e343e; "
-    "border-left: 2px solid #4d483d; border-radius: 4px; font-size: 10px; "
-    "text-align: left; padding: 4px 7px; }"
-    "QPushButton:hover { background: #262b34; border-color: #8c7e62; color: #f6efe0; }"
-)
-
-_SECTION_TITLE_QSS = (
-    "color: #dfd6c1; font-size: 10px; font-weight: bold; "
-    "background: transparent; border: none; padding-top: 2px;"
-)
-
-_HDR_BTN_QSS = (
-    "QPushButton { background: rgba(16, 26, 30, 140); color: #ece7da; "
-    "border: 1px solid rgba(224, 214, 186, 85); border-radius: 3px; "
-    "font-size: 11px; font-weight: bold; padding: 0px 4px; }"
-    "QPushButton:hover { background: rgba(114, 102, 78, 215); border-color: #e8d189; color: #ffffff; }"
-)
-
-_HEADER_BAR_QSS = (
-    "QFrame { "
-    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-    "stop:0 #2594a6, stop:0.55 #1d7484, stop:1 #165966); "
-    "border-bottom: 1px solid #3fa7b8; "
-    "border-top-left-radius: 5px; border-top-right-radius: 5px; }"
-)
-
-_MENU_QSS = (
-    "QMenu { background: #1d2128; color: #eee8da; border: 1px solid #6b614d; "
-    "border-radius: 5px; padding: 4px; font-family: 'Segoe UI'; font-size: 11px; }"
-    "QMenu::item { padding: 5px 22px 5px 10px; border-radius: 3px; }"
-    "QMenu::item:selected { background: #4a4334; color: #fff7df; }"
-    "QMenu::separator { height: 1px; background: #303640; margin: 4px 6px; }"
-)
-
-_WAKFU_DIALOG_QSS = """
-    QDialog { background: #1a1d24; color: #eee8da; font-family: 'Segoe UI'; font-size: 12px; }
-    QLabel { color: #d5cfc0; }
-    QLineEdit, QComboBox, QSpinBox { background: #12151a; color: #f2ead9; border: 1px solid #564f40; border-radius: 4px; padding: 4px 6px; }
-    QComboBox QAbstractItemView { background: #1c2027; color: #f2ead9; selection-background-color: #4d4536; }
-    QCheckBox { color: #e2dccd; spacing: 6px; padding: 2px; }
-    QCheckBox::indicator { width: 14px; height: 14px; border: 1px solid #6c614c; border-radius: 3px; background: #12151a; }
-    QCheckBox::indicator:checked { background: #228797; border-color: #e8d189; }
-    QPushButton { background: #36332c; color: #f0e8d4; border: 1px solid #6e634c; border-radius: 4px; padding: 5px 9px; }
-    QPushButton:hover { background: #4b4539; border-color: #e8d189; }
-    QPushButton#saveBtn { background: #228797; color: #ffffff; font-weight: bold; border: 1px solid #5bc0d0; }
-    QPushButton#saveBtn:hover { background: #2b9eb0; }
-"""
-
-
-def fmt_int(value: int | float) -> str:
-    """Format integer with dot thousands separators."""
-    return f"{int(round(value)):,}".replace(",", ".")
-
-
-def fmt_compact(value: int | float) -> str:
-    """Format large numbers compactly (e.g. 1,2M or 4,5k)."""
-    num = float(value)
-    abs_num = abs(num)
-    if abs_num >= 1_000_000:
-        return f"{num / 1_000_000:.1f}M".replace(".", ",")
-    if abs_num >= 1_000:
-        return f"{num / 1_000:.1f}k".replace(".", ",")
-    return fmt_int(num)
-
-
-def fmt_duration(seconds: float) -> str:
-    """Format duration as Xs or MmSs."""
-    sec = max(0, int(round(seconds)))
-    if sec < 60:
-        return f"{sec}s"
-    mins, rem = divmod(sec, 60)
-    return f"{mins}m{rem:02d}s"
-
-
-def fmt_stopwatch(seconds: float, include_hours: bool = False) -> str:
-    """Format duration as MM:SS or HH:MM:SS."""
-    sec = max(0, int(seconds))
-    mins, s = divmod(sec, 60)
-    hrs, m = divmod(mins, 60)
-    if include_hours or hrs > 0:
-        return f"{hrs:02d}:{m:02d}:{s:02d}"
-    return f"{m:02d}:{s:02d}"
-
-
-def _make_monster_portrait_label(
-    breed_id: int | None,
-    name: str,
-    width: int = 38,
-    height: int = 22,
-    ko: bool = False,
-) -> QLabel:
-    lbl = QLabel()
-    lbl.setFixedSize(width, height)
-    lbl.setAlignment(Qt.AlignCenter)
-    border_col = "#963b42" if ko else "#346e78"
-    bg_col = "rgba(38, 16, 18, 200)" if ko else "rgba(12, 24, 30, 210)"
-    lbl.setStyleSheet(
-        f"background: {bg_col}; border: 1px solid {border_col}; border-radius: 3px;"
-    )
-    pm = load_monster_qpixmap(
-        breed_id=breed_id, name=name, width=width - 2, height=height - 2
-    )
-    if pm is None or pm.isNull():
-        pm = load_game_qpixmap("skull", min(width, height) - 6, "#d97a70")
-    if pm is not None and not pm.isNull():
-        if ko:
-            dim = QPixmap(pm.size())
-            dim.fill(Qt.transparent)
-            p = QPainter(dim)
-            p.setOpacity(0.45)
-            p.drawPixmap(0, 0, pm)
-            p.end()
-            pm = dim
-        lbl.setPixmap(pm)
-    return lbl
-
-
-def _make_item_icon_label(item_name: str, size: int = 24) -> QLabel:
-    lbl = QLabel()
-    lbl.setFixedSize(size + 4, size + 4)
-    lbl.setAlignment(Qt.AlignCenter)
-    lbl.setStyleSheet(
-        "background: rgba(13, 22, 28, 210); border: 1px solid #486e75; border-radius: 4px;"
-    )
-    pm = load_item_qpixmap(item_name, size=size) or load_game_qpixmap("collect", size - 8, "#9be0b0")
-    if pm is not None and not pm.isNull():
-        lbl.setPixmap(pm)
-    return lbl
-
-
-def _render_autopsy_html(fight: FightStats | None) -> str:
-    if fight is None or fight.damage_taken <= 0:
-        return f'<span style="color:#76868f;">{html.escape(tr("no_dmg_taken"))}</span>'
-    lines: list[str] = []
-    ordered = sorted(
-        fight.incoming_by_source.items(),
-        key=lambda kv: kv[1].damage,
-        reverse=True,
-    )[:4]
-    for src, sp in ordered:
-        dom = sp.dominant_element()
-        dmg_html = _format_damage_html(fmt_int(sp.damage), dom)
-        lines.append(
-            f'<span style="color:#e5d8d5;">{html.escape(src)}</span> '
-            f'<span style="color:#8fa0a8;">({sp.hits}x)</span>: {dmg_html}'
-        )
-    if fight.last_hits_taken:
-        tail = " · ".join(
-            _format_damage_html(f"-{fmt_int(amt)}", ek, show_light_badge=False)
-            for amt, _src, ek, _clk in fight.last_hits_taken[-3:]
-        )
-        prefix = tr("ko_hits") if fight.player_ko else tr("last_hits")
-        lines.append(f'<span style="color:#9eb0b8;">{html.escape(prefix)}</span>{tail}')
-    return "<br/>".join(lines)
-
-
-def _format_stat_mods_line(mods: dict[str, int]) -> str:
-    order = ("dmg_pct", "crit_pct", "res_elem", "heal_res", "mastery", "dodge", "lock", "range")
-    chips: list[str] = []
-    for k in order:
-        val = int(mods.get(k, 0))
-        if val == 0:
-            continue
-        sign = "+" if val > 0 else ""
-        col = "#7ab839" if val > 0 else "#e06c6e"
-        lbl = tr(f"stat_mod_{k}")
-        chips.append(f'<b style="color:{col};">{sign}{val}</b> <span style="color:#cfd6df;">{html.escape(lbl)}</span>')
-    return " · ".join(chips)
-
-
-def _render_control_mods_html(fight: FightStats | None) -> str:
-    """Format PA/PM/PW control totals and peak stat modifiers for FightDetailView."""
-    if fight is None:
-        return ""
-    lines: list[str] = []
-    rem = [
-        f'<b style="color:{c};">-{v} {k}</b>'
-        for v, k, c in (
-            (fight.ap_removed, "PA", "#5cc8f0"),
-            (fight.mp_removed, "PM", "#88c959"),
-            (fight.wp_removed, "PW", "#b884e6"),
-        )
-        if v > 0
-    ]
-    if rem:
-        lines.append(
-            f'<span style="color:#9ea7b2;">{html.escape(tr("ctrl_removed_lbl"))}:</span> '
-            + " · ".join(rem)
-        )
-    gain = [
-        f'<b style="color:{c};">+{v} {k}</b>'
-        for v, k, c in (
-            (fight.ap_gained, "PA", "#5cc8f0"),
-            (fight.mp_gained, "PM", "#88c959"),
-            (fight.wp_gained, "PW", "#b884e6"),
-        )
-        if v > 0
-    ]
-    if gain:
-        lines.append(
-            f'<span style="color:#9ea7b2;">{html.escape(tr("ctrl_gained_lbl"))}:</span> '
-            + " · ".join(gain)
-        )
-    lost = [
-        f'<b style="color:#e06c6e;">-{v} {k}</b>'
-        for v, k in ((fight.ap_lost, "PA"), (fight.mp_lost, "PM"), (fight.wp_lost, "PW"))
-        if v > 0
-    ]
-    if lost:
-        lines.append(
-            f'<span style="color:#9ea7b2;">{html.escape(tr("ctrl_lost_lbl"))}:</span> '
-            + " · ".join(lost)
-        )
-    pj_mods = _format_stat_mods_line(fight.stat_mods_player)
-    if pj_mods:
-        lines.append(
-            f'<span style="color:#9ea7b2;">{html.escape(tr("ctrl_mods_pj"))}:</span> {pj_mods}'
-        )
-    en_mods = _format_stat_mods_line(fight.stat_mods_enemies)
-    if en_mods:
-        lines.append(
-            f'<span style="color:#9ea7b2;">{html.escape(tr("ctrl_mods_enem"))}:</span> {en_mods}'
-        )
-    return "<br/>".join(lines)
-
-
-def render_fight_card_png(
-    fight: FightStats,
-    player_name: str,
-    player_breed: int | None,
-    player_sex: int,
-    custom_img: str,
-    base_dir: Path,
-    dofus_key: str = "emeraude",
-) -> QPixmap:
-    """Render an authentic 780x470 Wakfu Neo-UI summary card QPixmap ready to save for Discord."""
-    W, H = 780, 470
-    pm = QPixmap(W, H)
-    pm.fill(Qt.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.Antialiasing, True)
-    p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-
-    accent = dofus_accent(dofus_key)
-    acc_c = QColor(accent)
-
-    # Outer obsidian chamfered card
-    outer = QPainterPath()
-    cut = 14.0
-    outer.moveTo(cut, 1.0)
-    outer.lineTo(W - cut, 1.0)
-    outer.lineTo(W - 1.0, cut)
-    outer.lineTo(W - 1.0, H - cut)
-    outer.lineTo(W - cut, H - 1.0)
-    outer.lineTo(cut, H - 1.0)
-    outer.lineTo(1.0, H - cut)
-    outer.lineTo(1.0, cut)
-    outer.closeSubpath()
-
-    p.save()
-    p.setClipPath(outer)
-    bg = QLinearGradient(0, 0, W, H)
-    bg.setColorAt(0.0, QColor(24, 29, 38, 255))
-    bg.setColorAt(0.55, QColor(17, 20, 27, 255))
-    bg.setColorAt(1.0, QColor(12, 15, 21, 255))
-    p.fillPath(outer, bg)
-
-    # Subtle top warm Wakfu header glow
-    top_bar = QLinearGradient(0, 0, W, 0)
-    top_bar.setColorAt(0.0, QColor(74, 64, 46, 215))
-    top_bar.setColorAt(0.5, QColor(52, 46, 35, 195))
-    top_bar.setColorAt(1.0, QColor(34, 38, 46, 215))
-    p.fillRect(QRectF(0, 0, W, 44), top_bar)
-    p.setPen(QPen(QColor(232, 209, 137, 170), 1.0))
-    p.drawLine(0, 44, W, 44)
-
-    # --- LEFT HERO PANEL (x=14..220, y=56..390) ---
-    hero_rect = QRectF(14, 56, 206, 334)
-    p.save()
-    hp_path = QPainterPath()
-    hp_path.addRoundedRect(hero_rect, 8.0, 8.0)
-    p.setClipPath(hp_path)
-    p.fillRect(hero_rect, QColor(16, 20, 26, 240))
-
-    bg_img = load_breed_background(player_breed)
-    if bg_img is not None:
-        bg_pm = pil_to_qpixmap(bg_img)
-        if not bg_pm.isNull():
-            scaled_bg = bg_pm.scaled(
-                int(hero_rect.width()),
-                int(hero_rect.height()),
-                Qt.KeepAspectRatioByExpanding,
-                Qt.SmoothTransformation,
-            )
-            p.drawPixmap(int(hero_rect.left()), int(hero_rect.top()), scaled_bg)
-            p.fillRect(hero_rect, QColor(12, 16, 22, 125))
-
-    hero_img = load_full_character_art(
-        player_breed, player_sex, custom_img, base_dir=base_dir
-    )
-    if hero_img is not None:
-        hpm = pil_to_qpixmap(hero_img)
-        if not hpm.isNull():
-            sh = hpm.scaled(
-                int(hero_rect.width() - 12),
-                int(hero_rect.height() - 62),
-                Qt.KeepAspectRatio,
-                Qt.SmoothTransformation,
-            )
-            hx = int(hero_rect.left() + (hero_rect.width() - sh.width()) / 2)
-            hy = int(hero_rect.top() + 8)
-            p.drawPixmap(hx, hy, sh)
-
-    # Bottom scrim inside hero frame for player name & class
-    scrim = QLinearGradient(0, hero_rect.bottom() - 96, 0, hero_rect.bottom())
-    scrim.setColorAt(0.0, QColor(12, 15, 20, 0))
-    scrim.setColorAt(0.45, QColor(12, 15, 20, 215))
-    scrim.setColorAt(1.0, QColor(12, 15, 20, 248))
-    p.fillRect(QRectF(hero_rect.left(), hero_rect.bottom() - 96, hero_rect.width(), 96), scrim)
-
-    info = load_class_info(player_breed, lang=get_language())
-    cls_name = info["name"] if player_breed is not None else tr("adventurer")
-    f_name = QFont("Segoe UI", 13, QFont.Bold)
-    p.setFont(f_name)
-    p.setPen(QColor("#fbf4e2"))
-    p.drawText(
-        QRectF(hero_rect.left() + 10, hero_rect.bottom() - 62, hero_rect.width() - 20, 24),
-        Qt.AlignLeft | Qt.AlignVCenter,
-        player_name or tr("adventurer"),
-    )
-    f_cls = QFont("Segoe UI", 9)
-    p.setFont(f_cls)
-    p.setPen(QColor("#d9cca6"))
-    p.drawText(
-        QRectF(hero_rect.left() + 10, hero_rect.bottom() - 40, hero_rect.width() - 20, 18),
-        Qt.AlignLeft | Qt.AlignVCenter,
-        cls_name,
-    )
-
-    won = not fight.player_ko
-    res_col = QColor("#7ab839") if won else QColor("#e06c6e")
-    res_txt = tr("victory").upper() if won else tr("defeat").upper()
-    badge_r = QRectF(hero_rect.left() + 10, hero_rect.bottom() - 22, 82, 16)
-    p.setPen(QPen(res_col, 1.0))
-    p.setBrush(QColor(res_col.red(), res_col.green(), res_col.blue(), 48))
-    p.drawRoundedRect(badge_r, 3.0, 3.0)
-    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-    p.setPen(res_col)
-    p.drawText(badge_r, Qt.AlignCenter, res_txt)
-    p.restore()
-
-    p.setPen(QPen(QColor(acc_c.red(), acc_c.green(), acc_c.blue(), 170), 1.4))
-    p.setBrush(Qt.NoBrush)
-    p.drawRoundedRect(hero_rect, 8.0, 8.0)
-
-    # --- TOP HEADER BAR CONTENT ---
-    dpm = load_dofus_qpixmap(dofus_key, 26)
-    if dpm is not None and not dpm.isNull():
-        p.drawPixmap(16, 9, dpm)
-    dur = fight.duration(None if not fight.active else time.monotonic())
-    dps = fight.dps(None if not fight.active else time.monotonic())
-    p.setFont(QFont("Segoe UI", 12, QFont.Bold))
-    p.setPen(QColor("#fbf4e2"))
-    loc_enemies = localized_enemy_summary(fight)
-    hdr_title = f"#{fight.number} · {loc_enemies}" if fight.number else loc_enemies
-    p.drawText(QRectF(50, 6, 510, 32), Qt.AlignLeft | Qt.AlignVCenter, hdr_title)
-
-    p.setFont(QFont("Segoe UI", 9, QFont.Bold))
-    p.setPen(QColor("#e8d189"))
-    p.drawText(
-        QRectF(565, 6, 198, 32),
-        Qt.AlignRight | Qt.AlignVCenter,
-        f"⏱ {fmt_duration(dur)}  ·  {fight.turns} {tr('turns_word')}",
-    )
-
-    # --- RIGHT STAGE: 3 BIG KPI CARDS (x=234..764, y=56..126) ---
-    dom = fight.dominant_element()
-    dom_col = ELEM_COLORS.get(dom, "#f0c869")
-    kpi_specs = [
-        (tr("kpi_dmg_total").upper(), fmt_int(fight.damage_dealt), tr_element(dom) if dom else "", dom_col),
-        (tr("kpi_dps").upper(), f"{fmt_int(dps)}/s", f"{fight.hits} hits", "#5cc8f0"),
-        (
-            tr("kpi_best_hit").upper(),
-            fmt_int(fight.best_hit[0]) if fight.best_hit[0] > 0 else "—",
-            spell_display_name(fight.best_hit[1])[:20] if fight.best_hit[0] > 0 else "",
-            "#f2d144",
-        ),
-    ]
-    kw = 170
-    for idx, (klbl, kval, ksub, kcol) in enumerate(kpi_specs):
-        kr = QRectF(234 + idx * (kw + 10), 56, kw, 70)
-        p.setPen(QPen(QColor(92, 86, 68, 175), 1.0))
-        p.setBrush(QColor(24, 29, 37, 236))
-        p.drawRoundedRect(kr, 6.0, 6.0)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(kcol))
-        p.drawRect(QRectF(kr.left() + 1, kr.top() + 1, kr.width() - 2, 2.5))
-
-        p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-        p.setPen(QColor("#9ea8b4"))
-        p.drawText(QRectF(kr.left() + 10, kr.top() + 8, kr.width() - 20, 14), Qt.AlignLeft, klbl)
-        p.setFont(QFont("Segoe UI", 16, QFont.Bold))
-        p.setPen(QColor(kcol))
-        p.drawText(QRectF(kr.left() + 10, kr.top() + 23, kr.width() - 20, 26), Qt.AlignLeft, kval)
-        if ksub:
-            p.setFont(QFont("Segoe UI", 8))
-            p.setPen(QColor("#c7ced6"))
-            p.drawText(QRectF(kr.left() + 10, kr.top() + 50, kr.width() - 20, 15), Qt.AlignLeft, ksub)
-
-    # --- MIDDLE LEFT: TOP 4 SPELLS (x=234..526, y=138..304) ---
-    sp_box = QRectF(234, 138, 292, 166)
-    p.setPen(QPen(QColor(64, 72, 84, 190), 1.0))
-    p.setBrush(QColor(20, 24, 31, 232))
-    p.drawRoundedRect(sp_box, 6.0, 6.0)
-    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-    p.setPen(QColor("#e8d189"))
-    p.drawText(QRectF(sp_box.left() + 10, sp_box.top() + 7, sp_box.width() - 20, 16), Qt.AlignLeft, tr("sec_spells").upper())
-
-    top_spells = sorted(
-        fight.spells.items(), key=lambda kv: (kv[1].damage, kv[1].uses), reverse=True
-    )[:4]
-    total_d = max(1, fight.damage_dealt)
-    for idx, (sname, sp) in enumerate(top_spells):
-        ry = sp_box.top() + 28 + idx * 33
-        spm = load_spell_qpixmap(sname, size=22)
-        if spm is not None and not spm.isNull():
-            p.drawPixmap(int(sp_box.left() + 10), int(ry), spm)
-        el = sp.dominant_element()
-        ecol = QColor(ELEM_COLORS.get(el, "#e8d189"))
-        p.setFont(QFont("Segoe UI", 9, QFont.Bold))
-        p.setPen(QColor("#f4efe2"))
-        disp_sn = spell_display_name(sname, lang=get_language())
-        if len(disp_sn) > 22:
-            disp_sn = disp_sn[:21] + "…"
-        p.drawText(QRectF(sp_box.left() + 38, ry - 1, 175, 16), Qt.AlignLeft | Qt.AlignVCenter, disp_sn)
-        p.setPen(ecol)
-        p.drawText(QRectF(sp_box.right() - 78, ry - 1, 68, 16), Qt.AlignRight | Qt.AlignVCenter, fmt_int(sp.damage))
-        frac = min(1.0, sp.damage / total_d)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(40, 46, 56, 220))
-        p.drawRoundedRect(QRectF(sp_box.left() + 38, ry + 18, 244, 5), 2.0, 2.0)
-        p.setBrush(ecol)
-        p.drawRoundedRect(QRectF(sp_box.left() + 38, ry + 18, max(3.0, 244.0 * frac), 5), 2.0, 2.0)
-
-    # --- MIDDLE RIGHT: COMBAT & CONTROL STATS (x=536..764, y=138..304) ---
-    st_box = QRectF(536, 138, 228, 166)
-    p.setPen(QPen(QColor(64, 72, 84, 190), 1.0))
-    p.setBrush(QColor(20, 24, 31, 232))
-    p.drawRoundedRect(st_box, 6.0, 6.0)
-    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-    p.setPen(QColor("#e8d189"))
-    p.drawText(QRectF(st_box.left() + 10, st_box.top() + 7, st_box.width() - 20, 16), Qt.AlignLeft, tr("sec_combat").upper())
-
-    crit_pct = int(round((fight.crits * 100) / fight.casts)) if fight.casts else 0
-    stat_rows = [
-        (tr("stat_dmg_taken"), fmt_int(fight.damage_taken), "#e06c6e"),
-        (tr("stat_heals"), fmt_int(fight.healing), "#7ab839"),
-        (tr("stat_armor"), fmt_int(fight.armor), "#4fc2ad"),
-        (tr("stat_crits"), f"{fight.crits}/{fight.casts} ({crit_pct}%)", "#f2d144"),
-        (tr("stat_kills"), str(fight.kills), "#f4efe2"),
-    ]
-    rem_txt = " ".join(
-        f"-{v}{k}"
-        for v, k in ((fight.ap_removed, "PA"), (fight.mp_removed, "PM"), (fight.wp_removed, "PW"))
-        if v > 0
-    )
-    if rem_txt:
-        stat_rows.append((tr("ctrl_removed_lbl"), rem_txt, "#5cc8f0"))
-    for idx, (slbl, sval, scol) in enumerate(stat_rows[:6]):
-        ry = st_box.top() + 28 + idx * 22
-        p.setFont(QFont("Segoe UI", 9))
-        p.setPen(QColor("#a9b3be"))
-        p.drawText(QRectF(st_box.left() + 10, ry, 122, 18), Qt.AlignLeft | Qt.AlignVCenter, slbl)
-        p.setFont(QFont("Segoe UI", 9, QFont.Bold))
-        p.setPen(QColor(scol))
-        p.drawText(QRectF(st_box.right() - 102, ry, 92, 18), Qt.AlignRight | Qt.AlignVCenter, sval)
-
-    # --- BOTTOM STRIP: RARE DROPS / REWARDS (x=234..764, y=314..390) ---
-    bot_box = QRectF(234, 314, 530, 76)
-    p.setPen(QPen(QColor(64, 72, 84, 190), 1.0))
-    p.setBrush(QColor(20, 24, 31, 232))
-    p.drawRoundedRect(bot_box, 6.0, 6.0)
-    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-    p.setPen(QColor("#9be0b0"))
-    rew_hdr = f"+{fmt_compact(fight.xp)} XP  ·  {'+' if fight.kamas >= 0 else ''}{fmt_compact(fight.kamas)} K"
-    p.drawText(QRectF(bot_box.left() + 10, bot_box.top() + 7, 250, 16), Qt.AlignLeft, tr("sec_rewards").upper())
-    p.setPen(QColor("#e8d189"))
-    p.drawText(QRectF(bot_box.right() - 250, bot_box.top() + 7, 240, 16), Qt.AlignRight, rew_hdr)
-
-    drop_entries = []
-    for dnm, dqty in fight.drops_by_item.items():
-        rars = load_item_rarity(dnm)
-        rlbl, rcol = format_item_rarity(rars, tr)
-        drop_entries.append((-(max(rars) if rars else 1), dnm, dqty, rlbl, rcol))
-    drop_entries.sort()
-
-    if drop_entries:
-        dx = bot_box.left() + 10
-        dy = bot_box.top() + 30
-        for _rk, dnm, dqty, rlbl, rcol in drop_entries[:3]:
-            ipm = load_item_qpixmap(dnm, size=20)
-            if ipm is not None and not ipm.isNull():
-                p.drawPixmap(int(dx), int(dy + 4), ipm)
-            disp_d = item_display_name(dnm)
-            short_d = disp_d if len(disp_d) <= 18 else disp_d[:17] + "…"
-            p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-            p.setPen(QColor("#f4efe2"))
-            p.drawText(QRectF(dx + 24, dy, 144, 14), Qt.AlignLeft, f"{dqty}x {short_d}")
-            p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-            p.setPen(QColor(rcol))
-            p.drawText(QRectF(dx + 24, dy + 14, 144, 14), Qt.AlignLeft, rlbl)
-            dx += 172
-    else:
-        el_parts = [
-            f"{tr_element(e)} {int(round(v * 100 / total_d))}%"
-            for e, v in sorted(fight.by_element.items(), key=lambda kv: -kv[1])[:4]
-            if v > 0
-        ]
-        p.setFont(QFont("Segoe UI", 9))
-        p.setPen(QColor("#b8c2cc"))
-        p.drawText(
-            QRectF(bot_box.left() + 10, bot_box.top() + 34, bot_box.width() - 20, 22),
-            Qt.AlignLeft | Qt.AlignVCenter,
-            "   ·   ".join(el_parts) if el_parts else tr("loot_empty_fight"),
-        )
-
-    # --- ENEMIES DEFEATED STRIP (x=234..764, y=398..438) ---
-    foes = sorted(fight.enemy_ko_counts.items(), key=lambda kv: (-kv[1], kv[0]))
-    foe_box = QRectF(234, 398, 530, 40)
-    p.setPen(QPen(QColor(64, 72, 84, 190), 1.0))
-    p.setBrush(QColor(20, 24, 31, 232))
-    p.drawRoundedRect(foe_box, 6.0, 6.0)
-    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-    p.setPen(QColor("#e8d189"))
-    p.drawText(
-        QRectF(foe_box.left() + 10, foe_box.top() + 6, 96, 14),
-        Qt.AlignLeft,
-        tr("metric_enemies").upper(),
-    )
-    if foes:
-        pitch = (foe_box.width() - 112) / 5.0
-        fx = foe_box.left() + 108
-        fy = foe_box.top() + 5
-        shown = foes[:5]
-        for ename, ecnt in shown:
-            fpm = load_monster_qpixmap(name=ename, size=24)
-            if fpm is not None and not fpm.isNull():
-                p.drawPixmap(int(fx), int(fy + 2), fpm)
-            disp_en = monster_display_name(ename, breed_id=fight.enemy_breeds.get(ename))
-            short_en = disp_en if len(disp_en) <= 15 else disp_en[:14] + "…"
-            p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-            p.setPen(QColor("#f4efe2"))
-            p.drawText(
-                QRectF(fx + 28, fy + 1, pitch - 30, 13),
-                Qt.AlignLeft | Qt.AlignVCenter,
-                short_en,
-            )
-            p.setFont(QFont("Segoe UI", 8))
-            p.setPen(QColor("#e8d189"))
-            p.drawText(
-                QRectF(fx + 28, fy + 14, pitch - 30, 12),
-                Qt.AlignLeft | Qt.AlignVCenter,
-                f"×{ecnt}",
-            )
-            fx += pitch
-        if len(foes) > 5:
-            p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-            p.setPen(QColor("#9ea8b4"))
-            p.drawText(
-                QRectF(fx, fy + 9, foe_box.right() - fx - 6, 14),
-                Qt.AlignLeft | Qt.AlignVCenter,
-                f"+{len(foes) - 5}",
-            )
-    else:
-        p.setFont(QFont("Segoe UI", 9))
-        p.setPen(QColor("#8ea0a8"))
-        p.drawText(
-            QRectF(foe_box.left() + 10, foe_box.top() + 12, foe_box.width() - 20, 16),
-            Qt.AlignLeft | Qt.AlignVCenter,
-            "—",
-        )
-
-    # Footer watermark
-    p.setFont(QFont("Segoe UI", 8))
-    p.setPen(QColor("#7e8792"))
-    stamp = fight.recorded_at[:16].replace("T", " ") if fight.recorded_at else fight.start_clock
-    p.drawText(
-        QRectF(16, H - 24, W - 32, 18),
-        Qt.AlignLeft | Qt.AlignVCenter,
-        "KrosmoLens · 100% Pasivo · Wakfu",
-    )
-    p.drawText(QRectF(16, H - 24, W - 32, 18), Qt.AlignRight | Qt.AlignVCenter, stamp)
-    p.restore()
-
-    # Double brushed metallic gold frame
-    p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(QColor(232, 209, 137, 215), 1.6))
-    p.drawPath(outer)
-    p.end()
-    return pm
-
-
-def _clear_layout(layout: QLayout) -> None:
-    while layout.count():
-        item = layout.takeAt(0)
-        widget = item.widget()
-        if widget is not None:
-            widget.setParent(None)
-            widget.deleteLater()
-        elif item.layout() is not None:
-            _clear_layout(item.layout())
-
-
-class _FitWidthScrollArea(QScrollArea):
-    """Scroll area clamping child width to viewport while preserving full comfortable height."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._fitting = False
-
-    def setWidget(self, widget: QWidget) -> None:  # type: ignore[override]
-        super().setWidget(widget)
-        if widget is not None:
-            widget.installEventFilter(self)
-        self._fit_child()
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._fit_child()
-
-    def eventFilter(self, obj, event) -> bool:
-        if (
-            not self._fitting
-            and obj is self.widget()
-            and event.type() == QEvent.LayoutRequest
-        ):
-            self._fit_child()
-        return super().eventFilter(obj, event)
-
-    def _fit_child(self) -> None:
-        if self._fitting:
-            return
-        w = self.widget()
-        if w is not None and self.viewport() is not None:
-            vw = self.viewport().width()
-            if vw > 40:
-                self._fitting = True
-                try:
-                    if w.minimumWidth() != vw or w.maximumWidth() != vw:
-                        w.setMinimumWidth(vw)
-                        w.setMaximumWidth(vw)
-                    lay = w.layout()
-                    if lay is not None:
-                        lay.activate()
-                        h = lay.heightForWidth(vw) if lay.hasHeightForWidth() else lay.sizeHint().height()
-                        if h > 0 and w.minimumHeight() != h:
-                            w.setMinimumHeight(h)
-                finally:
-                    self._fitting = False
-
-
-def _animations_enabled() -> bool:
-    return os.environ.get("QT_QPA_PLATFORM", "").lower() != "offscreen"
-
-
-def get_official_legal_urls(lang: str | None = None) -> dict[str, str]:
-    """Return official Ankama & Wakfu legal/CGU URLs localized to ES/EN/FR/PT."""
-    lc = (lang or get_language() or "es").lower()
-    if lc not in ("es", "en", "fr", "pt"):
-        lc = "es"
-    ankama_cgu = {
-        "es": "https://www.ankama.com/es/cgu",
-        "en": "https://www.ankama.com/en/tou",
-        "fr": "https://www.ankama.com/fr/cgu",
-        "pt": "https://www.ankama.com/en/tou",
-    }[lc]
-    wakfu_legal = {
-        "es": "https://www.wakfu.com/es/mentions-legales",
-        "en": "https://www.wakfu.com/en/legal",
-        "fr": "https://www.wakfu.com/fr/mentions-legales",
-        "pt": "https://www.wakfu.com/en/legal",
-    }[lc]
-    return {
-        "wakfu_cgu": f"https://www.wakfu.com/{lc}/cgu",
-        "ankama_cgu": ankama_cgu,
-        "wakfu_legal": wakfu_legal,
-        "ankama_privacy": "https://account.ankama.com/en/privacy-policy",
-        "ankama_takedown": (
-            "https://github.com/Vlakolven/KrosmoLens/issues/new"
-            "?title=%5BAnkama%20Notice%5D%20Content%20%2F%20Compliance%20Request"
-            "&labels=ankama-legal"
-        ),
-        "ankama_takedown_email": (
-            "mailto:vladimirkolven@gmail.com"
-            "?subject=KrosmoLens%20-%20Ankama%20Content%20%2F%20Compliance%20Request"
-        ),
-    }
-
-
-def open_external_url(url: str) -> bool:
-    """Open an official external web URL or local file path safely in the OS default handler."""
-    if not url:
-        return False
-    qurl = QUrl.fromLocalFile(url) if os.path.exists(url) else QUrl(url)
-    return bool(QDesktopServices.openUrl(qurl))
-
-
-class _WakfuCopperBar(QFrame):
-    """Authentic Wakfu brushed-bronze card header textured with HeaderMediumCopper.tga."""
-
-    def __init__(self, parent: QWidget | None = None, height: int = 28) -> None:
-        super().__init__(parent)
-        self.setFixedHeight(height)
-
-    def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing, True)
-        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-        w, h = float(self.width()), float(self.height())
-        path = QPainterPath()
-        r = 5.0
-        path.moveTo(0.0, h)
-        path.lineTo(0.0, r)
-        path.quadTo(0.0, 0.0, r, 0.0)
-        path.lineTo(w - r, 0.0)
-        path.quadTo(w, 0.0, w, r)
-        path.lineTo(w, h)
-        path.closeSubpath()
-        p.setClipPath(path)
-
-        grad = QLinearGradient(0, 0, 0, h)
-        grad.setColorAt(0.0, QColor(92, 82, 66, 236))
-        grad.setColorAt(0.55, QColor(68, 61, 49, 240))
-        grad.setColorAt(1.0, QColor(48, 43, 35, 244))
-        p.fillPath(path, grad)
-
-        tex = load_texture_qpixmap("header_copper" if self.width() > 360 else "header_copper_sm")
-        if tex is not None and not tex.isNull():
-            p.setOpacity(0.68)
-            p.drawPixmap(
-                0,
-                0,
-                tex.scaled(
-                    max(1, self.width()),
-                    max(1, self.height()),
-                    Qt.IgnoreAspectRatio,
-                    Qt.SmoothTransformation,
-                ),
-            )
-            p.setOpacity(1.0)
-
-        p.setPen(QPen(QColor(232, 209, 137, 130), 1.0))
-        p.drawLine(0, int(h) - 1, self.width(), int(h) - 1)
-
-
-class _WakfuAnimatedTabBar(QFrame):
-    """Horizontal Wakfu Neo-UI tab bar with smooth gliding champagne-gold indicator."""
-
-    def __init__(
-        self,
-        on_changed: Callable[[int], None],
-        compact: bool = False,
-        parent: QWidget | None = None,
-    ) -> None:
-        super().__init__(parent)
-        self._on_changed = on_changed
-        self._compact = compact
-        self._current_idx = 0
-        self._buttons: list[QPushButton] = []
-        self._keys: list[str] = []
-        self._i18n_keys: list[str] = []
-        self._ind_x: float = 0.0
-        self._ind_w: float = 0.0
-        self._ind_ready: bool = False
-
-        self.setObjectName("wakfuTabBar")
-        self.setStyleSheet(
-            "QFrame#wakfuTabBar { background: rgba(20, 23, 29, 235); "
-            "border: 1px solid #353b45; border-radius: 5px; }"
-        )
-        self._lay = QHBoxLayout(self)
-        self._lay.setContentsMargins(3, 3, 3, 4)
-        self._lay.setSpacing(2 if compact else 3)
-
-        self._anim_x = QVariantAnimation(self)
-        self._anim_x.setDuration(175)
-        self._anim_x.setEasingCurve(QEasingCurve.OutCubic)
-        self._anim_x.valueChanged.connect(self._on_anim_x)
-
-        self._anim_w = QVariantAnimation(self)
-        self._anim_w.setDuration(175)
-        self._anim_w.setEasingCurve(QEasingCurve.OutCubic)
-        self._anim_w.valueChanged.connect(self._on_anim_w)
-
-    def _on_anim_x(self, val: Any) -> None:
-        self._ind_x = float(val)
-        self.update()
-
-    def _on_anim_w(self, val: Any) -> None:
-        self._ind_w = float(val)
-        self.update()
-
-    def add_tab(
-        self,
-        tab_key: str,
-        icon_name: str | None,
-        label_key_or_text: str,
-    ) -> QPushButton:
-        idx = len(self._buttons)
-        is_k = has_key(label_key_or_text)
-        txt = tr(label_key_or_text) if is_k else label_key_or_text
-        btn = QPushButton(txt)
-        tip_k = f"tip_{label_key_or_text}" if is_k and has_key(f"tip_{label_key_or_text}") else None
-        if is_k or tip_k:
-            _bind_i18n(btn, label_key_or_text if is_k else "", tip_key=tip_k)
-        btn.setCheckable(True)
-        btn.setCursor(Qt.PointingHandCursor)
-        btn.setFixedHeight(24 if self._compact else 27)
-        if icon_name:
-            pm = load_game_qpixmap(icon_name, 12 if self._compact else 13, "#dfd5bc")
-            if pm is not None and not pm.isNull():
-                btn.setIcon(QIcon(pm))
-                btn.setIconSize(pm.size())
-        btn.clicked.connect(lambda _c=False, i=idx: self.set_current(i, animate=True))
-        self._buttons.append(btn)
-        self._keys.append(tab_key)
-        self._i18n_keys.append(label_key_or_text if is_k else "")
-        self._lay.addWidget(btn)
-        self._apply_btn_styles()
-        return btn
-
-    def add_right_widget(self, widget: QWidget) -> None:
-        self._lay.addWidget(widget)
-
-    def add_stretch(self) -> None:
-        self._lay.addStretch(1)
-
-    def current_index(self) -> int:
-        return self._current_idx
-
-    def current_key(self) -> str:
-        if 0 <= self._current_idx < len(self._keys):
-            return self._keys[self._current_idx]
-        return ""
-
-    def index_of_key(self, tab_key: str) -> int:
-        try:
-            return self._keys.index(tab_key)
-        except ValueError:
-            return -1
-
-    def button(self, index: int) -> QPushButton:
-        return self._buttons[index]
-
-    def set_tab_visible(self, index: int, visible: bool) -> None:
-        if 0 <= index < len(self._buttons):
-            self._buttons[index].setVisible(visible)
-            QTimer.singleShot(0, lambda: self._snap_indicator(animate=False))
-
-    def set_tab_text(self, index: int, text: str) -> None:
-        if 0 <= index < len(self._buttons):
-            self._buttons[index].setText(text)
-            QTimer.singleShot(0, lambda: self._snap_indicator(animate=False))
-
-    def _apply_btn_styles(self) -> None:
-        fs = "9px" if self._compact else "10px"
-        pad = "2px 4px" if self._compact else "3px 10px"
-        for i, btn in enumerate(self._buttons):
-            active = i == self._current_idx
-            if btn.isChecked() != active:
-                btn.setChecked(active)
-            btn.setStyleSheet(
-                f"QPushButton {{ background: rgba(108, 96, 72, 130); color: #fbf4e2; "
-                f"border: 1px solid rgba(232, 209, 137, 135); border-radius: 4px; "
-                f"font-size: {fs}; font-weight: bold; padding: {pad}; }}"
-                if active
-                else f"QPushButton {{ background: transparent; color: #a7acb4; "
-                f"border: 1px solid transparent; border-radius: 4px; "
-                f"font-size: {fs}; font-weight: bold; padding: {pad}; }}"
-                "QPushButton:hover { background: rgba(66, 62, 53, 140); color: #f0e8d4; }"
-            )
-
-    def _snap_indicator(self, animate: bool) -> None:
-        if not (0 <= self._current_idx < len(self._buttons)):
-            return
-        btn = self._buttons[self._current_idx]
-        if not btn.isVisible() or btn.width() <= 0:
-            return
-        tx = float(btn.x() + 4)
-        tw = float(max(12, btn.width() - 8))
-        if (not self._ind_ready) or (not animate) or (not _animations_enabled()) or (not self.isVisible()):
-            self._anim_x.stop()
-            self._anim_w.stop()
-            self._ind_x = tx
-            self._ind_w = tw
-            self._ind_ready = True
-            self.update()
-            return
-        self._anim_x.stop()
-        self._anim_x.setStartValue(self._ind_x)
-        self._anim_x.setEndValue(tx)
-        self._anim_x.start()
-        self._anim_w.stop()
-        self._anim_w.setStartValue(self._ind_w)
-        self._anim_w.setEndValue(tw)
-        self._anim_w.start()
-
-    def set_current(self, index: int, animate: bool = True, emit: bool = True) -> None:
-        if not (0 <= index < len(self._buttons)):
-            return
-        self._current_idx = index
-        self._apply_btn_styles()
-        self._snap_indicator(animate=animate)
-        if emit:
-            self._on_changed(index)
-
-    def resizeEvent(self, event) -> None:
-        super().resizeEvent(event)
-        self._snap_indicator(animate=False)
-
-    def showEvent(self, event) -> None:
-        super().showEvent(event)
-        QTimer.singleShot(0, lambda: self._snap_indicator(animate=False))
-
-    def paintEvent(self, event) -> None:
-        super().paintEvent(event)
-        if self._ind_w <= 2:
-            return
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing, True)
-        y = float(self.height()) - 2.5
-        bar_grad = QLinearGradient(self._ind_x, y, self._ind_x + self._ind_w, y)
-        bar_grad.setColorAt(0.0, QColor(232, 209, 137, 140))
-        bar_grad.setColorAt(0.5, QColor(248, 228, 162, 255))
-        bar_grad.setColorAt(1.0, QColor(232, 209, 137, 140))
-        p.setPen(Qt.NoPen)
-        p.setBrush(bar_grad)
-        p.drawRoundedRect(QRectF(self._ind_x, y - 0.5, self._ind_w, 2.4), 1.2, 1.2)
-
-
-class _WakfuAnimatedStack(QStackedWidget):
-    """QStackedWidget with crisp 140ms OutCubic opacity reveal (bypassed offscreen)."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._fade_anim: QVariantAnimation | None = None
-        self._fade_widget: QWidget | None = None
-        self._fade_eff: QGraphicsOpacityEffect | None = None
-
-    def switch_to(self, index: int, animate: bool = True) -> None:
-        if not (0 <= index < self.count()):
-            return
-        prev = self.currentIndex()
-        self._cleanup_fade()
-        self.setCurrentIndex(index)
-        if prev == index or (not animate) or (not _animations_enabled()) or (not self.isVisible()):
-            return
-        w = self.currentWidget()
-        if w is None:
-            return
-        eff = QGraphicsOpacityEffect(w)
-        eff.setOpacity(0.18)
-        w.setGraphicsEffect(eff)
-        anim = QVariantAnimation(self)
-        anim.setDuration(140)
-        anim.setStartValue(0.18)
-        anim.setEndValue(1.0)
-        anim.setEasingCurve(QEasingCurve.OutCubic)
-        anim.valueChanged.connect(lambda v: eff.setOpacity(float(v)) if self._fade_eff is eff else None)
-        anim.finished.connect(self._cleanup_fade)
-        self._fade_widget = w
-        self._fade_eff = eff
-        self._fade_anim = anim
-        anim.start()
-
-    def _cleanup_fade(self) -> None:
-        if self._fade_anim is not None:
-            self._fade_anim.stop()
-            self._fade_anim = None
-        if self._fade_widget is not None:
-            self._fade_widget.setGraphicsEffect(None)
-            self._fade_widget = None
-        self._fade_eff = None
-
-
-def _make_section_header(
-    title: str,
-    icon_name: str | None = None,
-    icon_tint: str | None = "#e8d189",
-) -> QWidget:
-    row_w = QWidget()
-    row_w.setStyleSheet("background: transparent; border: none;")
-    row = QHBoxLayout(row_w)
-    row.setContentsMargins(2, 3, 2, 2)
-    row.setSpacing(6)
-
-    line_l = QFrame()
-    line_l.setFrameShape(QFrame.HLine)
-    line_l.setFixedHeight(1)
-    line_l.setStyleSheet(
-        "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-        "stop:0 rgba(124, 111, 90, 22), stop:1 rgba(212, 188, 128, 145)); border: none;"
-    )
-    row.addWidget(line_l, 1)
-
-    if icon_name:
-        pm = load_game_qpixmap(icon_name, 12, tint=icon_tint)
-        if pm is not None and not pm.isNull():
-            ico = QLabel()
-            ico.setPixmap(pm)
-            ico.setFixedSize(12, 12)
-            ico.setStyleSheet("background: transparent; border: none;")
-            row.addWidget(ico)
-
-    is_key = has_key(title)
-    disp = tr(title) if is_key else title
-    lbl = QLabel(disp.upper())
-    if is_key:
-        _bind_i18n(lbl, title, upper=True)
-    lbl.setAlignment(Qt.AlignCenter)
-    lbl.setStyleSheet(
-        "color: #e6dac0; font-size: 9px; font-weight: bold; "
-        "letter-spacing: 0.7px; background: transparent; border: none;"
-    )
-    row.addWidget(lbl)
-
-    line_r = QFrame()
-    line_r.setFrameShape(QFrame.HLine)
-    line_r.setFixedHeight(1)
-    line_r.setStyleSheet(
-        "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-        "stop:0 rgba(212, 188, 128, 145), stop:1 rgba(124, 111, 90, 22)); border: none;"
-    )
-    row.addWidget(line_r, 1)
-
-    return row_w
-
-
-def _mini_pill(label: str, value: str, color: str = "#f2ead9") -> str:
-    lbl_esc = html.escape(label)
-    val_esc = html.escape(value)
-    return f'<span style="color:#8fa0a8;">{lbl_esc}</span> <b style="color:{color};">{val_esc}</b>'
-
-
-def _parse_element_key(elem_key: str) -> tuple[str, str | None]:
-    if elem_key.startswith("Luz (") and elem_key.endswith(")"):
-        return "Luz", elem_key[5:-1]
-    return elem_key, None
-
-
-def _element_color(elem_key: str) -> str:
-    base, _ = _parse_element_key(elem_key)
-    return ELEM_COLORS.get(base, "#f2ead9")
-
-
-def _apply_game_icon(
-    btn: QPushButton,
-    icon_name: str,
-    fallback: str,
-    size: int = 12,
-    tint: str | None = "#e8f2f4",
-) -> None:
-    pm = load_game_qpixmap(icon_name, size=size, tint=tint)
-    if pm is not None and not pm.isNull():
-        btn.setIcon(QIcon(pm))
-        btn.setIconSize(pm.size())
-        btn.setText("")
-    else:
-        btn.setIcon(QIcon())
-        btn.setText(fallback)
-
-
-def _inline_icon_html(
-    icon_name: str,
-    alt: str = "",
-    size: int = 12,
-    tint: str | None = None,
-) -> str:
-    uri = game_icon_data_uri(icon_name, size=size, tint=tint)
-    if uri:
-        alt_attr = f' alt="{html.escape(alt)}"' if alt else ""
-        return f'<img src="{uri}" width="{size}" height="{size}"{alt_attr}/>'
-    return html.escape(alt)
-
-
-def _element_badge_html(elem_key: str, compact: bool = False) -> str:
-    if not elem_key:
-        return ""
-    base, sub = _parse_element_key(elem_key)
-    ico_name = ELEM_ICON_NAMES.get(base)
-    ico = f"{_inline_icon_html(ico_name, size=12)} " if ico_name else ""
-    base_disp = tr_element(base)
-    if base == "Luz" and sub:
-        sub_col = ELEM_COLORS.get(sub, "#e5c86b")
-        sub_ico_name = ELEM_ICON_NAMES.get(sub)
-        sub_ico = _inline_icon_html(sub_ico_name, size=11) if sub_ico_name else ""
-        sub_disp = tr_element(sub)
-        if compact:
-            return (
-                f'{ico}<span style="color:#f2dc7e;">✦{html.escape(base_disp)}</span>'
-                f'{sub_ico}<b style="color:{sub_col};">({html.escape(sub_disp)})</b>'
-            )
-        return (
-            f'{ico}<b style="color:#f2dc7e;">✦ {html.escape(base_disp)}</b> '
-            f'{sub_ico}<b style="color:{sub_col};">({html.escape(sub_disp)})</b>'
-        )
-    if base == "Luz":
-        return f'{ico}<b style="color:#f2dc7e;">✦ {html.escape(base_disp)}</b>'
-    return f'{ico}<b style="color:{_element_color(elem_key)};">{html.escape(tr_element(elem_key))}</b>'
-
-
-def _format_damage_html(
-    amount_txt: str, elem_key: str, show_light_badge: bool = True
-) -> str:
-    base, sub = _parse_element_key(elem_key)
-    col = _element_color(elem_key) if elem_key else "#f2ead9"
-    base_disp = tr_element(base)
-    if base == "Luz" and sub and show_light_badge:
-        sub_col = ELEM_COLORS.get(sub, "#e5c86b")
-        luz_ico = _inline_icon_html("elem_luz", size=11)
-        sub_ico_name = ELEM_ICON_NAMES.get(sub)
-        sub_ico = _inline_icon_html(sub_ico_name, size=11) if sub_ico_name else ""
-        luz_pfx = f"{luz_ico} " if luz_ico else ""
-        return (
-            f'<b style="color:#f2dc7e;">{html.escape(amount_txt)}</b> '
-            f'{luz_pfx}<span style="color:#f2dc7e;font-size:9px;">✦{html.escape(base_disp)}</span>'
-            f'{sub_ico}<b style="color:{sub_col};font-size:9px;">({html.escape(tr_element(sub))})</b>'
-        )
-    if base == "Luz" and show_light_badge:
-        luz_ico = _inline_icon_html("elem_luz", size=11)
-        luz_pfx = f"{luz_ico} " if luz_ico else ""
-        return (
-            f'<b style="color:#f2dc7e;">{html.escape(amount_txt)}</b> '
-            f'{luz_pfx}<span style="color:#f2dc7e;font-size:9px;">✦{html.escape(base_disp)}</span>'
-        )
-    return f'<b style="color:{col};">{html.escape(amount_txt)}</b>'
-
-
-def _make_kpi_tile(
-    title: str,
-    accent_color: str,
-    icon_name: str | None = None,
-    icon_tint: str | None = None,
-) -> tuple[QFrame, QLabel, QLabel]:
-    tile = QFrame()
-    tile.setProperty("hud_role", "kpi")
-    tile.setProperty("kpi_accent", accent_color)
-    tile.setStyleSheet(
-        f"QFrame {{ background: rgba(29, 33, 40, 236); "
-        f"border-top: 2px solid {accent_color}; "
-        "border-left: 1px solid #353b45; border-right: 1px solid #353b45; "
-        "border-bottom: 1px solid #353b45; border-radius: 4px; }"
-    )
-    vbox = QVBoxLayout(tile)
-    vbox.setContentsMargins(6, 4, 6, 4)
-    vbox.setSpacing(1)
-
-    hdr_row = QHBoxLayout()
-    hdr_row.setContentsMargins(0, 0, 0, 0)
-    hdr_row.setSpacing(3)
-    hdr_row.addStretch()
-    if icon_name:
-        pm = load_game_qpixmap(icon_name, 11, tint=icon_tint)
-        if pm is not None and not pm.isNull():
-            ico_lbl = QLabel()
-            ico_lbl.setPixmap(pm)
-            ico_lbl.setFixedSize(11, 11)
-            ico_lbl.setStyleSheet("background: transparent; border: none;")
-            hdr_row.addWidget(ico_lbl)
-    is_key = has_key(title)
-    top_lbl = QLabel((tr(title) if is_key else title).upper())
-    if is_key:
-        _bind_i18n(top_lbl, title, upper=True)
-    top_lbl.setAlignment(Qt.AlignCenter)
-    top_lbl.setStyleSheet(
-        "color: #8fa0a8; font-size: 8px; font-weight: bold; "
-        "background: transparent; border: none;"
-    )
-    hdr_row.addWidget(top_lbl)
-    hdr_row.addStretch()
-
-    val_lbl = QLabel("—")
-    val_lbl.setAlignment(Qt.AlignCenter)
-    val_lbl.setTextFormat(Qt.RichText)
-    val_lbl.setStyleSheet(
-        "color: #f2ead9; font-size: 13px; font-weight: bold; "
-        "background: transparent; border: none;"
-    )
-    sub_lbl = QLabel("")
-    sub_lbl.setAlignment(Qt.AlignCenter)
-    sub_lbl.setTextFormat(Qt.RichText)
-    sub_lbl.setStyleSheet(
-        "color: #9eb0b8; font-size: 9px; background: transparent; border: none;"
-    )
-    vbox.addLayout(hdr_row)
-    vbox.addWidget(val_lbl)
-    vbox.addWidget(sub_lbl)
-    return tile, val_lbl, sub_lbl
-
-
-def _make_stat_pair(
-    grid: QGridLayout,
-    row: int,
-    col_pair: int,
-    label_text: str,
-    val_color: str = "#f2ead9",
-    span_value: bool = False,
-    font_px: int = 10,
-    icon_name: str | None = None,
-    icon_tint: str | None = None,
-) -> QLabel:
-    base_col = col_pair * 2
-    pm = load_game_qpixmap(icon_name, 12, tint=icon_tint) if icon_name else None
-    is_key = has_key(label_text)
-    disp_label = tr(label_text) if is_key else label_text
-    if pm is not None and not pm.isNull():
-        key_w = QWidget()
-        key_w.setStyleSheet("background: transparent; border: none;")
-        kh = QHBoxLayout(key_w)
-        kh.setContentsMargins(0, 0, 0, 0)
-        kh.setSpacing(4)
-        ico_lbl = QLabel()
-        ico_lbl.setPixmap(pm)
-        ico_lbl.setFixedSize(12, 12)
-        ico_lbl.setStyleSheet("background: transparent; border: none;")
-        lbl_txt = QLabel(disp_label)
-        if is_key:
-            _bind_i18n(lbl_txt, label_text)
-        lbl_txt.setMinimumWidth(0)
-        lbl_txt.setStyleSheet(
-            "color: #8fa0a8; font-size: 10px; background: transparent; border: none;"
-        )
-        kh.addWidget(ico_lbl)
-        kh.addWidget(lbl_txt, 1)
-        grid.addWidget(key_w, row, base_col)
-    else:
-        key_lbl = QLabel(disp_label)
-        if is_key:
-            _bind_i18n(key_lbl, label_text)
-        key_lbl.setMinimumWidth(0)
-        key_lbl.setStyleSheet(
-            "color: #8fa0a8; font-size: 10px; background: transparent; border: none;"
-        )
-        grid.addWidget(key_lbl, row, base_col)
-
-    val_lbl = QLabel("—")
-    val_lbl.setMinimumWidth(0)
-    val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-    val_lbl.setStyleSheet(
-        f"color: {val_color}; font-size: {font_px}px; font-weight: bold; "
-        "background: transparent; border: none;"
-    )
-    grid.addWidget(val_lbl, row, base_col + 1, 1, 3 if span_value else 1)
-    return val_lbl
-
-
-def _render_elements_html(by_element: dict[str, int], total_damage: int) -> str:
-    entries = [
-        (elem, dmg)
-        for elem, dmg in sorted(by_element.items(), key=lambda kv: kv[1], reverse=True)
-        if dmg > 0
-    ]
-    if not entries:
-        return f'<span style="color:#76868f;">{html.escape(tr("no_elements"))}</span>'
-    parts: list[str] = []
-    for elem, dmg in entries:
-        col = _element_color(elem)
-        pct = int(round((dmg * 100) / total_damage)) if total_damage > 0 else 0
-        parts.append(
-            f'{_element_badge_html(elem)} '
-            f'<span style="color:{col};">{fmt_compact(dmg)}</span> '
-            f'<span style="color:#8fa0a8;">({pct}%)</span>'
-        )
-    return '<span style="color:#586770;"> · </span>'.join(parts)
-
-
-class _SpellTipPopup(QWidget):
-    """Borderless rich hover card for spell rows: icon, official description and measured stats."""
-
-    _instance: "_SpellTipPopup | None" = None
-    _filter: "_SpellTipFilter | None" = None
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.setWindowFlags(Qt.ToolTip | Qt.FramelessWindowHint)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setObjectName("spellTipPopup")
-        self.setStyleSheet(
-            "QWidget#spellTipPopup { background: rgba(15, 19, 26, 250); "
-            "border: 1px solid #6b5f45; border-radius: 8px; }"
-        )
-        self._body = QLabel()
-        self._body.setWordWrap(True)
-        self._body.setTextFormat(Qt.RichText)
-        self._body.setStyleSheet(
-            "QLabel { background: transparent; border: none; color: #e8e2d2; font-size: 10px; }"
-        )
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 8, 10, 9)
-        lay.setSpacing(5)
-        lay.addWidget(self._body)
-        self.hide()
-
-    def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        path = QPainterPath()
-        path.addRoundedRect(rect, 8.0, 8.0)
-        p.fillPath(path, QColor(15, 19, 26, 250))
-        p.setPen(QPen(QColor("#6b5f45"), 1.0))
-        p.setBrush(Qt.NoBrush)
-        p.drawPath(path)
-        super().paintEvent(event)
-
-    @classmethod
-    def shared(cls) -> "_SpellTipPopup":
-        if cls._instance is None:
-            cls._instance = cls()
-        return cls._instance
-
-    def show_for(self, anchor: QWidget, payload: dict[str, Any]) -> None:
-        name = str(payload.get("name", ""))
-        desc = str(payload.get("desc", ""))
-        stats_html = str(payload.get("stats_html", ""))
-        elem_col = str(payload.get("elem_col", "#e8d189"))
-        icon_pm = load_spell_qpixmap(name, 40)
-        icon_uri = ""
-        if icon_pm is not None and not icon_pm.isNull():
-            import base64
-
-            buf = QBuffer()
-            buf.open(QIODevice.WriteOnly)
-            icon_pm.toImage().save(buf, "PNG")
-            buf.close()
-            icon_uri = "data:image/png;base64," + base64.b64encode(bytes(buf.data())).decode()
-        icon_html = (
-            f'<img src="{icon_uri}" width="40" height="40"/><br/>' if icon_uri else ""
-        )
-        desc_html = (
-            f'<div style="color:#aab6bd; font-size:9.5px; margin-top:2px;">{html.escape(desc)}</div>'
-            if desc
-            else ""
-        )
-        self._body.setText(
-            f'<div style="text-align:center;">{icon_html}'
-            f'<b style="color:#f2dc7e; font-size:11px;">{html.escape(name)}</b></div>'
-            f'{desc_html}'
-            f'<div style="color:{elem_col}; font-size:9px; margin-top:3px;">{stats_html}</div>'
-        )
-        self.adjustSize()
-        self.setFixedWidth(300)
-        self.adjustSize()
-        pos = anchor.mapToGlobal(QPoint(0, anchor.height() + 6))
-        screen = QApplication.screenAt(anchor.mapToGlobal(anchor.rect().center()))
-        if screen is None:
-            screen = QApplication.primaryScreen()
-        if screen is not None:
-            geo = screen.availableGeometry()
-            if pos.x() + self.width() > geo.right():
-                pos.setX(max(geo.left(), anchor.mapToGlobal(QPoint(0, 0)).x() - self.width() + anchor.width()))
-            if pos.y() + self.height() > geo.bottom():
-                pos.setY(anchor.mapToGlobal(QPoint(0, 0)).y() - self.height() - 6)
-            pos.setX(max(geo.left() + 4, min(pos.x(), geo.right() - self.width() - 4)))
-            pos.setY(max(geo.top() + 4, min(pos.y(), geo.bottom() - self.height() - 4)))
-        self.move(pos)
-        if not self.isVisible():
-            self.show()
-        self.raise_()
-
-    def hideEvent(self, event) -> None:
-        super().hideEvent(event)
-
-
-class _SpellTipRow(QWidget):
-    """Spell table row that shows the shared artistic tooltip card on hover."""
-
-    def __init__(self, payload: dict[str, Any], parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._tip_payload = payload
-        self.setCursor(Qt.WhatsThisCursor)
-
-    def enterEvent(self, event) -> None:
-        super().enterEvent(event)
-        _SpellTipPopup.shared().show_for(self, self._tip_payload)
-
-    def leaveEvent(self, event) -> None:
-        super().leaveEvent(event)
-        _SpellTipPopup.shared().hide()
-
-
-def _seal_spell_row(row_w: QWidget) -> None:
-    """Make row children mouse-transparent so hover enter/leave reach the row."""
-    for ch in row_w.findChildren(QWidget):
-        ch.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-
-
-def _create_spell_table_widget(
-    scroll_min_height: int = 86,
-) -> tuple[QWidget, QVBoxLayout]:
-    container = QFrame()
-    container.setStyleSheet(_PANEL_QSS)
-    container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-    outer = QVBoxLayout(container)
-    outer.setContentsMargins(6, 5, 6, 5)
-    outer.setSpacing(3)
-
-    hdr = QHBoxLayout()
-    hdr.setContentsMargins(2, 0, 6, 2)
-    hdr.setSpacing(4)
-    hdr_css = (
-        "color: #7c8e96; font-size: 9px; font-weight: bold; "
-        "background: transparent; border: none;"
-    )
-    for text, width, align in (
-        ("col_spell", 0, Qt.AlignLeft),
-        ("col_uses", 32, Qt.AlignRight),
-        ("col_crit", 28, Qt.AlignRight),
-        ("col_dmg", 54, Qt.AlignRight),
-        ("%", 32, Qt.AlignRight),
-    ):
-        is_key = has_key(text)
-        lbl = QLabel(tr(text) if is_key else text)
-        if is_key:
-            _bind_i18n(lbl, text)
-        lbl.setStyleSheet(hdr_css)
-        lbl.setAlignment(align | Qt.AlignVCenter)
-        if width:
-            lbl.setFixedWidth(width)
-            hdr.addWidget(lbl)
-        else:
-            hdr.addWidget(lbl, 1)
-    outer.addLayout(hdr)
-
-    scroll = QScrollArea()
-    scroll.setWidgetResizable(True)
-    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-    scroll.setMinimumHeight(scroll_min_height)
-    scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-    scroll.setStyleSheet(_SCROLLBAR_QSS)
-
-    inner = QWidget()
-    rows_layout = QVBoxLayout(inner)
-    rows_layout.setContentsMargins(0, 0, 2, 0)
-    rows_layout.setSpacing(4)
-    rows_layout.addStretch()
-    scroll.setWidget(inner)
-    outer.addWidget(scroll, 1)
-    return container, rows_layout
-
-
-def _populate_spell_table(
-    rows_layout: QVBoxLayout,
-    spells: dict[str, SpellStats],
-    total_damage: int,
-    breed_id: int | None = None,
-) -> None:
-    _clear_layout(rows_layout)
-    if not spells:
-        empty = QLabel(tr("no_dmg_spells"))
-        empty.setStyleSheet(
-            "color: #76868f; font-size: 10px; background: transparent; border: none;"
-        )
-        empty.setAlignment(Qt.AlignCenter)
-        rows_layout.addWidget(empty)
-        rows_layout.addStretch()
-        return
-
-    ordered = sorted(
-        spells.items(),
-        key=lambda kv: (kv[1].damage, kv[1].uses, kv[1].hits),
-        reverse=True,
-    )
-    max_dmg = max((sp.damage for _, sp in ordered), default=0)
-
-    for name, sp in ordered:
-        dom = sp.dominant_element()
-        base_elem, sub_elem = _parse_element_key(dom)
-        dmg_col = _element_color(dom) if (sp.damage > 0 and dom) else "#f2ead9"
-
-        disp_name = spell_display_name(name, lang=get_language())
-        sp_desc = spell_description(
-            disp_name, lang=get_language(), breed_id=breed_id
-        )
-        stat_bits = [
-            f"{tr('col_uses')}: {sp.uses}",
-            f"{tr('col_crit')}: {sp.crits}",
-            f"{tr('kpi_best_hit')}: {fmt_int(sp.max_hit)}",
-            f"{tr('col_dmg')}: {fmt_int(sp.damage)}",
-        ]
-        if sp.by_element:
-            stat_bits.append(
-                " · ".join(
-                    f"{tr_element(ek)} {fmt_int(ev)}"
-                    for ek, ev in sorted(
-                        sp.by_element.items(), key=lambda kv: kv[1], reverse=True
-                    )
-                    if ev > 0
-                )
-            )
-        row_w = _SpellTipRow(
-            {
-                "name": disp_name,
-                "desc": sp_desc,
-                "stats_html": html.escape("  ·  ".join(stat_bits)),
-                "elem_col": dmg_col,
-            }
-        )
-        row_w.setMinimumHeight(28)
-        row_w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        row_w.setStyleSheet("background: transparent; border: none;")
-        avg_dmg = sp.avg_damage()
-        elem_tip = (
-            " · ".join(
-                f"{tr_element(ek)} {fmt_int(ev)}"
-                for ek, ev in sorted(
-                    sp.by_element.items(), key=lambda kv: kv[1], reverse=True
-                )
-                if ev > 0
-            )
-            if sp.by_element
-            else tr("no_dmg_lbl")
-        )
-        vbox = QVBoxLayout(row_w)
-        vbox.setContentsMargins(2, 1, 2, 1)
-        vbox.setSpacing(2)
-
-        top = QHBoxLayout()
-        top.setContentsMargins(0, 0, 0, 0)
-        top.setSpacing(4)
-
-        sp_pm = load_spell_qpixmap(disp_name, 16)
-        if sp_pm is not None:
-            icon_lbl = QLabel()
-            icon_lbl.setFixedSize(16, 16)
-            icon_lbl.setPixmap(sp_pm)
-            icon_lbl.setStyleSheet("background: transparent; border: none;")
-            top.addWidget(icon_lbl)
-
-        name_html = f'<span style="color:#eae4d5;">{html.escape(disp_name)}</span>'
-        if base_elem == "Luz" and sub_elem:
-            sub_col = ELEM_COLORS.get(sub_elem, "#e5c86b")
-            name_html += (
-                f' <span style="color:#f2dc7e;font-size:9px;">✦Luz</span>'
-                f'<b style="color:{sub_col};font-size:9px;">({html.escape(sub_elem)})</b>'
-            )
-        elif base_elem == "Luz":
-            name_html += ' <span style="color:#f2dc7e;font-size:9px;">✦Luz</span>'
-
-        name_lbl = QLabel(name_html)
-        name_lbl.setTextFormat(Qt.RichText)
-        name_lbl.setMinimumHeight(16)
-        name_lbl.setStyleSheet(
-            "color: #eae4d5; font-size: 10px; background: transparent; border: none;"
-        )
-        top.addWidget(name_lbl, 1)
-
-        uses_txt = str(sp.uses) if sp.uses > 0 else "—"
-        crit_txt = str(sp.crits) if sp.uses > 0 else "—"
-        dmg_txt = fmt_int(sp.damage) if sp.damage > 0 else "—"
-        pct_val = (
-            int(round((sp.damage * 100) / total_damage))
-            if (total_damage > 0 and sp.damage > 0)
-            else 0
-        )
-        pct_txt = f"{pct_val}%" if sp.damage > 0 else "—"
-
-        for txt, width, color in (
-            (uses_txt, 32, "#b5c2c9"),
-            (crit_txt, 28, "#d8b35a" if sp.crits > 0 else "#6e7d85"),
-            (dmg_txt, 54, dmg_col if sp.damage > 0 else "#6e7d85"),
-            (pct_txt, 32, "#35a7d8" if sp.damage > 0 else "#6e7d85"),
-        ):
-            val = QLabel(txt)
-            val.setFixedWidth(width)
-            val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-            val.setStyleSheet(
-                f"color: {color}; font-size: 10px; font-weight: {'bold' if width == 54 and sp.damage > 0 else 'normal'}; "
-                "background: transparent; border: none;"
-            )
-            top.addWidget(val)
-
-        vbox.addLayout(top)
-
-        bar = QProgressBar()
-        bar.setTextVisible(False)
-        bar.setFixedHeight(3)
-        bar.setRange(0, max(1, max_dmg))
-        bar.setValue(sp.damage if max_dmg > 0 else 0)
-        if base_elem == "Luz" and sub_elem:
-            sub_col = ELEM_COLORS.get(sub_elem, "#e5c86b")
-            chunk_bg = (
-                f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #f2dc7e, stop:1 {sub_col})"
-            )
-        elif sp.damage > 0 and dom:
-            chunk_bg = dmg_col
-        else:
-            chunk_bg = "#2ca8b8"
-        bar.setStyleSheet(
-            "QProgressBar { background: #1e262c; border: none; border-radius: 1px; }"
-            f"QProgressBar::chunk {{ background: {chunk_bg}; border-radius: 1px; }}"
-        )
-        vbox.addWidget(bar)
-        _seal_spell_row(row_w)
-        rows_layout.addWidget(row_w)
-
-    rows_layout.addStretch()
-
-
-def _choose_custom_image_path(
-    parent: QWidget,
-    base_dir: Path,
-    title: str = "Seleccionar imagen",
-) -> str | None:
-    """Open file picker and return path normalized relative to base_dir when inside it."""
-    path, _ = QFileDialog.getOpenFileName(
-        parent,
-        title,
-        str(base_dir),
-        "Imágenes (*.png *.jpg *.jpeg *.webp *.tga);;Todos (*.*)",
-    )
-    if not path:
-        return None
-    p = Path(path)
-    try:
-        return str(p.resolve().relative_to(base_dir.resolve())).replace("\\", "/")
-    except ValueError:
-        return str(p)
-
-
-def _get_player_art_prefs(
-    cfg: dict[str, Any],
-    player_name: str | None,
-    fallback_sex: int = 0,
-) -> tuple[str, int, str]:
-    """Return (player_key, effective_sex, custom_image_path)."""
-    key = player_name or "default"
-    art_map = cfg.get("character_art", {})
-    entry = art_map.get(key) if isinstance(art_map, dict) else {}
-    if not isinstance(entry, dict):
-        entry = {}
-    eff_sex = int(entry["sex"]) if "sex" in entry else int(fallback_sex)
-    return key, eff_sex, str(entry.get("custom_image", ""))
-
-
-def _save_player_art_pref(
-    cfg: dict[str, Any],
-    cfg_path: Path,
-    player_key: str,
-    **updates: Any,
-) -> None:
-    """Persist per-character sex or custom artwork override in config.json."""
-    art_map = cfg.setdefault("character_art", {})
-    entry = dict(art_map.get(player_key, {}))
-    entry.update(updates)
-    art_map[player_key] = entry
-    save_config(cfg_path, cfg)
-
-
-def snap_widget_position(
-    moving_size: tuple[int, int],
-    proposed_pos: QPoint,
-    sibling_rects: list[QRect],
-    screen_rect: QRect | None = None,
-    threshold: int = 12,
-    gap: int = 6,
-) -> QPoint:
-    """Magnetically snap proposed top-left position to sibling widgets and screen edges."""
-    w = max(1, int(moving_size[0]))
-    h = max(1, int(moving_size[1]))
-    px, py = proposed_pos.x(), proposed_pos.y()
-
-    cand_x: list[int] = []
-    cand_y: list[int] = []
-    if screen_rect is not None and screen_rect.isValid():
-        cand_x.extend((screen_rect.x() + 8, screen_rect.x() + screen_rect.width() - w - 8))
-        cand_y.extend((screen_rect.y() + 8, screen_rect.y() + screen_rect.height() - h - 8))
-
-    for sb in sibling_rects:
-        if not sb.isValid():
-            continue
-        sx, sy, sw, sh = sb.x(), sb.y(), sb.width(), sb.height()
-        cand_x.extend((sx + sw + gap, sx - w - gap, sx, sx + sw - w))
-        cand_y.extend((sy + sh + gap, sy - h - gap, sy, sy + sh - h))
-
-    best_x = min(cand_x, key=lambda cx: abs(cx - px)) if cand_x else px
-    best_y = min(cand_y, key=lambda cy: abs(cy - py)) if cand_y else py
-    out_x = best_x if abs(best_x - px) <= threshold else px
-    out_y = best_y if abs(best_y - py) <= threshold else py
-    return QPoint(out_x, out_y)
-
-
-class _WakfuHeaderBar(QFrame):
-    """Ornate Wakfu header banner textured with HeaderSmall/Medium and gold filigree."""
-
-    def __init__(self, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        self._transparent_mode = False
-        self._hovered = False
-
-    def set_transparent_mode(self, enabled: bool) -> None:
-        self._transparent_mode = bool(enabled)
-        self.update()
-
-    def set_hovered(self, hovered: bool) -> None:
-        self._hovered = bool(hovered)
-        self.update()
-
-    def paintEvent(self, event) -> None:
-        if self._transparent_mode and not self._hovered:
-            return
-
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing, True)
-        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-
-        w = float(self.width())
-        h = float(self.height())
-        path = QPainterPath()
-        r = 5.5
-        path.moveTo(0.0, h)
-        path.lineTo(0.0, r)
-        path.quadTo(0.0, 0.0, r, 0.0)
-        path.lineTo(w - r, 0.0)
-        path.quadTo(w, 0.0, w, r)
-        path.lineTo(w, h)
-        path.closeSubpath()
-        p.setClipPath(path)
-
-        if self._transparent_mode:
-            glass = QLinearGradient(0, 0, 0, h)
-            glass.setColorAt(0.0, QColor(14, 34, 42, 185))
-            glass.setColorAt(1.0, QColor(9, 18, 24, 165))
-            p.fillPath(path, glass)
-            p.setPen(QPen(QColor(238, 206, 124, 155), 1.0))
-            p.drawLine(0, int(h) - 1, self.width(), int(h) - 1)
-            return
-
-        grad = QLinearGradient(0, 0, 0, h)
-        grad.setColorAt(0.0, QColor(36, 132, 144, 248))
-        grad.setColorAt(0.52, QColor(20, 88, 97, 248))
-        grad.setColorAt(1.0, QColor(13, 58, 66, 250))
-        p.fillPath(path, grad)
-
-        tex = load_texture_qpixmap("header_medium" if self.width() > 420 else "header_small")
-        if tex is not None and not tex.isNull():
-            p.setOpacity(0.76)
-            scaled = tex.scaled(
-                max(1, self.width()),
-                max(1, self.height()),
-                Qt.IgnoreAspectRatio,
-                Qt.SmoothTransformation,
-            )
-            p.drawPixmap(0, 0, scaled)
-            p.setOpacity(1.0)
-
-        # Top specular sheen
-        p.setPen(QPen(QColor(206, 248, 252, 65), 1.0))
-        p.drawLine(6, 1, max(6, self.width() - 7), 1)
-
-        # Bottom golden-teal ornamental hairline with center pip
-        gold_line = QLinearGradient(0, h - 1, w, h - 1)
-        gold_line.setColorAt(0.0, QColor(58, 162, 174, 95))
-        gold_line.setColorAt(0.5, QColor(244, 212, 132, 220))
-        gold_line.setColorAt(1.0, QColor(58, 162, 174, 95))
-        p.setPen(QPen(gold_line, 1.4))
-        p.drawLine(0, int(h) - 1, self.width(), int(h) - 1)
-
-
-class _WakfuShellFrame(QFrame):
-    """Dark Wakfu slate shell with beveled teal-gold filigree, or soft feathered scrim when borderless."""
-
-    def __init__(self, parent: QWidget | None = None, opacity: float = 0.92) -> None:
-        super().__init__(parent)
-        self._opacity = opacity
-        self._transparent_mode = False
-        self._scrim_top_offset = 0
-
-    def set_transparent_mode(self, enabled: bool) -> None:
-        self._transparent_mode = bool(enabled)
-        self.update()
-
-    def set_scrim_top_offset(self, offset_px: int) -> None:
-        val = max(0, int(offset_px))
-        if val != self._scrim_top_offset:
-            self._scrim_top_offset = val
-            self.update()
-
-    def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing, True)
-        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-
-        if self._transparent_mode:
-            # Feathered smoked gradient mist hugging only visible widgets (zero hard boxes)
-            rect = QRectF(self.rect()).adjusted(0.0, float(self._scrim_top_offset), 0.0, 0.0)
-            if rect.width() <= 12 or rect.height() <= 12:
-                return
-            p.setPen(Qt.NoPen)
-            for inset, alpha, rad in (
-                (0.0, 8, 16.0),
-                (2.5, 16, 14.0),
-                (5.0, 24, 12.0),
-                (7.5, 32, 10.0),
-                (10.0, 42, 8.0),
-            ):
-                r_in = rect.adjusted(inset, inset, -inset, -inset)
-                if r_in.width() > 8 and r_in.height() > 8:
-                    mist = QLinearGradient(0, r_in.top(), 0, r_in.bottom())
-                    mist.setColorAt(0.0, QColor(8, 12, 17, max(4, alpha - 6)))
-                    mist.setColorAt(0.18, QColor(8, 12, 17, alpha))
-                    mist.setColorAt(0.85, QColor(8, 12, 17, alpha))
-                    mist.setColorAt(1.0, QColor(8, 12, 17, max(4, alpha - 8)))
-                    p.setBrush(mist)
-                    p.drawRoundedRect(r_in, rad, rad)
-            return
-
-        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        clip = QPainterPath()
-        clip.addRoundedRect(rect, 6.0, 6.0)
-        p.setClipPath(clip)
-
-        alpha = int(round(max(0.25, min(1.0, self._opacity)) * 246))
-        bg = QLinearGradient(0, 0, 0, rect.height())
-        bg.setColorAt(0.0, QColor(28, 32, 39, alpha))
-        bg.setColorAt(0.55, QColor(23, 26, 33, alpha))
-        bg.setColorAt(1.0, QColor(18, 21, 27, min(255, alpha + 8)))
-        p.fillPath(clip, bg)
-
-        # Authentic Wakfu Neo-UI hand-textured obsidian slate surface (NP-window-1.tga)
-        win_tex = load_texture_qpixmap("np_window" if self.width() > 360 else "np_window_small")
-        if win_tex is not None and not win_tex.isNull():
-            p.setOpacity(min(0.45, self._opacity * 0.48))
-            p.drawPixmap(
-                0,
-                0,
-                win_tex.scaled(
-                    max(1, self.width()),
-                    max(1, self.height()),
-                    Qt.IgnoreAspectRatio,
-                    Qt.SmoothTransformation,
-                ),
-            )
-            p.setOpacity(1.0)
-
-        if self.height() > 140:
-            engraving = load_texture_qpixmap("endturn_engraving")
-            if engraving is not None and not engraving.isNull():
-                p.setOpacity(0.05)
-                p.drawPixmap(
-                    max(0, self.width() - engraving.width() - 6),
-                    max(0, self.height() - engraving.height() - 6),
-                    engraving,
-                )
-                p.setOpacity(1.0)
-
-        p.setClipping(False)
-        # Matte stone outer border + delicate warm bronze-gold inner bevel (authentic Wakfu Neo-UI)
-        p.setPen(QPen(QColor("#3d434e"), 1.0))
-        p.drawRoundedRect(rect, 6.0, 6.0)
-        p.setPen(QPen(QColor(218, 194, 132, 46), 1.0))
-        p.drawRoundedRect(rect.adjusted(1.5, 1.5, -1.5, -1.5), 5.0, 5.0)
-
-        # Subtle warm-gold Wakfu corner brackets
-        p.setPen(QPen(QColor(224, 198, 128, 145), 1.2))
-        x1, y1, x2, y2 = int(rect.left()) + 3, int(rect.top()) + 3, int(rect.right()) - 3, int(rect.bottom()) - 3
-        pin = 6
-        for cx, cy, dx, dy in (
-            (x1, y1, pin, pin),
-            (x2, y1, -pin, pin),
-            (x1, y2, pin, -pin),
-            (x2, y2, -pin, -pin),
-        ):
-            p.drawLine(cx, cy, cx + dx, cy)
-            p.drawLine(cx, cy, cx, cy + dy)
-        p.setBrush(QColor(238, 206, 126, 145))
-        p.setPen(Qt.NoPen)
-        p.drawEllipse(QPoint(self.width() // 2, y2 + 1), 2, 2)
-
 
 class WakfuWindow(QWidget):
     """Base frameless translucent Wakfu window with drag, snap, 8-way resize, collapse, and lock."""
@@ -3199,81 +1112,6 @@ class CharacterBanner(QFrame):
             painter.setClipping(False)
             painter.setPen(QPen(QColor("#2b6870"), 1.0))
             painter.drawRoundedRect(rect, 5.0, 5.0)
-
-
-class DungeonStopwatch:
-    """Independent stopwatch for dungeons/runs with optional combat auto-start and per-room splits."""
-
-    def __init__(self, auto_start: bool = True) -> None:
-        self.running: bool = False
-        self.accumulated: float = 0.0
-        self.started_wall: float | None = None
-        self.auto_start: bool = auto_start
-        self.manual_started: bool = False
-        self.zone_name: str = ""
-        self.room_splits: list[dict[str, Any]] = []
-
-    def start(self, now_wall: float | None = None, manual: bool = True) -> None:
-        if not self.running:
-            self.started_wall = time.monotonic() if now_wall is None else now_wall
-            self.running = True
-        if manual:
-            self.manual_started = True
-
-    def pause(self, now_wall: float | None = None) -> None:
-        if self.running:
-            now = time.monotonic() if now_wall is None else now_wall
-            if self.started_wall is not None:
-                self.accumulated += max(0.0, now - self.started_wall)
-            self.started_wall = None
-            self.running = False
-
-    def toggle(self, now_wall: float | None = None) -> None:
-        if self.running:
-            self.pause(now_wall)
-        else:
-            self.start(now_wall, manual=True)
-
-    def reset(self) -> None:
-        self.running = False
-        self.accumulated = 0.0
-        self.started_wall = None
-        self.manual_started = False
-        self.room_splits.clear()
-
-    def record_room_clear(
-        self,
-        label: str,
-        fight_dur: float,
-        now_wall: float | None = None,
-        fight_num: int | None = None,
-    ) -> None:
-        """Record a completed room split while the dungeon stopwatch is active (deduped by fight_num)."""
-        if not self.running and self.accumulated <= 0.0:
-            return
-        if fight_num is not None and any(r.get("fight_num") == fight_num for r in self.room_splits):
-            return
-        self.room_splits.append(
-            {
-                "room": len(self.room_splits) + 1,
-                "fight_num": fight_num,
-                "label": str(label or "").strip() or f"Sala {len(self.room_splits) + 1}",
-                "room_s": round(max(0.0, float(fight_dur)), 2),
-                "split_s": round(max(0.0, float(self.elapsed(now_wall))), 2),
-            }
-        )
-        if len(self.room_splits) > 20:
-            del self.room_splits[:-20]
-
-    def elapsed(self, now_wall: float | None = None) -> float:
-        now = time.monotonic() if now_wall is None else now_wall
-        if self.running and self.started_wall is not None:
-            return self.accumulated + max(0.0, now - self.started_wall)
-        return self.accumulated
-
-    def on_combat_started(self, now_wall: float | None = None) -> None:
-        if self.auto_start and not self.running and self.accumulated == 0.0:
-            self.start(now_wall, manual=False)
 
 
 class TimerStripWidget(QFrame):
@@ -4636,6 +2474,119 @@ class _LiveTacticalStage(QWidget):
                     self._danger_lay.addLayout(hrow)
 
 
+class _MiniMetricChart(QWidget):
+    """Lightweight native QPainter chart for per-turn combat bars and session DPS trends."""
+
+    def __init__(self, mode: str = "turns", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._mode = mode
+        self._points: list[tuple[str, int, int, int, bool]] = []
+        self._title_key = "chart_turn_title" if mode == "turns" else "chart_session_title"
+        self.setFixedHeight(88)
+        self.setMinimumWidth(140)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+
+    def set_turn_series(self, fight: FightStats | None) -> None:
+        pts: list[tuple[str, int, int, int, bool]] = []
+        if fight is not None and fight.turn_history:
+            for t in fight.turn_history[-16:]:
+                pts.append((f"T{t.number}", int(t.damage_dealt), int(t.healing), int(t.damage_taken), False))
+        self._points = pts
+        self.setVisible(len(pts) >= 2)
+        self.update()
+
+    def set_session_series(self, history: list[FightStats] | None) -> None:
+        pts: list[tuple[str, int, int, int, bool]] = []
+        if history:
+            for f in history[-16:]:
+                pts.append((f"#{f.number}", int(f.dps()), int(f.xp), int(f.damage_dealt), bool(f.player_ko)))
+        self._points = pts
+        self.setVisible(len(pts) >= 2)
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = self.rect().adjusted(1, 1, -1, -1)
+        p.setPen(QPen(QColor("#2c3842"), 1))
+        p.setBrush(QColor(18, 22, 28, 220))
+        p.drawRoundedRect(r, 5, 5)
+
+        font = QFont(self.font())
+        font.setPointSize(7)
+        font.setBold(True)
+        p.setFont(font)
+        p.setPen(QColor("#9cb2ba"))
+        p.drawText(r.left() + 7, r.top() + 12, tr(self._title_key).upper())
+
+        if not self._points:
+            p.end()
+            return
+
+        peak = max(
+            1,
+            max(
+                max(v1, v2, v3) if self._mode == "turns" else v1
+                for _, v1, v2, v3, _ in self._points
+            ),
+        )
+        p.setPen(QColor("#e8d189"))
+        peak_txt = f"{fmt_compact(peak)}/s" if self._mode != "turns" else fmt_compact(peak)
+        p.drawText(r.left() + 7, r.top() + 12, r.width() - 14, 12, Qt.AlignRight, f"MAX {peak_txt}")
+
+        plot = r.adjusted(8, 18, -8, -15)
+        if plot.width() < 20 or plot.height() < 16:
+            p.end()
+            return
+
+        p.setPen(QPen(QColor(70, 86, 98, 70), 1))
+        for frac in (0.5, 1.0):
+            y = int(plot.bottom() - plot.height() * frac)
+            p.drawLine(plot.left(), y, plot.right(), y)
+
+        n = len(self._points)
+        step = plot.width() / float(n)
+        if self._mode == "turns":
+            for i, (lbl, dmg, heal, taken, _) in enumerate(self._points):
+                x0 = plot.left() + i * step
+                bw = max(3.0, min(11.0, (step - 4.0) / 3.0))
+                cx = x0 + step * 0.5
+                series = ((dmg, "#35a7d8", -bw), (heal, "#7ab839", 0.0), (taken, "#d85a62", bw))
+                for val, col, dx in series:
+                    if val <= 0:
+                        continue
+                    h = max(2.0, (val / float(peak)) * plot.height())
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(QColor(col))
+                    p.drawRoundedRect(QRectF(cx + dx - bw * 0.5, plot.bottom() - h, bw - 0.8, h), 1.5, 1.5)
+                if n <= 10 or i % 2 == 0 or i == n - 1:
+                    p.setPen(QColor("#7e929c"))
+                    p.drawText(QRectF(x0, plot.bottom() + 2, step, 12), Qt.AlignCenter, lbl)
+        else:
+            poly: list[QPointF] = []
+            for i, (lbl, dps, _xp, _dmg, ko) in enumerate(self._points):
+                x0 = plot.left() + i * step
+                cx = x0 + step * 0.5
+                h = max(2.0, (dps / float(peak)) * plot.height())
+                bw = max(4.0, min(14.0, step * 0.48))
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(216, 90, 98, 120) if ko else QColor(47, 168, 184, 130))
+                p.drawRoundedRect(QRectF(cx - bw * 0.5, plot.bottom() - h, bw, h), 2.0, 2.0)
+                poly.append(QPointF(cx, plot.bottom() - h))
+                if n <= 10 or i % 2 == 0 or i == n - 1:
+                    p.setPen(QColor("#7e929c"))
+                    p.drawText(QRectF(x0, plot.bottom() + 2, step, 12), Qt.AlignCenter, lbl)
+            if len(poly) >= 2:
+                p.setPen(QPen(QColor("#e8d189"), 1.6))
+                for a, b in zip(poly, poly[1:]):
+                    p.drawLine(a, b)
+            for pt, (_, _, _, _, ko) in zip(poly, self._points):
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor("#e06c6e" if ko else "#f2dc7e"))
+                p.drawEllipse(pt, 2.4, 2.4)
+        p.end()
+
+
 class FightDetailView(QWidget):
     """Reusable detailed fight breakdown widget supporting both compact vertical and 16:9 landscape."""
 
@@ -4970,8 +2921,11 @@ class FightDetailView(QWidget):
             p_turns.setStyleSheet("background: transparent;")
             pt_l = QVBoxLayout(p_turns)
             pt_l.setContentsMargins(0, 0, 0, 0)
-            pt_l.setSpacing(0)
+            pt_l.setSpacing(6)
             pt_l.addWidget(self.turn_card, 0)
+            self.turn_chart = _MiniMetricChart("turns")
+            self.turn_chart.setVisible(False)
+            pt_l.addWidget(self.turn_chart, 0)
             pt_l.addStretch(1)
             self._insp_stack.addWidget(p_turns)
 
@@ -5279,6 +3233,8 @@ class FightDetailView(QWidget):
                     fight, session, now_wall, records=self._last_records, rebuild=rebuild_lists
                 )
         self.turn_card.update_turn(fight)
+        if hasattr(self, "turn_chart"):
+            self.turn_chart.set_turn_series(fight)
         self._sync_enemy_strip(fight)
         self._sync_autopsy_rows(fight)
         if fight is None:
@@ -5591,6 +3547,10 @@ class SessionTabView(QWidget):
         self.best_val.setTextFormat(Qt.RichText)
         place_sec(ses_panel, "combat", "sec_ses_summary")
 
+        self.session_chart = _MiniMetricChart("session")
+        self.session_chart.setVisible(False)
+        place_sec(self.session_chart, "combat")
+
         prog_panel = QFrame()
         prog_panel.setStyleSheet(_PANEL_QSS)
         pg = QGridLayout(prog_panel)
@@ -5665,9 +3625,15 @@ class SessionTabView(QWidget):
             outer.addStretch()
 
     def update_session(
-        self, session: SessionStats, rebuild_lists: bool, now_wall: float
+        self,
+        session: SessionStats,
+        rebuild_lists: bool,
+        now_wall: float,
+        fight_history: list[FightStats] | None = None,
     ) -> None:
         """Update cumulative session dashboard."""
+        if fight_history is not None and hasattr(self, "session_chart"):
+            self.session_chart.set_session_series(fight_history)
         dom = session.dominant_element()
         self.dmg_val.setText(
             _format_damage_html(fmt_int(session.total_damage), dom, show_light_badge=False)
@@ -5758,6 +3724,122 @@ def _format_fight_stamp(f: FightStats) -> str:
     return f.start_clock or ""
 
 
+class FightCompareDialog(WakfuDialog):
+    """Side-by-side comparison modal for two fights picked from HistoryView."""
+
+    def __init__(
+        self,
+        parent: QWidget | None,
+        fight_a: FightStats,
+        fight_b: FightStats,
+    ) -> None:
+        super().__init__(
+            parent,
+            title=tr("hist_compare_title"),
+            icon_name="sword",
+            resizable=True,
+        )
+        self.setMinimumSize(500, 360)
+        self.resize(540, 400)
+        hdr = QLabel(
+            f"<b>A:</b> #{fight_a.number} · {html.escape(localized_enemy_summary(fight_a))}"
+            f"<br><b>B:</b> #{fight_b.number} · {html.escape(localized_enemy_summary(fight_b))}"
+        )
+        hdr.setWordWrap(True)
+        hdr.setStyleSheet(
+            "color: #eee8d9; font-size: 10px; background: rgba(24, 30, 38, 220); "
+            "border: 1px solid #3c4854; border-radius: 5px; padding: 6px 8px;"
+        )
+        self.body_layout.addWidget(hdr)
+
+        grid_box = QFrame()
+        grid_box.setStyleSheet(
+            "QFrame { background: rgba(20, 24, 30, 225); border: 1px solid #35414c; border-radius: 5px; }"
+        )
+        gl = QGridLayout(grid_box)
+        gl.setContentsMargins(10, 8, 10, 8)
+        gl.setHorizontalSpacing(12)
+        gl.setVerticalSpacing(4)
+
+        for col, text in enumerate(("", "A", "B", "Δ (B − A)")):
+            hl = QLabel(text)
+            hl.setStyleSheet(
+                "color: #e8d189; font-size: 10px; font-weight: bold; background: transparent; border: none;"
+            )
+            hl.setAlignment(Qt.AlignRight if col > 0 else Qt.AlignLeft)
+            gl.addWidget(hl, 0, col)
+
+        def _top_spell(f: FightStats) -> str:
+            if not f.spells:
+                return "—"
+            top = max(f.spells.values(), key=lambda s: s.damage)
+            return f"{spell_display_name(top.name)} ({fmt_int(top.damage)})"
+
+        def _crit_pct(f: FightStats) -> float:
+            return (f.crits * 100.0 / f.casts) if f.casts > 0 else 0.0
+
+        def _best_dmg(f: FightStats) -> int:
+            return int(f.best_hit[0]) if isinstance(f.best_hit, tuple) and f.best_hit else 0
+
+        ca, cb = _crit_pct(fight_a), _crit_pct(fight_b)
+        ba, bb = _best_dmg(fight_a), _best_dmg(fight_b)
+        rows: list[tuple[str, str, str, float | None, bool]] = [
+            (tr("kpi_total_dmg"), fmt_int(fight_a.damage_dealt), fmt_int(fight_b.damage_dealt), float(fight_b.damage_dealt - fight_a.damage_dealt), True),
+            (tr("stat_avg_dps"), f"{fmt_int(fight_a.dps())}/s", f"{fmt_int(fight_b.dps())}/s", float(fight_b.dps() - fight_a.dps()), True),
+            (tr("stat_turns_time"), f"{fight_a.turns}t · {fmt_duration(fight_a.duration())}", f"{fight_b.turns}t · {fmt_duration(fight_b.duration())}", float(fight_b.duration() - fight_a.duration()), False),
+            (tr("stat_crits"), f"{ca:.1f}%", f"{cb:.1f}%", float(cb - ca), True),
+            (tr("kpi_best_hit"), fmt_int(ba), fmt_int(bb), float(bb - ba), True),
+            (tr("stat_dmg_taken"), fmt_int(fight_a.damage_taken), fmt_int(fight_b.damage_taken), float(fight_b.damage_taken - fight_a.damage_taken), False),
+            (tr("stat_total_heals"), fmt_int(fight_a.healing), fmt_int(fight_b.healing), float(fight_b.healing - fight_a.healing), True),
+            (tr("stat_total_armor"), fmt_int(fight_a.armor), fmt_int(fight_b.armor), float(fight_b.armor - fight_a.armor), True),
+            ("XP", fmt_compact(fight_a.xp), fmt_compact(fight_b.xp), float(fight_b.xp - fight_a.xp), True),
+            ("Kamas", fmt_int(fight_a.kamas), fmt_int(fight_b.kamas), float(fight_b.kamas - fight_a.kamas), True),
+            (tr("hist_top_spell"), _top_spell(fight_a), _top_spell(fight_b), None, True),
+        ]
+
+        for r_idx, (label, va, vb, delta, higher_better) in enumerate(rows, start=1):
+            l_w = QLabel(label)
+            l_w.setStyleSheet("color: #9cb2ba; font-size: 10px; background: transparent; border: none;")
+            a_w = QLabel(va)
+            a_w.setAlignment(Qt.AlignRight)
+            a_w.setStyleSheet("color: #dbe5e8; font-size: 10px; background: transparent; border: none;")
+            b_w = QLabel(vb)
+            b_w.setAlignment(Qt.AlignRight)
+            b_w.setStyleSheet("color: #f3ede0; font-size: 10px; font-weight: bold; background: transparent; border: none;")
+            if delta is None or abs(delta) < 1e-6:
+                d_txt, d_col = "—", "#8a98a0"
+            else:
+                good = (delta > 0) if higher_better else (delta < 0)
+                d_col = "#88c959" if good else "#e06c6e"
+                sign = "+" if delta > 0 else "−"
+                mag = abs(delta)
+                if label == tr("stat_crits"):
+                    d_txt = f"{sign}{mag:.1f}%"
+                elif label == tr("stat_turns_time"):
+                    d_txt = f"{sign}{fmt_duration(mag)}"
+                else:
+                    d_txt = f"{sign}{fmt_int(int(round(mag)))}"
+            d_w = QLabel(d_txt)
+            d_w.setAlignment(Qt.AlignRight)
+            d_w.setStyleSheet(f"color: {d_col}; font-size: 10px; font-weight: bold; background: transparent; border: none;")
+            gl.addWidget(l_w, r_idx, 0)
+            gl.addWidget(a_w, r_idx, 1)
+            gl.addWidget(b_w, r_idx, 2)
+            gl.addWidget(d_w, r_idx, 3)
+
+        self.body_layout.addWidget(grid_box, 1)
+        close_btn = QPushButton(tr("btn_close"))
+        close_btn.setFixedHeight(26)
+        close_btn.setCursor(Qt.PointingHandCursor)
+        close_btn.setStyleSheet(
+            "QPushButton { background: #26353d; color: #f2ead9; border: 1px solid #4c7b88; "
+            "border-radius: 4px; font-size: 10px; font-weight: bold; padding: 2px 14px; }"
+            "QPushButton:hover { background: #314854; border-color: #e8d189; }"
+        )
+        close_btn.clicked.connect(self.accept)
+        self.body_layout.addWidget(close_btn, alignment=Qt.AlignRight)
+
+
 class HistoryView(QStackedWidget):
     """Reusable fight history list <-> fight detail stack (or Master-Detail when external_detail is given)."""
 
@@ -5776,6 +3858,7 @@ class HistoryView(QStackedWidget):
         self._external_detail = external_detail
         self._last_history: list[FightStats] = []
         self._card_frames: dict[int, QFrame] = {}
+        self._compare_picks: list[int] = []
 
         list_page = QWidget()
         list_page.setStyleSheet("background: transparent;")
@@ -5839,6 +3922,61 @@ class HistoryView(QStackedWidget):
         top_bar.addWidget(self.clear_btn)
         lp_outer.addLayout(top_bar)
 
+        filter_bar = QHBoxLayout()
+        filter_bar.setContentsMargins(2, 0, 2, 0)
+        filter_bar.setSpacing(4)
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText(tr("hist_search_ph"))
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setFixedHeight(22)
+        self.search_edit.setStyleSheet(
+            "QLineEdit { background: #171d22; color: #e8e2d2; border: 1px solid #30414a; "
+            "border-radius: 4px; padding: 1px 6px; font-size: 9px; }"
+            "QLineEdit:focus { border-color: #2fa8b8; }"
+        )
+        self.search_edit.textChanged.connect(self._on_filter_changed)
+        filter_bar.addWidget(self.search_edit, 1)
+
+        combo_qss = (
+            "QComboBox { background: #1c2429; color: #dbe5e8; border: 1px solid #30414a; "
+            "border-radius: 4px; padding: 1px 5px; font-size: 9px; }"
+            "QComboBox::drop-down { border: none; width: 14px; }"
+            "QComboBox QAbstractItemView { background: #1a2228; color: #e8e2d2; "
+            "selection-background-color: #2b4a56; }"
+        )
+        self.outcome_combo = QComboBox()
+        self.outcome_combo.setFixedHeight(22)
+        self.outcome_combo.setMaximumWidth(86)
+        self.outcome_combo.setStyleSheet(combo_qss)
+        self._populate_outcome_combo()
+        self.outcome_combo.currentIndexChanged.connect(self._on_filter_changed)
+        filter_bar.addWidget(self.outcome_combo)
+
+        self.tag_combo = QComboBox()
+        self.tag_combo.setFixedHeight(22)
+        self.tag_combo.setMaximumWidth(90)
+        self.tag_combo.setStyleSheet(combo_qss)
+        self.tag_combo.currentIndexChanged.connect(self._on_filter_changed)
+        self.tag_combo.setVisible(False)
+        filter_bar.addWidget(self.tag_combo)
+
+        self.compare_btn = _bind_i18n(
+            QPushButton(tr("hist_compare_btn")), "hist_compare_btn", tip_key="hist_compare_tip"
+        )
+        self.compare_btn.setFixedHeight(22)
+        self.compare_btn.setCursor(Qt.PointingHandCursor)
+        self.compare_btn.setEnabled(False)
+        self.compare_btn.setStyleSheet(
+            "QPushButton { background: rgba(34, 72, 86, 220); color: #e4f8ff; "
+            "border: 1px solid #4ca3bd; border-radius: 4px; font-size: 9px; "
+            "font-weight: bold; padding: 1px 7px; }"
+            "QPushButton:hover { background: rgba(48, 96, 114, 235); border-color: #e8d189; }"
+            "QPushButton:disabled { background: #171d22; color: #54646c; border-color: #243038; }"
+        )
+        self.compare_btn.clicked.connect(self.open_compare_dialog)
+        filter_bar.addWidget(self.compare_btn)
+        lp_outer.addLayout(filter_bar)
+
         list_scroll = QScrollArea()
         list_scroll.setWidgetResizable(True)
         list_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -5876,17 +4014,97 @@ class HistoryView(QStackedWidget):
         hd_outer.addWidget(hd_scroll, 1)
         self.addWidget(detail_page)
 
+    def _populate_outcome_combo(self) -> None:
+        cur = self.outcome_combo.currentData() or "all"
+        self.outcome_combo.blockSignals(True)
+        self.outcome_combo.clear()
+        self.outcome_combo.addItem(tr("hist_filter_all"), "all")
+        self.outcome_combo.addItem(tr("victory"), "win")
+        self.outcome_combo.addItem(tr("defeat"), "loss")
+        ix = self.outcome_combo.findData(cur)
+        self.outcome_combo.setCurrentIndex(ix if ix >= 0 else 0)
+        self.outcome_combo.blockSignals(False)
+
+    def _sync_tag_combo(self, history: list[FightStats]) -> None:
+        tags = sorted({str(f.build_tag).strip() for f in history if str(f.build_tag or "").strip()})
+        cur = self.tag_combo.currentData() or ""
+        self.tag_combo.blockSignals(True)
+        self.tag_combo.clear()
+        self.tag_combo.addItem(tr("hist_tag_all"), "")
+        for tag in tags:
+            self.tag_combo.addItem(tag, tag)
+        ix = self.tag_combo.findData(cur)
+        self.tag_combo.setCurrentIndex(ix if ix >= 0 else 0)
+        self.tag_combo.setVisible(bool(tags))
+        self.tag_combo.blockSignals(False)
+
+    def _on_filter_changed(self) -> None:
+        self._rebuild_list(self._last_history)
+
+    def _filtered_indices(self, history: list[FightStats]) -> list[int]:
+        q = self.search_edit.text().strip().lower()
+        outcome = str(self.outcome_combo.currentData() or "all")
+        tag = str(self.tag_combo.currentData() or "")
+        out: list[int] = []
+        for idx, f in enumerate(history):
+            if outcome == "win" and f.player_ko:
+                continue
+            if outcome == "loss" and not f.player_ko:
+                continue
+            if tag and str(f.build_tag or "").strip() != tag:
+                continue
+            if q:
+                hay = " ".join(
+                    (
+                        f"#{f.number}",
+                        f.enemy_summary(),
+                        localized_enemy_summary(f),
+                        str(f.build_tag or ""),
+                    )
+                ).lower()
+                if q not in hay:
+                    continue
+            out.append(idx)
+        return out
+
+    def toggle_compare_pick(self, idx: int) -> None:
+        if not (0 <= idx < len(self._last_history)):
+            return
+        if idx in self._compare_picks:
+            self._compare_picks.remove(idx)
+        else:
+            self._compare_picks.append(idx)
+            if len(self._compare_picks) > 2:
+                self._compare_picks.pop(0)
+        self.compare_btn.setEnabled(len(self._compare_picks) == 2)
+        self._rebuild_list(self._last_history)
+
+    def open_compare_dialog(self) -> FightCompareDialog | None:
+        valid = [i for i in self._compare_picks if 0 <= i < len(self._last_history)]
+        if len(valid) != 2:
+            return None
+        dlg = FightCompareDialog(self, self._last_history[valid[0]], self._last_history[valid[1]])
+        if QApplication.platformName() != "offscreen":
+            dlg.exec_()
+        return dlg
+
     def update_history(
         self, state: WakfuState, rebuild: bool, now_wall: float
     ) -> None:
         """Refresh history list cards and active detail view if open."""
         total_any = state.total_history_count("all")
         self.clear_btn.setEnabled(total_any > 0)
-        if not rebuild and self._rendered_lang == get_language():
+        lang_changed = self._rendered_lang != get_language()
+        if not rebuild and not lang_changed:
             return
         self._rendered_lang = get_language()
+        if lang_changed:
+            self.search_edit.setPlaceholderText(tr("hist_search_ph"))
+            self._populate_outcome_combo()
         self._last_history = list(state.fight_history)
-        self.count_lbl.setText(tr("hist_count", n=len(state.fight_history)))
+        self._compare_picks = [i for i in self._compare_picks if 0 <= i < len(self._last_history)]
+        self.compare_btn.setEnabled(len(self._compare_picks) == 2)
+        self._sync_tag_combo(self._last_history)
         if (
             self._external_detail is not None
             and state.fight_history
@@ -5926,8 +4144,16 @@ class HistoryView(QStackedWidget):
     def _rebuild_list(self, history: list[FightStats]) -> None:
         _clear_layout(self.list_layout)
         self._card_frames.clear()
-        if not history:
-            empty = QLabel(tr("empty_history"))
+        matched = self._filtered_indices(history)
+        if len(matched) != len(history):
+            self.count_lbl.setText(
+                tr("hist_count_filtered", shown=len(matched), total=len(history))
+            )
+        else:
+            self.count_lbl.setText(tr("hist_count", n=len(history)))
+
+        if not matched:
+            empty = QLabel(tr("hist_no_matches") if history else tr("empty_history"))
             empty.setWordWrap(True)
             empty.setAlignment(Qt.AlignCenter)
             empty.setStyleSheet(
@@ -5937,7 +4163,7 @@ class HistoryView(QStackedWidget):
             self.list_layout.addStretch()
             return
 
-        for idx in range(len(history) - 1, -1, -1):
+        for idx in reversed(matched):
             f = history[idx]
             outcome = tr("defeat") if f.player_ko else tr("victory")
             outcome_col = "#e06c6e" if f.player_ko else "#88c959"
@@ -5993,6 +4219,25 @@ class HistoryView(QStackedWidget):
             metrics.setStyleSheet(
                 "color: #96a8b0; font-size: 9px; background: transparent; border: none;"
             )
+            pick_slot = (
+                "A"
+                if self._compare_picks and self._compare_picks[0] == idx
+                else ("B" if len(self._compare_picks) > 1 and self._compare_picks[1] == idx else "⇄")
+            )
+            cmp_btn = QPushButton(pick_slot)
+            cmp_btn.setFixedSize(22, 18)
+            cmp_btn.setCursor(Qt.PointingHandCursor)
+            cmp_btn.setToolTip(tr("hist_compare_tip"))
+            cmp_btn.setStyleSheet(
+                "QPushButton { background: rgba(42, 92, 108, 230); color: #fff6dc; border: 1px solid #e8d189; "
+                "border-radius: 3px; font-size: 9px; font-weight: bold; }"
+                if pick_slot in ("A", "B")
+                else "QPushButton { background: #1f262d; color: #9ab0ba; border: 1px solid #3c4854; "
+                "border-radius: 3px; font-size: 9px; font-weight: bold; }"
+                "QPushButton:hover { background: #2c3a44; border-color: #2fa8b8; color: #ffffff; }"
+            )
+            cmp_btn.clicked.connect(lambda _chk=False, i=idx: self.toggle_compare_pick(i))
+
             open_btn = QPushButton(tr("btn_view"))
             open_btn.setFixedHeight(18)
             open_btn.setCursor(Qt.PointingHandCursor)
@@ -6003,6 +4248,7 @@ class HistoryView(QStackedWidget):
             )
             open_btn.clicked.connect(lambda _chk=False, i=idx: self.open_detail(i, history))
             bottom.addWidget(metrics, 1)
+            bottom.addWidget(cmp_btn)
             bottom.addWidget(open_btn)
             vbox.addLayout(bottom)
             hbox.addLayout(vbox, 1)
@@ -9408,1843 +7654,6 @@ class _DockModuleCard(QFrame):
         self.preview_lbl.setText(html_text)
 
 
-class NarratorTickerView(QFrame):
-    """Non-invasive single-line broadcast subtitle bar with auto-dimming and voice controls."""
-
-    IDLE_DIM_S: float = 5.5
-
-    def __init__(
-        self,
-        on_toggle_voice: Callable[[], None],
-        on_open_folder: Callable[[], None],
-    ) -> None:
-        super().__init__()
-        self._last_beat: NarrationBeat | None = None
-        self._dimmed: bool = True
-        self._accent: str = "#8a7b5c"
-
-        self.setObjectName("narratorTicker")
-        self._apply_frame_qss("#8a7b5c", active=False)
-
-        row = QHBoxLayout(self)
-        row.setContentsMargins(9, 4, 6, 4)
-        row.setSpacing(7)
-
-        self.ico_lbl = QLabel()
-        self.ico_lbl.setFixedSize(15, 15)
-        self.ico_lbl.setStyleSheet("background: transparent; border: none;")
-        pm = load_game_qpixmap("sword", 14, "#e8d189")
-        if pm is not None and not pm.isNull():
-            self.ico_lbl.setPixmap(pm)
-        row.addWidget(self.ico_lbl)
-
-        self.subtitle_lbl = QLabel(tr("narrator_idle"))
-        self.subtitle_lbl.setWordWrap(True)
-        self.subtitle_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.subtitle_lbl.setStyleSheet(
-            "color: #8b929d; font-size: 11px; font-weight: bold; background: transparent; border: none;"
-        )
-        row.addWidget(self.subtitle_lbl, 1)
-
-        self.detail_lbl = QLabel("")
-        self.detail_lbl.setVisible(False)
-        self.detail_lbl.setStyleSheet(
-            "color: #e8d189; font-size: 9px; font-weight: bold; "
-            "background: rgba(20, 23, 29, 210); border: 1px solid #4e4739; "
-            "border-radius: 3px; padding: 2px 6px;"
-        )
-        row.addWidget(self.detail_lbl)
-
-        btn_css = (
-            "QPushButton { background: rgba(26, 30, 37, 200); color: #dfd8c8; "
-            "border: 1px solid #434955; border-radius: 4px; font-size: 10px; padding: 0px 4px; }"
-            "QPushButton:hover { background: #463f31; border-color: #e8d189; color: #ffffff; }"
-        )
-        self.voice_btn = _bind_i18n(QPushButton("🔊"), tip_key="narrator_voice_tip")
-        self.voice_btn.setFixedSize(24, 22)
-        self.voice_btn.setCursor(Qt.PointingHandCursor)
-        self.voice_btn.setStyleSheet(btn_css)
-        self.voice_btn.clicked.connect(on_toggle_voice)
-        row.addWidget(self.voice_btn)
-
-        self.folder_btn = _bind_i18n(QPushButton("📂"), tip_key="narrator_folder_tip")
-        self.folder_btn.setFixedSize(24, 22)
-        self.folder_btn.setCursor(Qt.PointingHandCursor)
-        self.folder_btn.setStyleSheet(btn_css)
-        self.folder_btn.clicked.connect(on_open_folder)
-        row.addWidget(self.folder_btn)
-
-    def _apply_frame_qss(self, accent: str, active: bool) -> None:
-        bg0 = "rgba(26, 30, 37, 230)" if active else "rgba(18, 21, 27, 165)"
-        bg1 = "rgba(18, 21, 27, 236)" if active else "rgba(14, 17, 22, 170)"
-        bdr = "#454c58" if active else "#2c313a"
-        self.setStyleSheet(
-            f"QFrame#narratorTicker {{ "
-            f"background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {bg0}, stop:1 {bg1}); "
-            f"border: 1px solid {bdr}; border-left: 3px solid {accent}; border-radius: 5px; }}"
-        )
-
-    def show_beat(self, beat: NarrationBeat) -> None:
-        self._last_beat = beat
-        self._accent = beat.accent
-        self._dimmed = False
-        self._apply_frame_qss(beat.accent, active=True)
-        self.subtitle_lbl.setText(beat.subtitle)
-        self.subtitle_lbl.setStyleSheet(
-            "color: #fbf4e4; font-size: 11px; font-weight: bold; background: transparent; border: none;"
-        )
-        if beat.detail_chip:
-            self.detail_lbl.setText(beat.detail_chip)
-            self.detail_lbl.setStyleSheet(
-                f"color: {beat.accent}; font-size: 9px; font-weight: bold; "
-                f"background: rgba(18, 21, 27, 220); border: 1px solid {beat.accent}; "
-                "border-radius: 3px; padding: 2px 6px;"
-            )
-            self.detail_lbl.setVisible(True)
-        else:
-            self.detail_lbl.setVisible(False)
-
-    def sync_state(self, beat: NarrationBeat | None, voice_on: bool, now_wall: float) -> None:
-        self.voice_btn.setText("🔊" if voice_on else "🔇")
-        if beat is not None and beat is not self._last_beat:
-            self.show_beat(beat)
-        if self._last_beat is None:
-            self.subtitle_lbl.setText(tr("narrator_idle"))
-            return
-        idle = (now_wall - self._last_beat.wall) >= self.IDLE_DIM_S
-        if idle != self._dimmed:
-            self._dimmed = idle
-            self._apply_frame_qss(self._accent if not idle else "#4a4f5a", active=not idle)
-            self.subtitle_lbl.setStyleSheet(
-                "color: #7d8590; font-size: 10px; font-weight: normal; background: transparent; border: none;"
-                if idle
-                else "color: #fbf4e4; font-size: 11px; font-weight: bold; background: transparent; border: none;"
-            )
-
-
-class NarratorToastWindow(QWidget):
-    """Ornate Wakfu-styled independent click-through multi-monitor narration banner (zero clutter)."""
-
-    HOLD_MS: int = 4800
-    VALID_POSITIONS: tuple[str, ...] = ("top", "top_left", "top_right", "bottom")
-
-    def __init__(self) -> None:
-        super().__init__(
-            None,
-            Qt.FramelessWindowHint
-            | Qt.WindowStaysOnTopHint
-            | Qt.Tool
-            | Qt.WindowTransparentForInput
-            | Qt.WindowDoesNotAcceptFocus,
-        )
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-        self._accent: str = "#e8d189"
-        self._icon_name: str = "sword"
-        self._last_beat: NarrationBeat | None = None
-
-        row = QHBoxLayout(self)
-        row.setContentsMargins(20, 14, 22, 14)
-        row.setSpacing(12)
-
-        self.medallion_lbl = QLabel()
-        self.medallion_lbl.setFixedSize(40, 40)
-        self.medallion_lbl.setAlignment(Qt.AlignCenter)
-        self._apply_medallion_icon("sword", "#e8d189")
-        row.addWidget(self.medallion_lbl, 0, Qt.AlignVCenter)
-
-        self.subtitle_lbl = QLabel("")
-        self.subtitle_lbl.setTextFormat(Qt.RichText)
-        self.subtitle_lbl.setWordWrap(True)
-        self.subtitle_lbl.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
-        self.subtitle_lbl.setStyleSheet(
-            "color: #f4efe3; font-size: 13px; background: transparent; border: none;"
-        )
-        row.addWidget(self.subtitle_lbl, 1)
-
-        self._hide_timer = QTimer(self)
-        self._hide_timer.setSingleShot(True)
-        self._hide_timer.timeout.connect(self._begin_fade_out)
-
-        self._fade_anim = QVariantAnimation(self)
-        self._fade_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._fade_anim.valueChanged.connect(lambda v: self.setWindowOpacity(float(v)))
-        self._fade_anim.finished.connect(self._on_fade_finished)
-        self._fading_out = False
-
-    def _apply_medallion_icon(self, icon_name: str, accent: str) -> None:
-        self._icon_name = icon_name
-        tint = None if icon_name.startswith("elem_") else accent
-        pm = load_game_qpixmap(icon_name, 22, tint)
-        if pm is None or pm.isNull():
-            pm = load_game_qpixmap("sword", 20, accent)
-        if pm is not None and not pm.isNull():
-            self.medallion_lbl.setPixmap(pm)
-        self.medallion_lbl.setStyleSheet(
-            f"background: qradialgradient(cx:0.5, cy:0.5, radius:0.6, "
-            f"stop:0 rgba(56, 52, 42, 235), stop:0.65 rgba(24, 28, 35, 245), stop:1 rgba(15, 18, 24, 250)); "
-            f"border: 2px solid {accent}; border-radius: 20px;"
-        )
-
-    def position_on_screen(
-        self,
-        screen_index: int = 0,
-        position: str = "top",
-        screen_rects_override: list[QRect] | None = None,
-    ) -> QRect:
-        """Place the Wakfu banner on the chosen monitor (top, top_left, top_right, or bottom)."""
-        if screen_rects_override:
-            rects = list(screen_rects_override)
-        else:
-            screens = QApplication.screens()
-            rects = [s.availableGeometry() for s in screens if s is not None]
-        if not rects:
-            rects = [QRect(0, 0, 1280, 720)]
-        idx = max(0, min(int(screen_index), len(rects) - 1))
-        avail = rects[idx]
-
-        text_w = max(240, self.subtitle_lbl.sizeHint().width())
-        w = min(640, max(360, min(avail.width() - 90, text_w + 112)))
-        h = 74
-        pos = str(position).lower()
-        if pos == "top_left":
-            x = avail.left() + 26
-            y = avail.top() + 34
-        elif pos == "top_right":
-            x = avail.right() - w - 26
-            y = avail.top() + 34
-        elif pos == "bottom":
-            x = avail.left() + (avail.width() - w) // 2
-            y = max(avail.top() + 20, avail.bottom() - h - 108)
-        else:
-            x = avail.left() + (avail.width() - w) // 2
-            y = avail.top() + 34
-        geom = QRect(x, y, w, h)
-        self.setGeometry(geom)
-        return geom
-
-    def show_beat(
-        self,
-        beat: NarrationBeat,
-        screen_index: int = 0,
-        position: str = "top",
-        screen_rects_override: list[QRect] | None = None,
-    ) -> None:
-        """Display an ornate Wakfu narration banner on the target monitor without stealing focus."""
-        self._last_beat = beat
-        self._accent = beat.accent
-        self._apply_medallion_icon(beat.icon_name or "sword", beat.accent)
-        self.subtitle_lbl.setText(beat.subtitle_html or html.escape(beat.subtitle))
-
-        self.position_on_screen(screen_index, position, screen_rects_override)
-        self._fading_out = False
-        self._fade_anim.stop()
-        if not _animations_enabled():
-            self.setWindowOpacity(0.97)
-            self.show()
-            self.raise_()
-        else:
-            start_op = self.windowOpacity() if self.isVisible() else 0.0
-            self.setWindowOpacity(start_op)
-            self.show()
-            self.raise_()
-            self._fade_anim.setDuration(165)
-            self._fade_anim.setStartValue(start_op)
-            self._fade_anim.setEndValue(0.97)
-            self._fade_anim.start()
-        self.update()
-        self._hide_timer.start(self.HOLD_MS)
-
-    def _begin_fade_out(self) -> None:
-        if not self.isVisible():
-            return
-        if not _animations_enabled():
-            self.hide()
-            return
-        self._fading_out = True
-        self._fade_anim.stop()
-        self._fade_anim.setDuration(300)
-        self._fade_anim.setStartValue(self.windowOpacity())
-        self._fade_anim.setEndValue(0.0)
-        self._fade_anim.start()
-
-    def _on_fade_finished(self) -> None:
-        if self._fading_out:
-            self._fading_out = False
-            self.hide()
-
-    def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing, True)
-        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
-
-        w, h = float(self.width()), float(self.height())
-        outer = QRectF(4.0, 5.0, max(1.0, w - 8.0), max(1.0, h - 10.0))
-        inner = outer.adjusted(3.0, 3.0, -3.0, -3.0)
-
-        # 1. Chamfered Wakfu plaque silhouette
-        cut = 9.0
-        plaque = QPainterPath()
-        plaque.moveTo(outer.left() + cut, outer.top())
-        plaque.lineTo(outer.right() - cut, outer.top())
-        plaque.lineTo(outer.right(), outer.top() + cut)
-        plaque.lineTo(outer.right(), outer.bottom() - cut)
-        plaque.lineTo(outer.right() - cut, outer.bottom())
-        plaque.lineTo(outer.left() + cut, outer.bottom())
-        plaque.lineTo(outer.left(), outer.bottom() - cut)
-        plaque.lineTo(outer.left(), outer.top() + cut)
-        plaque.closeSubpath()
-
-        p.save()
-        p.setClipPath(plaque)
-
-        # Rich Wakfu warm obsidian + bronze base gradient
-        bg = QLinearGradient(0, outer.top(), 0, outer.bottom())
-        bg.setColorAt(0.0, QColor(36, 40, 48, 244))
-        bg.setColorAt(0.5, QColor(24, 27, 34, 246))
-        bg.setColorAt(1.0, QColor(17, 20, 26, 248))
-        p.fillPath(plaque, bg)
-
-        # Official Wakfu stone texture overlay (NP-window-1.tga)
-        stone = load_texture_qpixmap("np_window")
-        if stone is not None and not stone.isNull():
-            p.setOpacity(0.18)
-            p.drawPixmap(
-                outer.toRect(),
-                stone.scaled(
-                    max(1, int(outer.width())),
-                    max(1, int(outer.height())),
-                    Qt.IgnoreAspectRatio,
-                    Qt.SmoothTransformation,
-                ),
-            )
-            p.setOpacity(1.0)
-
-        # Left medallion radiant event aura + subtle top metallic sheen
-        acc = QColor(self._accent)
-        aura = QRadialGradient(40.0, h * 0.5, 130.0)
-        aura.setColorAt(0.0, QColor(acc.red(), acc.green(), acc.blue(), 86))
-        aura.setColorAt(0.5, QColor(acc.red(), acc.green(), acc.blue(), 26))
-        aura.setColorAt(1.0, QColor(0, 0, 0, 0))
-        p.fillPath(plaque, aura)
-
-        top_sheen = QLinearGradient(0, outer.top(), 0, outer.top() + 20.0)
-        top_sheen.setColorAt(0.0, QColor(238, 218, 152, 48))
-        top_sheen.setColorAt(1.0, QColor(238, 218, 152, 0))
-        p.fillRect(QRectF(outer.left(), outer.top(), outer.width(), 20.0), top_sheen)
-
-        # Authentic Wakfu ornate corner filigree if available
-        orn = load_texture_qpixmap("ornate_frame")
-        if orn is not None and not orn.isNull():
-            p.setOpacity(0.28)
-            p.drawPixmap(
-                outer.toRect(),
-                orn.scaled(
-                    max(1, int(outer.width())),
-                    max(1, int(outer.height())),
-                    Qt.IgnoreAspectRatio,
-                    Qt.SmoothTransformation,
-                ),
-            )
-            p.setOpacity(1.0)
-        p.restore()
-
-        # 2. Outer metallic champagne-gold chamfered frame + inner hairline bronze bevel
-        p.setBrush(Qt.NoBrush)
-        frame_grad = QLinearGradient(0, outer.top(), 0, outer.bottom())
-        frame_grad.setColorAt(0.0, QColor(244, 224, 152, 230))
-        frame_grad.setColorAt(0.5, QColor(168, 146, 98, 200))
-        frame_grad.setColorAt(1.0, QColor(112, 98, 70, 215))
-        p.setPen(QPen(frame_grad, 1.8))
-        p.drawPath(plaque)
-
-        p.setPen(QPen(QColor(acc.red(), acc.green(), acc.blue(), 110), 1.0))
-        p.drawRoundedRect(inner, 4.0, 4.0)
-
-        # 3. Top & bottom centered Wakfu diamond gem crests + golden filigree rays
-        cx = w * 0.5
-        for cy, sz in ((outer.top(), 5.0), (outer.bottom(), 4.0)):
-            ray_l = QLinearGradient(cx - 95.0, cy, cx - 10.0, cy)
-            ray_l.setColorAt(0.0, QColor(232, 209, 137, 0))
-            ray_l.setColorAt(1.0, QColor(246, 228, 162, 225))
-            p.setPen(QPen(ray_l, 1.4))
-            p.drawLine(QPointF(cx - 95.0, cy), QPointF(cx - sz - 2.0, cy))
-
-            ray_r = QLinearGradient(cx + 10.0, cy, cx + 95.0, cy)
-            ray_r.setColorAt(0.0, QColor(246, 228, 162, 225))
-            ray_r.setColorAt(1.0, QColor(232, 209, 137, 0))
-            p.setPen(QPen(ray_r, 1.4))
-            p.drawLine(QPointF(cx + sz + 2.0, cy), QPointF(cx + 95.0, cy))
-
-            gem = QPainterPath()
-            gem.moveTo(cx, cy - sz)
-            gem.lineTo(cx + sz * 1.35, cy)
-            gem.lineTo(cx, cy + sz)
-            gem.lineTo(cx - sz * 1.35, cy)
-            gem.closeSubpath()
-            p.setBrush(acc)
-            p.setPen(QPen(QColor("#fbf0c4"), 1.0))
-            p.drawPath(gem)
-
-
-def _is_wakfu_or_krosmolens_foreground() -> bool:
-    """Passive Win32 foreground window title check (no process handle or memory read)."""
-    if sys.platform != "win32":
-        return True
-    try:
-        user32 = ctypes.windll.user32
-        hwnd = user32.GetForegroundWindow()
-        if not hwnd:
-            return True
-        length = int(user32.GetWindowTextLengthW(hwnd))
-        if length <= 0:
-            return False
-        buf = ctypes.create_unicode_buffer(length + 1)
-        user32.GetWindowTextW(hwnd, buf, length + 1)
-        title = buf.value.lower()
-        return ("wakfu" in title) or ("krosmolens" in title)
-    except Exception:
-        return True
-
-
-def _passes_min_rarity(rars: tuple[int, ...], min_rarity: str) -> bool:
-    """Filter drops against configured minimum rarity ('all' | 'rare' | 'mythic').
-
-    The log never records the exact rarity of a drop, so `rars` is the full range
-    of rarities the item CAN roll as. Filters therefore test the BEST possible
-    rarity (max) — an item that can drop as Mythic passes the 'mythic' filter.
-    """
-    if min_rarity == "rare":
-        return bool(rars) and max(rars) >= 2
-    if min_rarity == "mythic":
-        return bool(rars) and max(rars) >= 3
-    return True
-
-
-def _is_vip_rarity(rars: tuple[int, ...]) -> bool:
-    """Return True when the item CAN drop as Mythic (3) or better (up to Epic 7).
-
-    Exact drop rarity is not present in wakfu.log, so any item whose possible
-    range reaches Mythic+ counts as VIP-worthy (badge + optional chime).
-    """
-    return bool(rars) and max(rars) >= 3
-
-
-def _chat_channel_style(channel: str, reason: str) -> tuple[str, str, str]:
-    """Return (accent, badge_color, localized_badge) for a chat alert channel."""
-    ch_low = (channel or "").lower()
-    rs_low = (reason or "").lower()
-    if "amig" in ch_low or "friend" in rs_low or "friend" in ch_low or ch_low == "ami":
-        return ("#4ec98c", "#82e3b2", tr("pills_alert_friend"))
-    if "priv" in ch_low or "priv" in rs_low or "whisp" in ch_low:
-        return ("#c78cf5", "#ddb3ff", tr("pills_alert_priv"))
-    if "grem" in ch_low or "guild" in ch_low or "guilde" in ch_low:
-        return ("#4ec98c", "#82e3b2", channel.strip("[]")[:12] or "Gremio")
-    if "grup" in ch_low or "group" in ch_low or "party" in ch_low:
-        return ("#6fc2e8", "#9cd8f5", channel.strip("[]")[:12] or "Grupo")
-    if "comerc" in ch_low or "trade" in ch_low or "commer" in ch_low:
-        return ("#f0c869", "#f8dfa0", channel.strip("[]")[:12] or "Comercio")
-    if "reclut" in ch_low or "recrut" in ch_low or "recruit" in ch_low:
-        return ("#e5a654", "#f5c583", channel.strip("[]")[:12] or "Reclut.")
-    return ("#d9c796", "#efe0b4", channel.strip("[]")[:12] or "Chat")
-
-
-def _make_pill_badge(text: str, color: str) -> QLabel:
-    bc = QColor(color)
-    lbl = QLabel(text)
-    lbl.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-    lbl.setStyleSheet(
-        f"background: rgba({bc.red()}, {bc.green()}, {bc.blue()}, 42); "
-        f"color: {color}; "
-        f"border: 1px solid rgba({bc.red()}, {bc.green()}, {bc.blue()}, 185); "
-        "border-radius: 3px; font-size: 9px; font-weight: bold; padding: 1px 6px;"
-    )
-    return lbl
-
-
-class _CountdownCardBase(QWidget):
-    """Chamfered high-contrast Wakfu floating card with optional 3px live countdown bar."""
-
-    CARD_WIDTH: int = 396
-
-    def __init__(
-        self,
-        accent: str,
-        created_at: float = 0.0,
-        expires: float = 0.0,
-        is_pinned: bool = False,
-    ) -> None:
-        super().__init__()
-        self._accent = accent
-        self._created_at = created_at
-        self._expires = expires
-        self._is_pinned = is_pinned
-        self._flip_x = False
-        self._progress = 1.0
-        self.setFixedWidth(self.CARD_WIDTH)
-
-    def set_flip_x(self, flip: bool) -> None:
-        """Mirror the chamfered chrome horizontally (flat side outward on right-edge placements)."""
-        flip = bool(flip)
-        if flip != self._flip_x:
-            self._flip_x = flip
-            self.update()
-
-    def update_progress(self, now_wall: float) -> None:
-        if self._is_pinned or self._expires <= self._created_at:
-            return
-        total = max(0.1, self._expires - self._created_at)
-        frac = max(0.0, min(1.0, (self._expires - now_wall) / total))
-        if abs(frac - self._progress) >= 0.01:
-            self._progress = frac
-            self.update()
-
-    def paintEvent(self, event) -> None:
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing, True)
-        w, h = float(self.width()), float(self.height())
-        rect = QRectF(0.5, 0.5, max(1.0, w - 1.0), max(1.0, h - 1.0))
-        cut = 8.0
-        path = QPainterPath()
-        if self._flip_x:
-            path.moveTo(rect.right() - 2.0, rect.top())
-            path.lineTo(rect.left() + cut, rect.top())
-            path.lineTo(rect.left(), rect.top() + cut)
-            path.lineTo(rect.left(), rect.bottom() - cut)
-            path.lineTo(rect.left() + cut, rect.bottom())
-            path.lineTo(rect.right() - 2.0, rect.bottom())
-        else:
-            path.moveTo(rect.left() + 2.0, rect.top())
-            path.lineTo(rect.right() - cut, rect.top())
-            path.lineTo(rect.right(), rect.top() + cut)
-            path.lineTo(rect.right(), rect.bottom() - cut)
-            path.lineTo(rect.right() - cut, rect.bottom())
-            path.lineTo(rect.left() + 2.0, rect.bottom())
-        path.closeSubpath()
-
-        p.save()
-        p.setClipPath(path)
-        bg = QLinearGradient(0, 0, w, h)
-        bg.setColorAt(0.0, QColor(24, 29, 38, 248))
-        bg.setColorAt(0.65, QColor(18, 22, 29, 246))
-        bg.setColorAt(1.0, QColor(14, 17, 24, 242))
-        p.fillPath(path, bg)
-
-        # Subtle top glass highlight for Wakfu plaque depth
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 246, 218, 22))
-        p.drawRect(QRectF(4.0, 1.0, max(0.0, w - cut - 6.0), 1.5))
-
-        acc = QColor(self._accent)
-        c0 = QColor(acc.red(), acc.green(), acc.blue(), 72)
-        c1 = QColor(acc.red(), acc.green(), acc.blue(), 0)
-        if self._flip_x:
-            glow = QLinearGradient(w, 0, w - 96.0, 0)
-            glow.setColorAt(0.0, c0)
-            glow.setColorAt(1.0, c1)
-            p.fillRect(QRectF(w - 96.0, 0, 96.0, h), glow)
-        else:
-            glow = QLinearGradient(0, 0, 96.0, 0)
-            glow.setColorAt(0.0, c0)
-            glow.setColorAt(1.0, c1)
-            p.fillRect(QRectF(0, 0, 96.0, h), glow)
-
-        # Outer-edge accent bar (left normally, right when mirrored)
-        p.setBrush(QColor(acc.red(), acc.green(), acc.blue(), 248))
-        if self._flip_x:
-            p.drawRect(QRectF(w - 4.5, 2.0, 4.0, max(2.0, h - 4.0)))
-        else:
-            p.drawRect(QRectF(0.5, 2.0, 4.0, max(2.0, h - 4.0)))
-
-        # Bottom 3px live countdown progress bar
-        if not self._is_pinned and self._expires > self._created_at:
-            bar_w = max(0.0, (w - 12.0) * self._progress)
-            p.setBrush(QColor(acc.red(), acc.green(), acc.blue(), 48))
-            p.drawRoundedRect(QRectF(6.0, h - 4.5, max(0.0, w - 12.0), 2.8), 1.4, 1.4)
-            p.setBrush(QColor(acc.red(), acc.green(), acc.blue(), 235))
-            p.drawRoundedRect(QRectF(6.0, h - 4.5, bar_w, 2.8), 1.4, 1.4)
-        p.restore()
-
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(222, 198, 134, 165), 1.0))
-        p.drawPath(path)
-
-
-class _WakfuStatPill(_CountdownCardBase):
-    """Legible 2–3 line Wakfu card (zero ellipsis truncation) for states, whispers, and alerts."""
-
-    def __init__(
-        self,
-        icon_name: str,
-        accent: str,
-        title: str,
-        subtitle: str = "",
-        badge: str = "",
-        badge_color: str = "",
-        body: str = "",
-        pixmap: QPixmap | None = None,
-        created_at: float = 0.0,
-        expires: float = 0.0,
-        is_pinned: bool = False,
-    ) -> None:
-        super().__init__(accent, created_at=created_at, expires=expires, is_pinned=is_pinned)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(12, 7, 11, 9 if not is_pinned else 7)
-        root.setSpacing(4)
-
-        hdr = QHBoxLayout()
-        hdr.setContentsMargins(0, 0, 0, 0)
-        hdr.setSpacing(7)
-
-        ico = QLabel()
-        ico.setFixedSize(20, 20)
-        ico.setAlignment(Qt.AlignCenter)
-        ico.setStyleSheet("background: transparent; border: none;")
-        pm = pixmap
-        if pm is None or pm.isNull():
-            pm = load_game_qpixmap(
-                icon_name, 16, None if icon_name.startswith("elem_") else accent
-            )
-        if pm is not None and not pm.isNull():
-            ico.setPixmap(pm.scaled(18, 18, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-        hdr.addWidget(ico)
-
-        title_w = QLabel(title)
-        title_w.setWordWrap(True)
-        title_w.setStyleSheet(
-            "color: #fbf5e6; font-size: 11px; font-weight: bold; background: transparent; border: none;"
-        )
-        hdr.addWidget(title_w, 1)
-
-        if subtitle:
-            sub_w = QLabel(subtitle)
-            sub_w.setStyleSheet(
-                "color: #b4bcc8; font-size: 10px; background: transparent; border: none;"
-            )
-            hdr.addWidget(sub_w)
-
-        if badge:
-            hdr.addWidget(_make_pill_badge(badge, badge_color or accent))
-        root.addLayout(hdr)
-
-        if body:
-            body_w = QLabel(body)
-            body_w.setWordWrap(True)
-            body_w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-            body_w.setStyleSheet(
-                "color: #ece6d8; font-size: 11px; background: transparent; border: none; padding-left: 27px;"
-            )
-            root.addWidget(body_w)
-        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Maximum)
-
-
-class _WakfuLootBundleCard(_CountdownCardBase):
-    """Single grouped Combat Loot plaque showing full item names + Wakfu rarity badges + XP Level-Up ETA."""
-
-    def __init__(
-        self,
-        accent: str,
-        rows: list[dict[str, Any]],
-        footer_parts: list[str],
-        total_items: int,
-        created_at: float,
-        expires: float,
-        xp_block: dict[str, Any] | None = None,
-    ) -> None:
-        super().__init__(accent, created_at=created_at, expires=expires, is_pinned=False)
-        root = QVBoxLayout(self)
-        root.setContentsMargins(13, 9, 12, 11)
-        root.setSpacing(6)
-
-        hdr = QHBoxLayout()
-        hdr.setContentsMargins(0, 0, 0, 0)
-        hdr.setSpacing(7)
-        ico = QLabel()
-        ico.setFixedSize(19, 19)
-        ico.setAlignment(Qt.AlignCenter)
-        ico.setStyleSheet("background: transparent; border: none;")
-        pm = load_game_qpixmap("collect", 16, accent)
-        if pm is not None and not pm.isNull():
-            ico.setPixmap(pm)
-        hdr.addWidget(ico)
-
-        tl = QLabel(tr("pills_loot_card_title").upper())
-        tl.setStyleSheet(
-            f"color: {accent}; font-size: 10px; font-weight: bold; "
-            "letter-spacing: 0.7px; background: transparent; border: none;"
-        )
-        hdr.addWidget(tl, 1)
-        if total_items > 0:
-            hdr.addWidget(
-                _make_pill_badge(tr("pills_loot_card_items", n=total_items), accent)
-            )
-        root.addLayout(hdr)
-
-        for r in rows[:6]:
-            row_box = QFrame()
-            rc = QColor(r["color"])
-            row_box.setStyleSheet(
-                f"QFrame {{ background: rgba(28, 34, 44, 190); "
-                f"border: 1px solid rgba({rc.red()}, {rc.green()}, {rc.blue()}, 70); "
-                f"border-left: 2px solid {r['color']}; border-radius: 4px; }}"
-            )
-            rl = QHBoxLayout(row_box)
-            rl.setContentsMargins(6, 4, 6, 4)
-            rl.setSpacing(7)
-
-            ri = QLabel()
-            ri.setFixedSize(20, 20)
-            ri.setAlignment(Qt.AlignCenter)
-            ri.setStyleSheet("background: transparent; border: none;")
-            rpm = r.get("pixmap")
-            if rpm is None or rpm.isNull():
-                rpm = load_game_qpixmap("collect", 15, r["color"])
-            if rpm is not None and not rpm.isNull():
-                ri.setPixmap(rpm.scaled(20, 20, Qt.KeepAspectRatio, Qt.SmoothTransformation))
-            rl.addWidget(ri, 0, Qt.AlignVCenter)
-
-            nm = QLabel(
-                f'<b style="color:#f5d98c;">{int(r["qty"])}x</b> '
-                f'<span style="color:#fbf5e6;">{html.escape(str(r["name"]))}</span>'
-            )
-            nm.setTextFormat(Qt.RichText)
-            nm.setWordWrap(True)
-            nm.setStyleSheet("font-size: 11px; font-weight: bold; background: transparent; border: none;")
-            rl.addWidget(nm, 1)
-
-            if r.get("rarity_label"):
-                rl.addWidget(_make_pill_badge(r["rarity_label"], r["color"]), 0, Qt.AlignVCenter)
-            root.addWidget(row_box)
-
-        if len(rows) > 6:
-            more = QLabel(f"+{len(rows) - 6} …")
-            more.setStyleSheet(
-                "color: #a9b2bf; font-size: 10px; background: transparent; border: none; padding-left: 8px;"
-            )
-            root.addWidget(more)
-
-        if xp_block and (int(xp_block.get("xp_gain", 0)) > 0 or xp_block.get("fights_left") is not None):
-            xp_box = QFrame()
-            xp_box.setStyleSheet(
-                "QFrame { background: rgba(18, 30, 35, 205); "
-                "border: 1px solid rgba(94, 184, 152, 115); border-radius: 5px; }"
-            )
-            xpl = QVBoxLayout(xp_box)
-            xpl.setContentsMargins(8, 5, 8, 6)
-            xpl.setSpacing(4)
-
-            top_r = QHBoxLayout()
-            top_r.setContentsMargins(0, 0, 0, 0)
-            top_r.setSpacing(6)
-            xg = int(xp_block.get("xp_gain", 0))
-            xph = float(xp_block.get("xph", 0.0))
-            xp_txt = f'<b style="color:#8ce88a;">+{fmt_compact(xg)} XP</b>'
-            if xph > 0:
-                xp_txt += f' <span style="color:#9eb5b8;">({fmt_compact(xph)}/h)</span>'
-            xp_lbl = QLabel(xp_txt)
-            xp_lbl.setTextFormat(Qt.RichText)
-            xp_lbl.setStyleSheet("font-size: 10px; background: transparent; border: none;")
-            top_r.addWidget(xp_lbl, 1)
-
-            fl = xp_block.get("fights_left")
-            ml = xp_block.get("mins_left")
-            if fl is not None:
-                eta_badge = tr("xp_fights_remaining", n=fl)
-                if ml is not None:
-                    eta_badge += f" · ~{ml}m"
-                top_r.addWidget(_make_pill_badge(eta_badge, "#7ce6b8"))
-            xpl.addLayout(top_r)
-
-            xp_rem = xp_block.get("xp_to_next")
-            if xp_rem is not None and int(xp_rem) > 0:
-                bar = QProgressBar()
-                bar.setRange(0, 100)
-                bar.setValue(int(xp_block.get("progress_pct", 0)))
-                bar.setTextVisible(False)
-                bar.setFixedHeight(5)
-                bar.setStyleSheet(
-                    "QProgressBar { background: rgba(11, 15, 20, 220); border: none; border-radius: 2px; }"
-                    "QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-                    "stop:0 #4dc47e, stop:1 #63d8e6); border-radius: 2px; }"
-                )
-                xpl.addWidget(bar)
-
-                avg_f = int(xp_block.get("avg_xp_fight", 0))
-                if avg_f > 0:
-                    sub_lbl = QLabel(
-                        tr(
-                            "xp_per_fight_short",
-                            avg=fmt_compact(avg_f),
-                            rem=fmt_compact(int(xp_rem)),
-                        )
-                    )
-                    sub_lbl.setStyleSheet(
-                        "color: #9bb4bc; font-size: 9px; background: transparent; border: none;"
-                    )
-                    xpl.addWidget(sub_lbl)
-            root.addWidget(xp_box)
-
-        if footer_parts:
-            foot = QLabel("  ·  ".join(footer_parts))
-            foot.setWordWrap(True)
-            foot.setStyleSheet(
-                "color: #e2d9be; font-size: 10px; font-weight: bold; background: transparent; border: none; padding-left: 2px;"
-            )
-            root.addWidget(foot)
-        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Maximum)
-
-
-class _WakfuRankingPillCard(_CountdownCardBase):
-    """Live temporary combat ranking card (top damage + best crit/hit/heal/armor, allies & monsters)."""
-
-    def __init__(
-        self,
-        ranking: dict[str, Any],
-        created_at: float = 0.0,
-        expires: float = 0.0,
-        is_pinned: bool = False,
-    ) -> None:
-        super().__init__("#f0c869", created_at, expires, is_pinned=is_pinned)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 8, 12, 9 if is_pinned else 12)
-        lay.setSpacing(5)
-
-        # Header: Trophy + "RANKING DEL COMBATE" + Turn badge
-        hdr = QHBoxLayout()
-        hdr.setSpacing(6)
-        ico_l = QLabel()
-        ico_l.setFixedSize(16, 16)
-        ico_l.setStyleSheet("background: transparent; border: none;")
-        pm = load_game_qpixmap("trophy", 16, "#f4d67c")
-        if pm is not None and not pm.isNull():
-            ico_l.setPixmap(pm)
-        hdr.addWidget(ico_l)
-
-        title_l = QLabel(tr("pills_ranking_title"))
-        title_l.setStyleSheet(
-            "color: #f6e29c; font-size: 10px; font-weight: bold; "
-            "letter-spacing: 0.4px; background: transparent; border: none;"
-        )
-        hdr.addWidget(title_l, 1)
-
-        turn_badge = QLabel(
-            f"T{max(1, int(ranking.get('round_turn') or ranking.get('turns', 1)))}"
-        )
-        turn_badge.setStyleSheet(
-            "background: rgba(240, 200, 105, 36); color: #f6e29c; "
-            "border: 1px solid rgba(240, 200, 105, 130); border-radius: 3px; "
-            "padding: 1px 6px; font-size: 9px; font-weight: bold;"
-        )
-        hdr.addWidget(turn_badge)
-        lay.addLayout(hdr)
-
-        def _actor_html(name: str, is_enemy: bool) -> str:
-            disp = monster_display_name(name) if is_enemy else name
-            esc = html.escape(disp[:22])
-            if is_enemy:
-                return f'<b style="color:#f28888;">☠ {esc}</b>'
-            return f'<b style="color:#6ee4d2;">{esc}</b>'
-
-        # Top Damage leaderboard (up to 3 combatants, allies + monsters)
-        top_dmg = list(ranking.get("top_damage") or ())[:3]
-        if top_dmg:
-            dmg_box = QFrame()
-            dmg_box.setStyleSheet(
-                "QFrame { background: rgba(25, 30, 40, 205); border: 1px solid #394252; border-radius: 4px; }"
-            )
-            dl = QVBoxLayout(dmg_box)
-            dl.setContentsMargins(7, 4, 7, 4)
-            dl.setSpacing(2)
-            for idx, (who, tot, is_en) in enumerate(top_dmg, start=1):
-                r_l = QHBoxLayout()
-                r_l.setSpacing(6)
-                rank_col = "#ffd85c" if idx == 1 else ("#cbd5e1" if idx == 2 else "#d49c6a")
-                lbl = QLabel(f'<b style="color:{rank_col};">#{idx}</b> {_actor_html(who, bool(is_en))}')
-                lbl.setTextFormat(Qt.RichText)
-                lbl.setStyleSheet("font-size: 10px; background: transparent; border: none;")
-                val = QLabel(f"{int(tot):,}".replace(",", "."))
-                val.setStyleSheet(
-                    "color: #fbf4e4; font-size: 10px; font-weight: bold; background: transparent; border: none;"
-                )
-                r_l.addWidget(lbl, 1)
-                r_l.addWidget(val)
-                dl.addLayout(r_l)
-            lay.addWidget(dmg_box)
-
-        # Single-hit & support records
-        rec_rows: list[tuple[str, str, str, str]] = []
-        bc = ranking.get("best_crit") or (0, "", "", False)
-        if bc[0] > 0:
-            sp = f" ({html.escape(spell_display_name(str(bc[2]))[:18])})" if bc[2] else ""
-            rec_rows.append(
-                ("crit", tr("pills_rank_crit"), f"{_actor_html(str(bc[1]), bool(bc[3]))}{sp}", f"{int(bc[0]):,}".replace(",", "."))
-            )
-        bh = ranking.get("best_hit") or (0, "", "", False)
-        if bh[0] > 0:
-            sp = f" ({html.escape(spell_display_name(str(bh[2]))[:18])})" if bh[2] else ""
-            rec_rows.append(
-                ("damage", tr("pills_rank_hit"), f"{_actor_html(str(bh[1]), bool(bh[3]))}{sp}", f"{int(bh[0]):,}".replace(",", "."))
-            )
-        bhl = ranking.get("best_heal") or (0, "", False)
-        if bhl[0] > 0:
-            rec_rows.append(
-                ("heal", tr("pills_rank_heal"), _actor_html(str(bhl[1]), bool(bhl[2])), f"+{int(bhl[0]):,}".replace(",", "."))
-            )
-        ba = ranking.get("best_armor") or (0, "", False)
-        if ba[0] > 0:
-            rec_rows.append(
-                ("armor", tr("pills_rank_armor"), _actor_html(str(ba[1]), bool(ba[2])), f"+{int(ba[0]):,}".replace(",", "."))
-            )
-
-        color_map = {"crit": "#ffd85c", "damage": "#ffae52", "heal": "#6be09a", "armor": "#7cc6f5"}
-        for ico_k, tag_txt, who_html, val_txt in rec_rows:
-            row = QHBoxLayout()
-            row.setSpacing(5)
-            ic = QLabel()
-            ic.setFixedSize(13, 13)
-            ic.setStyleSheet("background: transparent; border: none;")
-            ipm = load_game_qpixmap(ico_k, 13, color_map.get(ico_k, "#f0e6d2"))
-            if ipm is not None and not ipm.isNull():
-                ic.setPixmap(ipm)
-            row.addWidget(ic)
-            tl = QLabel(f'<b style="color:{color_map.get(ico_k, "#e8d189")};">{html.escape(tag_txt)}</b> · {who_html}')
-            tl.setTextFormat(Qt.RichText)
-            tl.setStyleSheet("color: #cfd6e0; font-size: 10px; background: transparent; border: none;")
-            vl = QLabel(val_txt)
-            vl.setStyleSheet(
-                f"color: {color_map.get(ico_k, '#fbf4e4')}; font-size: 10px; font-weight: bold; "
-                "background: transparent; border: none;"
-            )
-            row.addWidget(tl, 1)
-            row.addWidget(vl)
-            lay.addLayout(row)
-
-
-class PillHudWindow(QWidget):
-    """Independent click-through readable cards: grouped rarity loot (14s), turn-paced chat alerts (12s), and critical states."""
-
-    STATE_TTL_S: float = 6.5
-    LOOT_TTL_S: float = 14.0
-    ALERT_TTL_S: float = 12.0
-    REACTIVE_TTL_S: float = 12.0
-
-    def __init__(self) -> None:
-        super().__init__(
-            None,
-            Qt.FramelessWindowHint
-            | Qt.WindowStaysOnTopHint
-            | Qt.Tool
-            | Qt.WindowTransparentForInput
-            | Qt.WindowDoesNotAcceptFocus,
-        )
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
-
-        self._lay = QVBoxLayout(self)
-        self._lay.setContentsMargins(0, 0, 0, 0)
-        self._lay.setSpacing(6)
-        self._lay.setAlignment(Qt.AlignTop)
-
-        self._last_snap: dict[str, Any] = {}
-        self._reactive_items: dict[str, dict[str, Any]] = {}
-        self._queued_items: dict[str, dict[str, Any]] = {}
-        self._pending_loot: dict[str, Any] = self._empty_pending_loot()
-        self._active_loot_state: dict[str, Any] = self._empty_pending_loot()
-        self._active_loot_expires: float = 0.0
-        self._last_summary_cards: list[dict[str, Any]] = []
-        self._rendered_sig: tuple[Any, ...] = ()
-        self._force_visible_until: float = 0.0
-        self._last_position: str = "left"
-        self._cards: list[_CountdownCardBase] = []
-
-        self._progress_timer = QTimer(self)
-        self._progress_timer.setInterval(120)
-        self._progress_timer.timeout.connect(self._tick_progress_bars)
-
-    @staticmethod
-    def _empty_pending_loot() -> dict[str, Any]:
-        return {"items": {}, "xp_gain": 0, "kamas_gain": 0, "split_text": "", "split_vip": False}
-
-    def _tick_progress_bars(self) -> None:
-        if not self.isVisible():
-            self._progress_timer.stop()
-            return
-        now_m = time.monotonic()
-        for card in self._cards:
-            card.update_progress(now_m)
-
-    def hideEvent(self, event) -> None:
-        self._progress_timer.stop()
-        super().hideEvent(event)
-
-    def reset_tracking(self) -> None:
-        self._last_snap.clear()
-        self._reactive_items.clear()
-        self._queued_items.clear()
-        self._pending_loot = self._empty_pending_loot()
-        self._active_loot_state = self._empty_pending_loot()
-        self._active_loot_expires = 0.0
-        self._rendered_sig = ()
-        self._force_visible_until = 0.0
-        self.hide()
-
-    def position_on_screen(
-        self,
-        screen_index: int = 0,
-        position: str | None = None,
-        screen_rects_override: list[QRect] | None = None,
-    ) -> QRect:
-        """Anchor the card stack in one of 4 screen corners ('bottom_right' | 'top_right' | 'bottom_left' | 'left')."""
-        pos = position or self._last_position or "left"
-        self._last_position = pos
-        if screen_rects_override:
-            rects = list(screen_rects_override)
-        else:
-            screens = QApplication.screens()
-            rects = [s.availableGeometry() for s in screens if s is not None]
-        if not rects:
-            rects = [QRect(0, 0, 1280, 720)]
-        idx = max(0, min(int(screen_index), len(rects) - 1))
-        avail = rects[idx]
-
-        self._lay.activate()
-        w = _CountdownCardBase.CARD_WIDTH
-        if self._cards:
-            h = sum(max(36, c.heightForWidth(w) if c.hasHeightForWidth() else c.sizeHint().height()) for c in self._cards) + max(
-                0, len(self._cards) - 1
-            ) * self._lay.spacing() + 4
-        else:
-            h = 64
-        h = min(h, max(120, avail.height() - 100))
-
-        if pos == "top_right":
-            x = avail.right() - w - 16
-            y = avail.top() + 56
-        elif pos == "bottom_left":
-            x = avail.left() + 16
-            y = avail.bottom() - h - 72
-        elif pos == "left":
-            x = avail.left() + 14
-            y = avail.top() + max(96, int(avail.height() * 0.22))
-        else:  # bottom_right
-            x = avail.right() - w - 16
-            y = avail.bottom() - h - 72
-
-        x = max(avail.left() + 8, min(x, avail.right() - w - 8))
-        y = max(avail.top() + 12, min(y, avail.bottom() - h - 12))
-        geom = QRect(x, y, w, h)
-        self.setGeometry(geom)
-        return geom
-
-    def trigger_sample(
-        self,
-        now_wall: float,
-        screen_index: int = 0,
-        position: str = "left",
-        screen_rects_override: list[QRect] | None = None,
-    ) -> None:
-        """Show realistic grouped loot + full whisper + 1t state preview cards."""
-        self._last_position = position
-        exp = now_wall + self.LOOT_TTL_S
-        self._force_visible_until = exp
-        mythic_name = "Fragmento de poderoso cinturón fulgurante"
-        m_rar = load_item_rarity(mythic_name) or (3,)
-        m_lbl, m_col = format_item_rarity(m_rar, tr)
-        cap_rar = load_item_rarity("Capacterro") or (2, 3, 4)
-        cap_lbl, cap_col = format_item_rarity(cap_rar, tr)
-
-        self._reactive_items = {
-            "sample_ranking": {
-                "kind": "ranking",
-                "order": 0,
-                "accent": "#f0c869",
-                "ranking": {
-                    "turns": 3,
-                    "top_damage": [
-                        (tr("adventurer"), 12_450, False),
-                        ("General crujidor", 4_820, True),
-                        ("AllyOne", 3_910, False),
-                    ],
-                    "best_crit": (4_680, tr("adventurer"), "Hidrólisis", False),
-                    "best_hit": (2_950, "General crujidor", "Aplastamiento", True),
-                    "best_heal": (1_840, "AllyOne", False),
-                    "best_armor": (2_400, tr("adventurer"), False),
-                },
-                "created_at": now_wall,
-                "expires": now_wall + self.ALERT_TTL_S,
-            },
-            "sample_loot": {
-                "kind": "loot_bundle",
-                "order": 10,
-                "accent": m_col,
-                "rows": [
-                    {
-                        "qty": 1,
-                        "name": item_display_name(mythic_name),
-                        "rarity_label": m_lbl,
-                        "color": m_col,
-                        "pixmap": load_item_qpixmap(mythic_name, size=18),
-                    },
-                    {
-                        "qty": 1,
-                        "name": item_display_name("Capacterro"),
-                        "rarity_label": cap_lbl,
-                        "color": cap_col,
-                        "pixmap": load_item_qpixmap("Capacterro", size=18),
-                    },
-                ],
-                "xp_block": {
-                    "xp_gain": 12_256_000,
-                    "xph": 148_000_000.0,
-                    "xp_to_next": 110_000_000,
-                    "avg_xp_fight": 13_750_000,
-                    "fights_left": 8,
-                    "mins_left": 6,
-                    "progress_pct": 54,
-                },
-                "footer_parts": [
-                    "+420 K",
-                    "Split 01:12 (-0:08 PB)",
-                ],
-                "total_items": 2,
-                "created_at": now_wall,
-                "expires": exp,
-            },
-            "sample_alert": {
-                "kind": "card",
-                "order": 20,
-                "icon": "bell",
-                "pixmap": None,
-                "accent": "#c78cf5",
-                "title": "23:45 · AllyOne",
-                "subtitle": "",
-                "badge": tr("pills_alert_priv"),
-                "badge_color": "#ddb3ff",
-                "body": tr("pills_sample_whisper"),
-                "created_at": now_wall,
-                "expires": now_wall + self.ALERT_TTL_S,
-            },
-        }
-        self._render_pills(
-            list(self._reactive_items.values()),
-            screen_index,
-            position=position,
-            screen_rects_override=screen_rects_override,
-        )
-
-    def replay_last_summary(
-        self,
-        now_wall: float,
-        screen_index: int = 0,
-        position: str = "left",
-        screen_rects_override: list[QRect] | None = None,
-    ) -> bool:
-        """Replay the last delivered loot/alert summary for 12s (falls back to sample if empty)."""
-        self._last_position = position
-        if not self._last_summary_cards:
-            self.trigger_sample(
-                now_wall,
-                screen_index=screen_index,
-                position=position,
-                screen_rects_override=screen_rects_override,
-            )
-            return False
-        exp = now_wall + self.ALERT_TTL_S
-        self._force_visible_until = exp
-        self._reactive_items = {}
-        for idx, item in enumerate(self._last_summary_cards[:4]):
-            clone = dict(item)
-            clone["created_at"] = now_wall
-            clone["expires"] = exp
-            self._reactive_items[f"replay:{idx}"] = clone
-        self._render_pills(
-            list(self._reactive_items.values()),
-            screen_index,
-            position=position,
-            screen_rects_override=screen_rects_override,
-        )
-        return True
-
-    def _remember_summary(self, item: dict[str, Any]) -> None:
-        if item.get("is_pinned"):
-            return
-        clone = dict(item)
-        if clone.get("kind") == "loot_bundle":
-            self._last_summary_cards = [
-                c for c in self._last_summary_cards if c.get("kind") != "loot_bundle"
-            ]
-            self._last_summary_cards.insert(0, clone)
-        else:
-            self._last_summary_cards.append(clone)
-        self._last_summary_cards = self._last_summary_cards[:4]
-
-    def _render_pills(
-        self,
-        items: list[dict[str, Any]],
-        screen_index: int,
-        position: str | None = None,
-        screen_rects_override: list[QRect] | None = None,
-    ) -> None:
-        pos = position or self._last_position or "left"
-        ordered = sorted(
-            items,
-            key=lambda it: (int(it.get("order", 99)), -float(it.get("expires", 0.0))),
-        )[:5]
-        if not ordered:
-            if self.isVisible():
-                self.hide()
-            self._rendered_sig = ()
-            self._cards = []
-            return
-
-        sig_parts: list[Any] = []
-        for it in ordered:
-            if it.get("kind") == "ranking":
-                rk = it.get("ranking") or {}
-                sig_parts.append(
-                    (
-                        "ranking",
-                        int(rk.get("round_turn") or rk.get("turns", 1)),
-                        tuple(rk.get("top_damage") or ()),
-                        tuple(rk.get("best_crit") or ()),
-                        tuple(rk.get("best_hit") or ()),
-                        tuple(rk.get("best_heal") or ()),
-                        tuple(rk.get("best_armor") or ()),
-                        bool(it.get("is_pinned", False)),
-                    )
-                )
-            elif it.get("kind") == "loot_bundle":
-                xb = it.get("xp_block") or {}
-                sig_parts.append(
-                    (
-                        "loot",
-                        it["accent"],
-                        it["total_items"],
-                        tuple((r["qty"], r["name"], r["rarity_label"]) for r in it["rows"]),
-                        tuple(it["footer_parts"]),
-                        (
-                            xb.get("xp_gain", 0),
-                            xb.get("fights_left"),
-                            xb.get("mins_left"),
-                            xb.get("progress_pct", 0),
-                            xb.get("xp_to_next"),
-                        ),
-                    )
-                )
-            else:
-                sig_parts.append(
-                    (
-                        "card",
-                        it.get("icon", ""),
-                        it["accent"],
-                        it.get("title", ""),
-                        it.get("subtitle", ""),
-                        it.get("badge", ""),
-                        it.get("body", ""),
-                        bool(it.get("is_pinned", False)),
-                    )
-                )
-        sig = (screen_index, pos, tuple(sig_parts))
-        if sig != self._rendered_sig:
-            self._rendered_sig = sig
-            _clear_layout(self._lay)
-            self._cards = []
-            for it in ordered:
-                if it.get("kind") == "ranking":
-                    card: _CountdownCardBase = _WakfuRankingPillCard(
-                        it.get("ranking") or {},
-                        created_at=float(it.get("created_at", 0.0)),
-                        expires=float(it.get("expires", 0.0)),
-                        is_pinned=bool(it.get("is_pinned", False)),
-                    )
-                elif it.get("kind") == "loot_bundle":
-                    card = _WakfuLootBundleCard(
-                        it["accent"],
-                        it["rows"],
-                        it["footer_parts"],
-                        int(it["total_items"]),
-                        created_at=float(it.get("created_at", 0.0)),
-                        expires=float(it.get("expires", 0.0)),
-                        xp_block=it.get("xp_block"),
-                    )
-                else:
-                    card = _WakfuStatPill(
-                        it.get("icon", "bell"),
-                        it["accent"],
-                        it.get("title", ""),
-                        it.get("subtitle", ""),
-                        it.get("badge", ""),
-                        it.get("badge_color", ""),
-                        body=it.get("body", ""),
-                        pixmap=it.get("pixmap"),
-                        created_at=float(it.get("created_at", 0.0)),
-                        expires=float(it.get("expires", 0.0)),
-                        is_pinned=bool(it.get("is_pinned", False)),
-                    )
-                card.set_flip_x(pos in ("bottom_right", "top_right"))
-                self._cards.append(card)
-                self._lay.addWidget(card)
-
-        self.position_on_screen(
-            screen_index, position=pos, screen_rects_override=screen_rects_override
-        )
-        if not self.isVisible():
-            self.setWindowOpacity(0.96)
-            self.show()
-            self.raise_()
-        if not self._progress_timer.isActive():
-            self._progress_timer.start()
-
-    @staticmethod
-    def _state_pill_payload(
-        st: ActiveState, now_wall: float, expires: float, is_pinned: bool = False
-    ) -> dict[str, Any]:
-        is_urgent = st.duration_mode == "turns" and st.remaining_turns == 1
-        if is_urgent:
-            accent, bcol, order = "#e06c6e", "#ff8e90", 0
-            badge = tr("pills_state_last_turn")
-        elif st.is_player:
-            accent, bcol, order = "#6fc2e8", "#8bd4f4", 40
-            if st.duration_mode == "turns" and st.remaining_turns is not None:
-                badge = f"{st.remaining_turns}t"
-            elif st.duration_mode == "infinite":
-                badge = "∞"
-            elif st.level is not None:
-                badge = tr("state_lvl", lvl=st.level)
-            else:
-                badge = ""
-        else:
-            accent, bcol, order = "#e5a654", "#f2bd74", 45
-            if st.duration_mode == "turns" and st.remaining_turns is not None:
-                badge = f"{st.remaining_turns}t"
-            elif st.level is not None:
-                badge = tr("state_lvl", lvl=st.level)
-            else:
-                badge = ""
-
-        sub = ""
-        if not st.is_player:
-            sub = monster_display_name(st.target)
-        elif st.level is not None and badge and badge != tr("state_lvl", lvl=st.level):
-            sub = tr("state_lvl", lvl=st.level)
-
-        return {
-            "kind": "card",
-            "order": order,
-            "icon": "spell",
-            "pixmap": load_state_qpixmap(st.name, size=18),
-            "accent": accent,
-            "title": state_display_name(st.name),
-            "subtitle": sub,
-            "badge": badge,
-            "badge_color": bcol,
-            "body": "",
-            "created_at": now_wall,
-            "expires": expires,
-            "is_pinned": is_pinned,
-        }
-
-    @staticmethod
-    def _pending_has_vip(pending: dict[str, Any]) -> bool:
-        if pending.get("split_vip"):
-            return True
-        for item_name, qty in pending.get("items", {}).items():
-            if int(qty) > 0 and _is_vip_rarity(load_item_rarity(item_name)):
-                return True
-        return False
-
-    def _build_loot_bundle_item(
-        self,
-        pending: dict[str, Any],
-        state: WakfuState,
-        min_rarity: str,
-        now_wall: float,
-    ) -> tuple[dict[str, Any] | None, bool]:
-        """Turn accumulated pending drops + XP/Kamas/Split into 1 grouped Loot plaque."""
-        rows: list[dict[str, Any]] = []
-        vip_hit = bool(pending.get("split_vip", False))
-        best_rank = -1
-        best_color = "#88c959"
-        total_qty = 0
-
-        for item_name, qty in pending.get("items", {}).items():
-            if int(qty) <= 0:
-                continue
-            rars = load_item_rarity(item_name)
-            if _is_vip_rarity(rars):
-                vip_hit = True
-            if not _passes_min_rarity(rars, min_rarity):
-                continue
-            rar_lbl, rar_col = format_item_rarity(rars, tr)
-            rank = max(rars) if rars else 1
-            if rank > best_rank:
-                best_rank = rank
-                best_color = rar_col
-            total_qty += int(qty)
-            rows.append(
-                {
-                    "qty": int(qty),
-                    "name": item_display_name(item_name),
-                    "rarity_label": rar_lbl or "Drop",
-                    "color": rar_col,
-                    "rank": rank,
-                    "pixmap": load_item_qpixmap(item_name, size=20),
-                }
-            )
-        rows.sort(key=lambda r: (-int(r["rank"]), r["name"].lower()))
-
-        xp_gain = int(pending.get("xp_gain", 0))
-        xp_block: dict[str, Any] | None = None
-        if xp_gain > 0:
-            eta = state.level_up_eta(now_wall, recent_xp_hint=xp_gain)
-            xp_block = {
-                "xp_gain": xp_gain,
-                "xph": eta["xph"],
-                "xp_to_next": eta["xp_to_next"],
-                "avg_xp_fight": eta["avg_xp_fight"],
-                "fights_left": eta["fights_left"],
-                "mins_left": eta["mins_left"],
-                "progress_pct": eta["progress_pct"],
-            }
-
-        footer: list[str] = []
-        k_gain = int(pending.get("kamas_gain", 0))
-        if k_gain != 0:
-            footer.append(f"{'+' if k_gain >= 0 else ''}{fmt_compact(k_gain)} K")
-
-        if pending.get("split_text"):
-            footer.append(str(pending["split_text"]))
-
-        if not rows and not footer and xp_block is None:
-            return (None, vip_hit)
-
-        card_item = {
-            "kind": "loot_bundle",
-            "order": 10,
-            "accent": best_color,
-            "rows": rows,
-            "xp_block": xp_block,
-            "footer_parts": footer,
-            "total_items": total_qty,
-            "created_at": now_wall,
-            "expires": now_wall + self.LOOT_TTL_S,
-        }
-        return (card_item, vip_hit)
-
-    def sync_from_state(
-        self,
-        state: WakfuState,
-        enabled: bool,
-        behavior: str,
-        metrics: list[str] | set[str],
-        screen_index: int,
-        now_wall: float,
-        screen_rects_override: list[QRect] | None = None,
-        stopwatch: DungeonStopwatch | None = None,
-        records: dict[str, Any] | None = None,
-        position: str = "left",
-        min_rarity: str = "all",
-        hold_in_combat: bool = True,
-        only_when_wakfu_focused: bool = False,
-        ranking_only_self: bool = False,
-        on_vip_event: Callable[[], None] | None = None,
-    ) -> None:
-        """Update floating readable cards with grouped loot (14s), turn-paced hold/flush, and focus guard."""
-        self._last_position = position
-        if not enabled:
-            if self.isVisible():
-                self.hide()
-            return
-
-        if (
-            only_when_wakfu_focused
-            and now_wall >= self._force_visible_until
-            and not _is_wakfu_or_krosmolens_foreground()
-        ):
-            if self.isVisible():
-                self.hide()
-            return
-
-        allowed = set(metrics or ())
-        fight = state.current_fight if state.in_fight else None
-        ses = state.session
-
-        fid = id(fight) if fight is not None else 0
-        turn_n = fight.turns if fight is not None else 0
-        ranking_snap = fight.ranking_snapshot() if fight is not None else {}
-        if ranking_only_self and fight is not None and state.player_name:
-            me = str(state.player_name).strip()
-            if me:
-                ranking_snap = dict(ranking_snap)
-                ranking_snap["top_damage"] = [
-                    row
-                    for row in (ranking_snap.get("top_damage") or [])
-                    if str(row[0]).strip() == me
-                ]
-                for bk in ("best_crit", "best_hit"):
-                    v = ranking_snap.get(bk) or (0, "", "", False)
-                    ranking_snap[bk] = v if str(v[1]).strip() == me else (0, "", "", False)
-                for bk in ("best_heal", "best_armor"):
-                    v = ranking_snap.get(bk) or (0, "", False)
-                    ranking_snap[bk] = v if str(v[1]).strip() == me else (0, "", False)
-        ranking_has_data = bool(
-            ranking_snap
-            and (
-                ranking_snap.get("top_damage")
-                or (ranking_snap.get("best_crit") or (0,))[0] > 0
-                or (ranking_snap.get("best_hit") or (0,))[0] > 0
-                or (ranking_snap.get("best_heal") or (0,))[0] > 0
-                or (ranking_snap.get("best_armor") or (0,))[0] > 0
-            )
-        )
-        ranking_sig = (
-            (
-                tuple(ranking_snap.get("top_damage") or ()),
-                tuple(ranking_snap.get("best_crit") or ()),
-                tuple(ranking_snap.get("best_hit") or ()),
-                tuple(ranking_snap.get("best_heal") or ()),
-                tuple(ranking_snap.get("best_armor") or ()),
-            )
-            if ranking_has_data
-            else ()
-        )
-        cur_drops = dict(ses.drops_by_item)
-        xp = ses.xp
-        kamas = ses.kamas
-        fights_done = len(state.fight_history)
-        alert_seq = state.alert_seq
-        expire_seq = state.state_expire_seq
-
-        prev = self._last_snap
-        if not prev:
-            self._last_snap = {
-                "fid": fid,
-                "in_fight": bool(state.in_fight),
-                "turns": turn_n,
-                "ranking_sig": ranking_sig,
-                "drops": cur_drops,
-                "xp": xp,
-                "kamas": kamas,
-                "fights_done": fights_done,
-                "alert_seq": alert_seq,
-                "expire_seq": expire_seq,
-            }
-            if now_wall < self._force_visible_until and self._reactive_items:
-                self._render_pills(
-                    list(self._reactive_items.values()),
-                    screen_index,
-                    position=position,
-                    screen_rects_override=screen_rects_override,
-                )
-            return
-
-        same_fight = prev.get("fid") == fid and fid != 0
-        turn_passed = bool(same_fight and turn_n > int(prev.get("turns", 0)))
-        fight_just_ended = bool(prev.get("in_fight") and not state.in_fight)
-
-        has_new_activity = bool(
-            cur_drops != prev.get("drops", {})
-            or xp != prev.get("xp", 0)
-            or kamas != prev.get("kamas", 0)
-            or alert_seq != prev.get("alert_seq", 0)
-            or turn_passed
-            or fight_just_ended
-            or (fight is not None and ranking_sig != prev.get("ranking_sig", ()))
-        )
-        if now_wall < self._force_visible_until and not has_new_activity:
-            self._render_pills(
-                list(self._reactive_items.values()),
-                screen_index,
-                position=position,
-                screen_rects_override=screen_rects_override,
-            )
-            return
-
-        if has_new_activity and self._force_visible_until > 0.0:
-            self._force_visible_until = 0.0
-            for sk in list(self._reactive_items):
-                if sk.startswith(("sample_", "replay:")):
-                    self._reactive_items.pop(sk, None)
-
-        hold_now = bool(hold_in_combat and state.in_fight and not turn_passed)
-        vip_triggered = False
-
-        # --- CHANNEL 1: LIVE TEMPORARY COMBAT RANKING (ALLIES + MONSTERS) ---
-        if "states" in allowed:
-            if fight is None or fight_just_ended:
-                self._reactive_items.pop("combat_ranking", None)
-                self._queued_items.pop("combat_ranking", None)
-            elif (
-                behavior != "combat_fixed"
-                and ranking_has_data
-                and (ranking_sig != prev.get("ranking_sig", ()) or turn_passed)
-            ):
-                self._reactive_items["combat_ranking"] = {
-                    "kind": "ranking",
-                    "order": 1,
-                    "accent": "#f0c869",
-                    "ranking": ranking_snap,
-                    "created_at": now_wall,
-                    "expires": now_wall + self.ALERT_TTL_S,
-                }
-
-        # --- CHANNEL 1b: TURN PASSED NOTICE (round inferred from local player turns) ---
-        if "turns" in allowed and turn_passed and fight is not None:
-            rn = max(1, int(ranking_snap.get("round_turn") or fight.turns or 1))
-            actor_name = str(getattr(fight, "last_turn_actor", "") or "").strip()
-            self._reactive_items["turn_passed"] = {
-                "kind": "card",
-                "order": 15,
-                "icon": "hourglass",
-                "pixmap": None,
-                "accent": "#8fd0da",
-                "title": actor_name or tr("pills_turn_passed"),
-                "subtitle": tr("pills_turn_round", n=rn),
-                "badge": f"T{rn}",
-                "badge_color": "#8bd4f4",
-                "body": "",
-                "created_at": now_wall,
-                "expires": now_wall + 6.0,
-            }
-
-        # --- CHANNEL 2: GROUPED LOOT WITH RARITY + XP ETA + KAMAS + PB SPLITS (14s) ---
-        if "farm" in allowed:
-            # New fight started: start a clean loot accumulator so old drops never bleed in
-            if fid != 0 and fid != prev.get("fid"):
-                self._active_loot_state = self._empty_pending_loot()
-                self._active_loot_expires = 0.0
-                self._reactive_items.pop("farm_loot_bundle", None)
-
-            prev_drops = prev.get("drops", {})
-            for item_name, qty in cur_drops.items():
-                diff_qty = int(qty) - int(prev_drops.get(item_name, 0))
-                if diff_qty > 0:
-                    self._pending_loot["items"][item_name] = (
-                        int(self._pending_loot["items"].get(item_name, 0)) + diff_qty
-                    )
-            if xp > prev.get("xp", 0):
-                self._pending_loot["xp_gain"] += xp - prev.get("xp", 0)
-            if kamas != prev.get("kamas", 0):
-                self._pending_loot["kamas_gain"] += kamas - prev.get("kamas", 0)
-            if fights_done > prev.get("fights_done", 0) and state.fight_history:
-                last_f = state.fight_history[-1]
-                skey = last_f.split_key()
-                rec = (records or {}).get(skey) if skey else None
-                if isinstance(rec, dict) and rec.get("best_s"):
-                    dur = last_f.duration()
-                    best_s = float(rec["best_s"])
-                    diff_s = dur - best_s
-                    if abs(diff_s) < 0.05 and int(rec.get("runs", 1)) > 1:
-                        self._pending_loot["split_text"] = (
-                            f"Split {fmt_stopwatch(dur)} ({tr('pills_split_pb_new')})"
-                        )
-                        self._pending_loot["split_vip"] = True
-                    elif diff_s <= 0:
-                        self._pending_loot["split_text"] = (
-                            f"Split {fmt_stopwatch(dur)} (-{fmt_stopwatch(abs(diff_s))} PB)"
-                        )
-                    else:
-                        self._pending_loot["split_text"] = (
-                            f"Split {fmt_stopwatch(dur)} (+{fmt_stopwatch(diff_s)} PB)"
-                        )
-
-            still_active_bundle = bool(
-                "farm_loot_bundle" in self._reactive_items
-                and now_wall < self._active_loot_expires
-            )
-            # Safety backfill on fight end so resources logged before End fight never vanish
-            if fight_just_ended and state.last_fight is not None:
-                lf = state.last_fight
-                for item_name, qty in lf.drops_by_item.items():
-                    already = (
-                        int(self._active_loot_state["items"].get(item_name, 0))
-                        if still_active_bundle
-                        else 0
-                    )
-                    pend_q = int(self._pending_loot["items"].get(item_name, 0))
-                    if already + pend_q < int(qty):
-                        self._pending_loot["items"][item_name] = int(qty) - already
-                if lf.xp > 0:
-                    already_xp = (
-                        int(self._active_loot_state["xp_gain"]) if still_active_bundle else 0
-                    )
-                    if already_xp + int(self._pending_loot["xp_gain"]) < lf.xp:
-                        self._pending_loot["xp_gain"] = lf.xp - already_xp
-
-            has_pending_loot = bool(
-                self._pending_loot["items"]
-                or self._pending_loot["xp_gain"]
-                or self._pending_loot["kamas_gain"]
-                or self._pending_loot["split_text"]
-            )
-            # Merge into active bundle (prevents XP/Split 2s later from erasing combat drops!)
-            if has_pending_loot and (not state.in_fight or not hold_in_combat):
-                new_vip = self._pending_has_vip(self._pending_loot)
-                if still_active_bundle:
-                    merged = self._active_loot_state
-                else:
-                    merged = self._empty_pending_loot()
-                for item_name, qty in self._pending_loot["items"].items():
-                    merged["items"][item_name] = int(merged["items"].get(item_name, 0)) + int(qty)
-                merged["xp_gain"] = int(merged["xp_gain"]) + int(self._pending_loot["xp_gain"])
-                merged["kamas_gain"] = int(merged["kamas_gain"]) + int(self._pending_loot["kamas_gain"])
-                if self._pending_loot["split_text"]:
-                    merged["split_text"] = self._pending_loot["split_text"]
-                if self._pending_loot["split_vip"]:
-                    merged["split_vip"] = True
-                self._pending_loot = self._empty_pending_loot()
-
-                bundle, _bundle_vip = self._build_loot_bundle_item(
-                    merged, state, min_rarity, now_wall
-                )
-                if new_vip:
-                    vip_triggered = True
-                if bundle is not None:
-                    self._active_loot_state = merged
-                    self._active_loot_expires = float(bundle["expires"])
-                    self._reactive_items["farm_loot_bundle"] = bundle
-                    self._remember_summary(bundle)
-
-        # --- CHANNEL 3: FULL WHISPERS & CHAT ALERTS (12s, ZERO ELLIPSIS) ---
-        if "alerts" in allowed and alert_seq != prev.get("alert_seq", 0) and state.chat_alerts:
-            al = state.chat_alerts[0]
-            acc, bcol, badge = _chat_channel_style(al.channel, al.reason)
-            clk_short = al.clock[:5] if al.clock else ""
-            who = al.sender or badge
-            title = f"{clk_short} · {who}" if clk_short else who
-            alert_item = {
-                "kind": "card",
-                "order": 20,
-                "icon": "bell",
-                "pixmap": None,
-                "accent": acc,
-                "title": title,
-                "subtitle": "",
-                "badge": badge,
-                "badge_color": bcol,
-                "body": al.message,
-                "created_at": now_wall,
-                "expires": now_wall + self.ALERT_TTL_S,
-            }
-            akey = f"alert:{alert_seq}"
-            if hold_now:
-                self._queued_items[akey] = alert_item
-            else:
-                self._reactive_items[akey] = alert_item
-                self._remember_summary(alert_item)
-            self._cap_alert_items()
-
-        # Flush turn-held queued cards when player passes turn (segundos devueltos) OR fight ends!
-        if self._queued_items and (turn_passed or not state.in_fight or not hold_in_combat):
-            for qk, qv in self._queued_items.items():
-                ttl = self.ALERT_TTL_S if qk.startswith("alert:") else self.STATE_TTL_S
-                qv["created_at"] = now_wall
-                qv["expires"] = now_wall + ttl
-                self._reactive_items[qk] = qv
-                if qk.startswith("alert:"):
-                    self._remember_summary(qv)
-            self._queued_items.clear()
-            self._cap_alert_items()
-
-        if vip_triggered and on_vip_event is not None:
-            on_vip_event()
-
-        self._cap_alert_items()
-
-        # Prune expired items and items belonging to disabled channels
-        def _keep(k: str, v: dict[str, Any]) -> bool:
-            if float(v["expires"]) <= now_wall:
-                return False
-            if k == "combat_ranking" and ("states" not in allowed or fight is None):
-                return False
-            if k == "turn_passed" and "turns" not in allowed:
-                return False
-            if k.startswith(("drop:", "farm_")) and "farm" not in allowed:
-                return False
-            if k.startswith("alert:") and "alerts" not in allowed:
-                return False
-            return True
-
-        self._reactive_items = {k: v for k, v in self._reactive_items.items() if _keep(k, v)}
-
-        visible: list[dict[str, Any]] = list(self._reactive_items.values())
-        if behavior == "combat_fixed" and fight is not None:
-            if "states" in allowed and ranking_has_data:
-                visible.append(
-                    {
-                        "kind": "ranking",
-                        "order": 1,
-                        "accent": "#f0c869",
-                        "ranking": ranking_snap,
-                        "created_at": now_wall,
-                        "expires": now_wall + 1.0,
-                        "is_pinned": True,
-                    }
-                )
-            if (
-                "farm" in allowed
-                and stopwatch is not None
-                and stopwatch.running
-                and stopwatch.manual_started
-            ):
-                el = stopwatch.elapsed(now_wall)
-                visible.append(
-                    {
-                        "kind": "card",
-                        "order": 35,
-                        "icon": "dungeon",
-                        "pixmap": None,
-                        "accent": "#e8d189",
-                        "title": fmt_stopwatch(el, include_hours=el >= 3600),
-                        "subtitle": stopwatch.zone_name or "Mazmorra",
-                        "badge": "LIVE",
-                        "badge_color": "#f4e2a4",
-                        "body": "",
-                        "created_at": now_wall,
-                        "expires": now_wall + 1.0,
-                        "is_pinned": True,
-                    }
-                )
-
-        self._render_pills(
-            visible,
-            screen_index,
-            position=position,
-            screen_rects_override=screen_rects_override,
-        )
-
-        self._last_snap = {
-            "fid": fid,
-            "in_fight": bool(state.in_fight),
-            "turns": turn_n,
-            "ranking_sig": ranking_sig,
-            "drops": cur_drops,
-            "xp": xp,
-            "kamas": kamas,
-            "fights_done": fights_done,
-            "alert_seq": alert_seq,
-            "expire_seq": expire_seq,
-        }
-
-    def _cap_alert_items(self, max_alerts: int = 2) -> None:
-        """Keep at most `max_alerts` chat/whisper pills so message notifications
-        never evict ranking, loot, turn or state cards from the pill stack."""
-        alert_keys = [
-            k
-            for k in self._reactive_items
-            if k.startswith("alert:")
-        ]
-        if len(alert_keys) <= max_alerts:
-            return
-        alert_keys.sort(
-            key=lambda k: float(self._reactive_items[k].get("created_at", 0.0))
-        )
-        for old_k in alert_keys[:-max_alerts]:
-            self._reactive_items.pop(old_k, None)
-
-
 class DetachedModuleWindow(WakfuWindow):
     """Standalone resizable Wakfu window wrapping any module or fine sub-section."""
 
@@ -12291,555 +8700,6 @@ class WakfuNoteWindow(WakfuWindow):
         self._save_timer.stop()
         self._flush_text()
         super().closeEvent(event)
-
-
-class NoticeDialog(WakfuDialog):
-    """Compact Wakfu-styled notice dialog replacing native QMessageBox popups."""
-
-    def __init__(
-        self,
-        parent: QWidget | None,
-        title: str,
-        message: str,
-        icon_name: str = "collect",
-        warning: bool = False,
-    ) -> None:
-        super().__init__(parent, title=title, icon_name=icon_name, on_top=True)
-        self.setMinimumWidth(340)
-        self.setMaximumWidth(480)
-        self.setStyleSheet(_WAKFU_DIALOG_QSS)
-
-        msg = QLabel(message)
-        msg.setWordWrap(True)
-        msg.setTextFormat(Qt.PlainText)
-        msg.setStyleSheet(
-            "color: #f0c9a0; font-size: 11px; font-weight: bold;"
-            if warning
-            else "color: #e8dfc8; font-size: 11px;"
-        )
-        self.body_layout.addWidget(msg)
-
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        ok_btn = QPushButton(tr("dialog_ok"))
-        ok_btn.setObjectName("saveBtn")
-        ok_btn.setFixedHeight(28)
-        ok_btn.setMinimumWidth(96)
-        ok_btn.clicked.connect(self.accept)
-        btn_row.addWidget(ok_btn)
-        self.body_layout.addLayout(btn_row)
-
-
-def _notify(
-    parent: QWidget | None,
-    title: str,
-    message: str,
-    icon_name: str = "collect",
-    warning: bool = False,
-) -> None:
-    """Show a Wakfu-styled notice dialog (replacement for QMessageBox popups)."""
-    NoticeDialog(parent, title, message, icon_name=icon_name, warning=warning).exec_()
-
-
-class RunSplitDialog(WakfuDialog):
-    """Prompt for an optional custom name when saving a dungeon run split."""
-
-    def __init__(self, parent: QWidget | None, default_name: str) -> None:
-        super().__init__(parent, title=tr("run_save_title"), icon_name="dungeon", on_top=True)
-        self.setMinimumWidth(340)
-        self.setMaximumWidth(460)
-        self.setStyleSheet(_WAKFU_DIALOG_QSS)
-
-        lbl = QLabel(tr("run_name_label"))
-        lbl.setStyleSheet(
-            "color: #cfd6dd; font-size: 10px; background: transparent; border: none;"
-        )
-        self.body_layout.addWidget(lbl)
-
-        self.name_edit = QLineEdit(default_name)
-        self.name_edit.setPlaceholderText(tr("run_name_ph"))
-        self.name_edit.setStyleSheet(
-            "QLineEdit { background: #14181f; color: #f2ead9; border: 1px solid #3e4752; "
-            "border-radius: 4px; padding: 4px 8px; font-size: 11px; }"
-            "QLineEdit:focus { border-color: #e8d189; }"
-        )
-        self.name_edit.returnPressed.connect(self.accept)
-        self.body_layout.addWidget(self.name_edit)
-
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        cancel_btn = QPushButton(tr("dialog_cancel"))
-        cancel_btn.setFixedHeight(28)
-        cancel_btn.clicked.connect(self.reject)
-        ok_btn = QPushButton(tr("dialog_ok"))
-        ok_btn.setObjectName("saveBtn")
-        ok_btn.setFixedHeight(28)
-        ok_btn.setMinimumWidth(96)
-        ok_btn.clicked.connect(self.accept)
-        btn_row.addWidget(cancel_btn)
-        btn_row.addWidget(ok_btn)
-        self.body_layout.addLayout(btn_row)
-
-    def run_name(self) -> str:
-        return self.name_edit.text().strip()
-
-
-class ClearHistoryDialog(WakfuDialog):
-    """Wakfu-styled dialog to clear persisted combat history by date range or all."""
-
-    def __init__(self, parent: QWidget | None, state: WakfuState) -> None:
-        super().__init__(parent, title=tr("hist_clear_title"), icon_name="clock", on_top=True)
-        self._state = state
-        self._dates_touched = False
-        self.setMinimumWidth(375)
-        self.setStyleSheet(_WAKFU_DIALOG_QSS)
-
-        layout = self.body_layout
-
-        hint = QLabel(tr("hist_clear_desc"))
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color: #9ac6ce; font-size: 11px;")
-        layout.addWidget(hint)
-
-        mode_box = QFrame()
-        mode_box.setStyleSheet(_PANEL_QSS)
-        mb_l = QVBoxLayout(mode_box)
-        mb_l.setContentsMargins(10, 9, 10, 9)
-        mb_l.setSpacing(7)
-
-        self.range_radio = QRadioButton(tr("hist_clear_mode_range"))
-        self.range_radio.setChecked(True)
-        self.range_radio.setStyleSheet("color: #f2ead9; font-weight: bold;")
-        mb_l.addWidget(self.range_radio)
-
-        self.range_row_w = QWidget()
-        self.range_row_w.setStyleSheet("background: transparent; border: none;")
-        r_row = QHBoxLayout(self.range_row_w)
-        r_row.setContentsMargins(18, 0, 0, 2)
-        r_row.setSpacing(8)
-
-        date_qss = (
-            "QDateEdit { background: #141d23; color: #f2ead9; border: 1px solid #356c77; "
-            "border-radius: 4px; padding: 3px 6px; font-size: 10px; font-weight: bold; }"
-            "QDateEdit:focus { border-color: #f2dc7e; }"
-        )
-        r_row.addWidget(QLabel(tr("hist_clear_from")))
-        self.from_edit = QDateEdit()
-        self.from_edit.setCalendarPopup(True)
-        self.from_edit.setDisplayFormat("yyyy-MM-dd")
-        self.from_edit.setStyleSheet(date_qss)
-        r_row.addWidget(self.from_edit, 1)
-
-        r_row.addWidget(QLabel(tr("hist_clear_to")))
-        self.to_edit = QDateEdit()
-        self.to_edit.setCalendarPopup(True)
-        self.to_edit.setDisplayFormat("yyyy-MM-dd")
-        self.to_edit.setStyleSheet(date_qss)
-        r_row.addWidget(self.to_edit, 1)
-        mb_l.addWidget(self.range_row_w)
-
-        self.all_radio = QRadioButton(tr("hist_clear_mode_all"))
-        self.all_radio.setStyleSheet("color: #f2ead9; font-weight: bold;")
-        mb_l.addWidget(self.all_radio)
-
-        char_cnt = len(
-            [p for p in state.characters.values() if p.fight_history]
-        ) or (1 if state.fight_history else 0)
-        self.all_chars_chk = QCheckBox(
-            tr("hist_clear_all_chars", n=max(1, char_cnt))
-        )
-        self.all_chars_chk.setChecked(state.total_history_count("all") > len(state.fight_history))
-        self.all_chars_chk.setVisible(
-            len(state.characters) > 1 or state.total_history_count("all") > len(state.fight_history)
-        )
-        mb_l.addWidget(self.all_chars_chk)
-        layout.addWidget(mode_box)
-
-        self.preview_lbl = QLabel("")
-        self.preview_lbl.setStyleSheet("color: #ebd084; font-size: 10px; font-weight: bold;")
-        layout.addWidget(self.preview_lbl)
-
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        cancel_btn = QPushButton(tr("dialog_cancel"))
-        cancel_btn.setFixedHeight(28)
-        cancel_btn.clicked.connect(self.reject)
-        self.delete_btn = QPushButton(tr("hist_clear_confirm"))
-        self.delete_btn.setFixedHeight(28)
-        self.delete_btn.setStyleSheet(_WAKFU_BTN_HERO_DANGER)
-        self.delete_btn.clicked.connect(self.accept)
-        btn_row.addWidget(cancel_btn)
-        btn_row.addWidget(self.delete_btn)
-        layout.addLayout(btn_row)
-
-        self._sync_default_dates()
-        self.from_edit.dateChanged.connect(self._on_date_edited)
-        self.to_edit.dateChanged.connect(self._on_date_edited)
-        self.range_radio.toggled.connect(self._update_preview)
-        self.all_radio.toggled.connect(self._update_preview)
-        self.all_chars_chk.toggled.connect(self._on_scope_toggled)
-        self._update_preview()
-
-    def _scope(self) -> str:
-        return "all" if (self.all_chars_chk.isVisible() and self.all_chars_chk.isChecked()) else "character"
-
-    def _sync_default_dates(self) -> None:
-        min_d, max_d = self._state.history_date_bounds(scope=self._scope())
-        today = QDate.currentDate()
-        qd_min = QDate.fromString(min_d, "yyyy-MM-dd") if min_d else today
-        qd_max = QDate.fromString(max_d, "yyyy-MM-dd") if max_d else today
-        for w, val in ((self.from_edit, qd_min), (self.to_edit, qd_max)):
-            w.blockSignals(True)
-            w.setDate(val if val.isValid() else today)
-            w.blockSignals(False)
-
-    def _on_scope_toggled(self) -> None:
-        if not self._dates_touched:
-            self._sync_default_dates()
-        self._update_preview()
-
-    def _on_date_edited(self) -> None:
-        self._dates_touched = True
-        self._update_preview()
-
-    def selection(self) -> tuple[str | None, str | None, str]:
-        """Return (start_YYYY_MM_DD_or_None, end_YYYY_MM_DD_or_None, scope)."""
-        scope = self._scope()
-        if self.all_radio.isChecked():
-            return (None, None, scope)
-        return (
-            self.from_edit.date().toString("yyyy-MM-dd"),
-            self.to_edit.date().toString("yyyy-MM-dd"),
-            scope,
-        )
-
-    def _update_preview(self) -> None:
-        is_range = self.range_radio.isChecked()
-        self.range_row_w.setEnabled(is_range)
-        s_d, e_d, scope = self.selection()
-        cnt = self._state.count_history_matches(s_d, e_d, scope=scope)
-        if cnt > 0:
-            self.preview_lbl.setText(tr("hist_clear_preview", n=cnt))
-            self.preview_lbl.setStyleSheet("color: #ebd084; font-size: 10px; font-weight: bold;")
-        else:
-            self.preview_lbl.setText(tr("hist_clear_none"))
-            self.preview_lbl.setStyleSheet("color: #8ea0a8; font-size: 10px;")
-        self.delete_btn.setEnabled(cnt > 0)
-
-
-class LegalNoticeDialog(WakfuDialog):
-    """Wakfu-themed Legal Notice, KrosmoLens Terms of Use, and official Ankama/Wakfu CGU links."""
-
-    def __init__(self, parent: QWidget | None, base_dir: Path) -> None:
-        super().__init__(parent, title=tr("legal_dlg_title"), icon_name="book", on_top=True)
-        self.base_dir = Path(base_dir)
-        self.setMinimumWidth(530)
-        self.setStyleSheet(_WAKFU_DIALOG_QSS)
-
-        root = self.body_layout
-
-        hdr = _WakfuCopperBar(self, height=34)
-        hl = QHBoxLayout(hdr)
-        hl.setContentsMargins(10, 4, 10, 4)
-        hl.setSpacing(7)
-        ico_pm = load_game_qpixmap("book", 16, "#f5e3a4")
-        if ico_pm is not None and not ico_pm.isNull():
-            il = QLabel()
-            il.setPixmap(ico_pm)
-            il.setFixedSize(16, 16)
-            il.setStyleSheet("background: transparent; border: none;")
-            hl.addWidget(il)
-        sub_lbl = QLabel(tr("legal_dlg_subtitle"))
-        sub_lbl.setWordWrap(True)
-        sub_lbl.setStyleSheet(
-            "color: #fbf3de; font-size: 11px; font-weight: bold; background: transparent; border: none;"
-        )
-        hl.addWidget(sub_lbl, 1)
-        root.addWidget(hdr)
-
-        def _sec_card(title_key: str, body_key: str, accent: str) -> QFrame:
-            box = QFrame()
-            box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
-            box.setStyleSheet(
-                f"QFrame {{ background: rgba(29, 33, 40, 235); border: 1px solid #373d47; "
-                f"border-left: 3px solid {accent}; border-radius: 5px; }}"
-            )
-            bl = QVBoxLayout(box)
-            bl.setContentsMargins(10, 7, 10, 7)
-            bl.setSpacing(3)
-            tl = QLabel(tr(title_key))
-            tl.setStyleSheet(
-                f"color: {accent}; font-size: 11px; font-weight: bold; background: transparent; border: none;"
-            )
-            bd = QLabel(tr(body_key))
-            bd.setWordWrap(True)
-            bd.setStyleSheet(
-                "color: #d6d9df; font-size: 10px; background: transparent; border: none;"
-            )
-            bl.addWidget(tl)
-            bl.addWidget(bd)
-            return box
-
-        root.addWidget(_sec_card("legal_sec_passive", "legal_sec_passive_body", "#52b89d"))
-        root.addWidget(_sec_card("legal_sec_terms", "legal_sec_terms_body", "#e8d189"))
-        root.addWidget(_sec_card("legal_sec_ip", "legal_sec_ip_body", "#c79a63"))
-
-        urls = get_official_legal_urls()
-        links_box = QFrame()
-        links_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
-        links_box.setStyleSheet(_PANEL_QSS)
-        ll = QVBoxLayout(links_box)
-        ll.setContentsMargins(10, 7, 10, 8)
-        ll.setSpacing(6)
-        l_hdr = QLabel(tr("legal_sec_official"))
-        l_hdr.setStyleSheet(
-            "color: #f0e6cc; font-size: 10px; font-weight: bold; background: transparent; border: none;"
-        )
-        ll.addWidget(l_hdr)
-
-        btn_grid = QGridLayout()
-        btn_grid.setSpacing(6)
-        link_specs = (
-            ("legal_btn_wakfu_cgu", urls["wakfu_cgu"], "book"),
-            ("legal_btn_ankama_cgu", urls["ankama_cgu"], "compass"),
-            ("legal_btn_ankama_legal", urls["wakfu_legal"], "flag"),
-            ("legal_btn_privacy", urls["ankama_privacy"], "lock"),
-        )
-        for idx, (lbl_k, url_str, ico_nm) in enumerate(link_specs):
-            b = QPushButton(tr(lbl_k))
-            b.setCursor(Qt.PointingHandCursor)
-            b.setToolTip(url_str)
-            b.setStyleSheet(_WAKFU_BTN_HERO_GOLD)
-            pm = load_game_qpixmap(ico_nm, 12, "#f5e3a4")
-            if pm is not None and not pm.isNull():
-                b.setIcon(QIcon(pm))
-                b.setIconSize(pm.size())
-            b.clicked.connect(lambda _c=False, u=url_str: open_external_url(u))
-            btn_grid.addWidget(b, idx // 2, idx % 2)
-        ll.addLayout(btn_grid)
-        td_row = QHBoxLayout()
-        td_row.setSpacing(6)
-        for lbl_k, u_str, ico_nm in (
-            ("legal_btn_ankama_takedown", urls["ankama_takedown"], "bell"),
-            ("legal_btn_ankama_email", urls["ankama_takedown_email"], "chat"),
-        ):
-            tb = QPushButton(tr(lbl_k))
-            tb.setCursor(Qt.PointingHandCursor)
-            tb.setToolTip(u_str)
-            tb.setStyleSheet(_WAKFU_BTN_HERO_GOLD)
-            tpm = load_game_qpixmap(ico_nm, 12, "#f5e3a4")
-            if tpm is not None and not tpm.isNull():
-                tb.setIcon(QIcon(tpm))
-                tb.setIconSize(tpm.size())
-            tb.clicked.connect(lambda _c=False, u=u_str: open_external_url(u))
-            td_row.addWidget(tb, 1)
-        ll.addLayout(td_row)
-        root.addWidget(links_box)
-        root.addStretch(1)
-
-        footer = QHBoxLayout()
-        legal_md = self.base_dir / "LEGAL.md"
-        if legal_md.is_file():
-            open_doc_btn = QPushButton(tr("legal_open_file"))
-            open_doc_btn.setFixedHeight(28)
-            open_doc_btn.setCursor(Qt.PointingHandCursor)
-            open_doc_btn.setStyleSheet(_WAKFU_BTN_HERO_TEAL)
-            open_doc_btn.clicked.connect(lambda: open_external_url(str(legal_md)))
-            footer.addWidget(open_doc_btn)
-        footer.addStretch()
-        close_btn = QPushButton(tr("btn_close"))
-        close_btn.setFixedHeight(28)
-        close_btn.setMinimumWidth(90)
-        close_btn.setCursor(Qt.PointingHandCursor)
-        close_btn.setStyleSheet(
-            "QPushButton { background: #262a32; color: #f2ead8; border: 1px solid #595244; "
-            "border-radius: 4px; font-size: 10px; font-weight: bold; padding: 3px 14px; }"
-            "QPushButton:hover { background: #463f31; border-color: #e8d189; color: #ffffff; }"
-        )
-        close_btn.clicked.connect(self.accept)
-        footer.addWidget(close_btn)
-        root.addLayout(footer)
-
-
-class LanguagePickerDialog(WakfuDialog):
-    """First-run Wakfu-themed language selector shown before the interactive tutorial."""
-
-    def __init__(self, parent: QWidget | None, current_lang: str = "en") -> None:
-        super().__init__(
-            parent,
-            title="Welcome to KrosmoLens · Choose Language",
-            icon_name="compass",
-            on_top=True,
-        )
-        _c = (current_lang or "en").strip().lower()
-        self.selected_lang: str = _c if _c in LANGS else "en"
-        self.setMinimumWidth(410)
-        self.setStyleSheet(_WAKFU_DIALOG_QSS)
-
-        lay = self.body_layout
-        sub = QLabel(
-            "Select your preferred language before starting the quick interactive tour:"
-        )
-        sub.setWordWrap(True)
-        sub.setStyleSheet("color: #9ac6ce; font-size: 11px;")
-        lay.addWidget(sub)
-
-        grid = QGridLayout()
-        grid.setSpacing(7)
-        for idx, code in enumerate(LANGS):
-            btn = QPushButton(LANG_LABELS.get(code, code.upper()))
-            btn.setMinimumHeight(40)
-            btn.setCursor(Qt.PointingHandCursor)
-            flag_pm = load_lang_flag_qpixmap(code, 22)
-            if flag_pm is not None and not flag_pm.isNull():
-                btn.setIcon(QIcon(flag_pm))
-                btn.setIconSize(flag_pm.size())
-            is_sel = code == self.selected_lang
-            btn.setStyleSheet(
-                _WAKFU_BTN_HERO_TEAL
-                if is_sel
-                else "QPushButton { background: #1d222b; color: #ece5d5; border: 1px solid #48505e; "
-                "border-radius: 5px; font-size: 11px; font-weight: bold; padding: 6px 10px; }"
-                "QPushButton:hover { background: #2c3542; border-color: #e8d189; }"
-            )
-            btn.clicked.connect(lambda _c=False, c=code: self._choose(c))
-            grid.addWidget(btn, idx // 2, idx % 2)
-        lay.addLayout(grid)
-
-    def _choose(self, code: str) -> None:
-        _c = (code or "en").strip().lower()
-        self.selected_lang = _c if _c in LANGS else "en"
-        self.accept()
-
-
-class DofusPickerDialog(WakfuDialog):
-    """Wakfu-styled picker dialog to choose one of the 6 Primordial Dofus for KrosmoLens."""
-
-    def __init__(
-        self,
-        parent: QWidget | None,
-        cfg: dict[str, Any],
-        base_dir: Path,
-        on_select: Callable[..., None],
-        on_apply_shortcut: Callable[[str], Path | None] | None = None,
-    ) -> None:
-        super().__init__(
-            parent,
-            title=tr("dofus_picker_title"),
-            icon_name=str(cfg.get("hub_dofus", "emeraude")),
-            on_top=True,
-        )
-        self.cfg = cfg
-        self.base_dir = base_dir
-        self._on_select = on_select
-        self._on_apply_shortcut = on_apply_shortcut
-        self.setMinimumWidth(400)
-        self.setStyleSheet(_WAKFU_DIALOG_QSS)
-
-        layout = self.body_layout
-
-        hint = QLabel(tr("dofus_picker_hint"))
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color: #9ac6ce; font-size: 11px;")
-        layout.addWidget(hint)
-
-        cur_key = str(cfg.get("hub_dofus", "emeraude"))
-        if cur_key not in {d[0] for d in DOFUS_CATALOG}:
-            cur_key = "emeraude"
-        self._selected_key = cur_key
-        self._choice_btns: dict[str, tuple[QPushButton, str]] = {}
-
-        grid_box = QFrame()
-        grid_box.setStyleSheet(_PANEL_QSS)
-        grid = QGridLayout(grid_box)
-        grid.setContentsMargins(8, 8, 8, 8)
-        grid.setSpacing(6)
-
-        for idx, (dkey, _label, _path, accent) in enumerate(DOFUS_CATALOG):
-            disp_name = tr_dofus(dkey)
-            btn = QPushButton(disp_name)
-            pm = load_dofus_qpixmap(dkey, 32)
-            if pm is not None and not pm.isNull():
-                btn.setIcon(QIcon(pm))
-                btn.setIconSize(pm.size())
-            btn.setToolTip(disp_name)
-            btn.setMinimumHeight(44)
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.clicked.connect(lambda _c=False, k=dkey: self._choose(k))
-            self._choice_btns[dkey] = (btn, accent)
-            grid.addWidget(btn, idx // 2, idx % 2)
-
-        self._style_choice_buttons()
-        layout.addWidget(grid_box)
-
-        btn_row = QHBoxLayout()
-        self.shortcut_btn = QPushButton(tr("dofus_apply_shortcut"))
-        self.shortcut_btn.setStyleSheet(_WAKFU_BTN_HERO_GOLD)
-        self.shortcut_btn.setCursor(Qt.PointingHandCursor)
-        self.shortcut_btn.clicked.connect(self._apply_to_shortcut)
-        btn_row.addWidget(self.shortcut_btn)
-        btn_row.addStretch()
-        cancel_btn = QPushButton(tr("btn_close"))
-        cancel_btn.clicked.connect(self.accept)
-        btn_row.addWidget(cancel_btn)
-        layout.addLayout(btn_row)
-
-    def _style_choice_buttons(self) -> None:
-        for dkey, (btn, accent) in self._choice_btns.items():
-            selected = dkey == self._selected_key
-            border = f"2px solid {accent}" if selected else "1px solid #30414a"
-            bg = "rgba(38, 88, 96, 145)" if selected else "#181d22"
-            btn.setStyleSheet(
-                f"QPushButton {{ background: {bg}; color: #f2ead9; border: {border}; "
-                "border-radius: 5px; font-size: 11px; font-weight: bold; "
-                "text-align: left; padding: 4px 8px; }"
-                f"QPushButton:hover {{ background: #23333b; border-color: {accent}; }}"
-            )
-
-    def _choose(self, dofus_key: str) -> None:
-        self._selected_key = dofus_key
-        self._style_choice_buttons()
-        try:
-            self._on_select(dofus_key, "")
-        except TypeError:
-            self._on_select(dofus_key)
-
-    def _apply_to_shortcut(self) -> None:
-        dkey = self._selected_key
-        self._choose(dkey)
-        lnk_path: Path | None = None
-        if self._on_apply_shortcut is not None:
-            lnk_path = self._on_apply_shortcut(dkey)
-        else:
-            ico_path = self.base_dir / "krosmolens_icon.ico"
-            if save_dofus_ico(dkey, ico_path) is not None:
-                lnk_path = default_shortcut_path(self.base_dir)
-                target_exe, launch_args, work_dir = resolve_launch_target(self.base_dir)
-                if not update_windows_shortcut_icon(
-                    target_path=target_exe,
-                    ico_path=ico_path,
-                    shortcut_path=lnk_path,
-                    create_if_missing=True,
-                    arguments=launch_args,
-                    working_dir=work_dir,
-                    description="KrosmoLens - Passive Wakfu Companion",
-                ):
-                    lnk_path = None
-        if lnk_path is not None:
-            _notify(
-                self,
-                tr("dofus_picker_title"),
-                tr("dofus_shortcut_ok", dofus=tr_dofus(dkey), path=str(lnk_path)),
-                icon_name="collect",
-            )
-        else:
-            _notify(
-                self,
-                tr("dofus_picker_title"),
-                tr("dofus_shortcut_err"),
-                icon_name="bell",
-                warning=True,
-            )
 
 
 class DofusOrbWindow(QWidget):
@@ -14404,6 +10264,7 @@ class OverlayWindow(WakfuWindow):
         self.base_dir = Path(base_dir) if base_dir else Path(__file__).resolve().parent
         self.cfg_path, self.cfg = ensure_defaults(self.base_dir)
         set_i18n_language(str(self.cfg.get("language", "es")))
+        set_wakfu_dir(str(self.cfg.get("wakfu_dir", "")).strip() or None)
 
         cfg_log = str(self.cfg.get("log_path", "")).strip()
         resolved_log = (
@@ -14470,13 +10331,30 @@ class OverlayWindow(WakfuWindow):
         if bool(self.cfg.get("click_through_locked", False)):
             self.set_click_through_when_locked(True)
 
+        self._tray_icon: QSystemTrayIcon | None = None
+        self._tray_menu: QMenu | None = None
+        self._update_worker: QThread | None = None
         self._apply_app_icon()
+        self._setup_tray_icon()
         self._refresh_ui()
 
         self._timer = QTimer(self)
         self._timer.setInterval(250)
         self._timer.timeout.connect(self.tick)
         self._timer.start()
+        if QApplication.platformName() != "offscreen":
+            QTimer.singleShot(50, self._start_art_warmup)
+
+    def _start_art_warmup(self) -> None:
+        """Warm Wakfu jar/i18n/bdata indices off the UI thread after startup."""
+        warmup_game_indices_async(
+            on_ready=lambda: QTimer.singleShot(0, self._on_art_warmup_ready)
+        )
+
+    def _on_art_warmup_ready(self) -> None:
+        if not getattr(self, "_quitting_app", False):
+            self._rendered_version = -1
+            self._refresh_ui()
 
     def _apply_app_icon(self) -> None:
         dkey = str(self.cfg.get("hub_dofus", "emeraude"))
@@ -14491,6 +10369,59 @@ class OverlayWindow(WakfuWindow):
                 self.hub_window.setWindowIcon(ico)
             if self.dashboard_window is not None:
                 self.dashboard_window.setWindowIcon(ico)
+            if self._tray_icon is not None:
+                self._tray_icon.setIcon(ico)
+
+    def _setup_tray_icon(self) -> None:
+        """Create a system tray icon with quick actions when a desktop tray is available."""
+        if QApplication.platformName() == "offscreen":
+            return
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        tray = QSystemTrayIcon(self)
+        tray.setToolTip(f"KrosmoLens v{APP_VERSION}")
+        ico = self.windowIcon()
+        if not ico.isNull():
+            tray.setIcon(ico)
+        tray.activated.connect(self._on_tray_activated)
+        self._tray_icon = tray
+        self._refresh_tray_menu()
+        tray.show()
+
+    def _refresh_tray_menu(self) -> None:
+        if self._tray_icon is None:
+            return
+        menu = QMenu()
+        act_open = menu.addAction(tr("tray_open_dash"))
+        act_open.triggered.connect(self.bring_to_front)
+        voice_on = bool(self.cfg.get("narrator_voice_enabled", True))
+        act_voice = menu.addAction(tr("tray_mute_voice") if voice_on else tr("tray_unmute_voice"))
+        act_voice.triggered.connect(self.toggle_narrator_voice)
+        menu.addSeparator()
+        act_quit = menu.addAction(tr("tray_quit"))
+        act_quit.triggered.connect(self.close)
+        self._tray_menu = menu
+        self._tray_icon.setContextMenu(menu)
+
+    def _on_tray_activated(self, reason: int) -> None:
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.bring_to_front()
+
+    def bring_to_front(self) -> None:
+        """Restore and raise the active Dashboard or Overlay window."""
+        target: QWidget | None = None
+        if self.dashboard_window is not None:
+            target = self.dashboard_window
+        elif self.isVisible():
+            target = self
+        else:
+            self.open_dashboard(hide_overlay=True)
+            target = self.dashboard_window
+        if target is not None:
+            target.setWindowState((target.windowState() & ~Qt.WindowMinimized) | Qt.WindowActive)
+            target.show()
+            target.raise_()
+            target.activateWindow()
 
     def _build_main_body(self) -> None:
         self.hub_btn = _bind_i18n(QPushButton(), tip_key="tip_hub_btn")
@@ -14900,6 +10831,7 @@ class OverlayWindow(WakfuWindow):
         cur = bool(self.cfg.get("narrator_voice_enabled", True))
         self.cfg["narrator_voice_enabled"] = not cur
         save_config(self.cfg_path, self.cfg)
+        self._refresh_tray_menu()
         self._refresh_ui()
 
     def set_narrator_voice_fx(self, fx_preset: str) -> None:
@@ -15151,6 +11083,8 @@ class OverlayWindow(WakfuWindow):
             play_voice_wav(
                 beat.voice_path,
                 fx_preset=str(self.cfg.get("narrator_voice_fx", "none")),
+                volume=float(self.cfg.get("volume", 0.45)),
+                priority=beat.priority,
             )
 
     def _save_dungeon_split(self) -> None:
@@ -15282,6 +11216,7 @@ class OverlayWindow(WakfuWindow):
             if k in self.module_cards:
                 self.module_cards[k].set_title(t)
         self._sync_dock_visibility()
+        self._refresh_tray_menu()
 
         if hasattr(self, "dock_tabs"):
             self.dock_tabs._snap_indicator(False)
@@ -15768,7 +11703,9 @@ class OverlayWindow(WakfuWindow):
         rebuild_lists = self.state.version != self._rendered_version
         glb = self.state.global_session_summary(now_wall)
         self.combat_detail.update_fight(fight, self.state.session, rebuild_lists, now_wall)
-        self.session_view.update_session(self.state.session, rebuild_lists, now_wall)
+        self.session_view.update_session(
+            self.state.session, rebuild_lists, now_wall, fight_history=self.state.fight_history
+        )
         self.global_session_view.update_global(self.state, now_wall, rebuild=rebuild_lists)
         self.loot_view.update_loot(
             fight,
@@ -16065,6 +12002,71 @@ class OverlayWindow(WakfuWindow):
             )
             self._rendered_version = -1
             self._refresh_ui()
+
+    def _pick_wakfu_dir(self, parent: QWidget | None = None) -> None:
+        """Let the user choose a custom Wakfu installation folder (Steam/other drive)."""
+        cur = discover_wakfu_contents_dir()
+        start_dir = str(cur.parent if cur.is_dir() else Path.home())
+        chosen = QFileDialog.getExistingDirectory(
+            parent or self, tr("wakfu_dir_picker_title"), start_dir
+        )
+        if not chosen:
+            return
+        norm = _normalize_wakfu_contents(Path(chosen))
+        if norm is None:
+            _notify(
+                parent or self,
+                tr("wakfu_dir_picker_title"),
+                tr("wakfu_dir_invalid", path=chosen),
+                tone="warn",
+            )
+            return
+        self.cfg["wakfu_dir"] = str(norm)
+        save_config(self.cfg_path, self.cfg)
+        set_wakfu_dir(norm)
+        self._rendered_version = -1
+        self._refresh_ui()
+        _notify(
+            parent or self,
+            tr("wakfu_dir_picker_title"),
+            tr("wakfu_dir_saved", path=str(norm)),
+            tone="ok",
+        )
+
+    def check_for_updates(self, parent: QWidget | None = None) -> None:
+        """Manually query GitHub Releases (only on user click; zero background network calls)."""
+        if self._update_worker is not None and self._update_worker.isRunning():
+            return
+        host = parent or self
+        worker = _UpdateCheckWorker(self)
+
+        def _on_done(status: str, info: str, url: str) -> None:
+            if status == "update":
+                _notify(
+                    host,
+                    tr("update_title"),
+                    tr("update_available", latest=info, current=APP_VERSION),
+                    tone="ok",
+                )
+                open_external_url(url)
+            elif status == "ok":
+                _notify(
+                    host,
+                    tr("update_title"),
+                    tr("update_up_to_date", current=APP_VERSION),
+                    tone="ok",
+                )
+            else:
+                _notify(
+                    host,
+                    tr("update_title"),
+                    tr("update_check_err", err=info),
+                    tone="warn",
+                )
+
+        worker.finished_check.connect(_on_done)
+        self._update_worker = worker
+        worker.start()
 
     def set_farm_goal(self, item: str, target: int) -> None:
         """Persist a passive farm item goal (or clear it when item is empty)."""
@@ -16424,7 +12426,64 @@ class OverlayWindow(WakfuWindow):
             win._closing_app = True
             win.close()
         self.child_windows.clear()
+        if self._tray_icon is not None:
+            self._tray_icon.hide()
+            self._tray_icon = None
+        close_jar_caches()
         super().closeEvent(event)
+
+
+class _SingleInstanceGuard:
+    """Prevent duplicate KrosmoLens instances via Qt local socket IPC."""
+
+    def __init__(self, server_name: str = "KrosmoLens.SingleInstance.v1") -> None:
+        self._name = server_name
+        self._server: Any = None
+        self._callback: Callable[[], None] | None = None
+
+    def set_callback(self, callback: Callable[[], None]) -> None:
+        self._callback = callback
+
+    def try_acquire(self) -> bool:
+        if QLocalServer is None or QLocalSocket is None:
+            return True
+        sock = QLocalSocket()
+        sock.connectToServer(self._name)
+        if sock.waitForConnected(200):
+            try:
+                sock.write(b"SHOW\n")
+                sock.waitForBytesWritten(200)
+                sock.disconnectFromServer()
+            except Exception:
+                pass
+            return False
+        QLocalServer.removeServer(self._name)
+        srv = QLocalServer()
+        if not srv.listen(self._name):
+            return True
+        srv.newConnection.connect(self._on_connection)
+        self._server = srv
+        return True
+
+    def _on_connection(self) -> None:
+        if self._server is None:
+            return
+        while self._server.hasPendingConnections():
+            conn = self._server.nextPendingConnection()
+            if conn is not None:
+                conn.waitForReadyRead(100)
+                conn.close()
+                conn.deleteLater()
+        if self._callback is not None:
+            self._callback()
+
+    def close(self) -> None:
+        if self._server is not None:
+            try:
+                self._server.close()
+            except Exception:
+                pass
+            self._server = None
 
 
 def main() -> int:
@@ -16470,6 +12529,9 @@ def main() -> int:
 
     app = QApplication(sys.argv)
     app.setApplicationName("KrosmoLens")
+    guard = _SingleInstanceGuard()
+    if not guard.try_acquire():
+        return 0
     app.setStyleSheet(
         "QToolTip { background: rgba(22, 26, 33, 245); color: #e8e2d2; "
         "border: 1px solid #6b5f45; border-radius: 5px; padding: 6px 9px; "
@@ -16481,9 +12543,13 @@ def main() -> int:
         else None
     )
     win = OverlayWindow(base_dir=frozen_base)
+    guard.set_callback(win.bring_to_front)
     win.launch(window_mode=mode_override)
     QTimer.singleShot(250, win.run_first_launch_onboarding)
-    return app.exec_()
+    try:
+        return app.exec_()
+    finally:
+        guard.close()
 
 
 if __name__ == "__main__":

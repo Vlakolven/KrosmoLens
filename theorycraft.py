@@ -251,7 +251,7 @@ class TheorycraftView(QWidget):
         super().__init__()
         from pathlib import Path as _Path
         from builder_ui import BuilderView
-        from krosmolens import (
+        from ui_common import (
             ELEM_COLORS,
             _FitWidthScrollArea,
             _SCROLLBAR_QSS,
