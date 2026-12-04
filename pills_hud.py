@@ -38,6 +38,7 @@ from PyQt5.QtCore import (
 )
 from PyQt5.QtGui import (
     QColor,
+    QCursor,
     QDesktopServices,
     QFont,
     QGuiApplication,
@@ -1491,6 +1492,9 @@ class PillHudWindow(QWidget):
         self._cards: list[_CountdownCardBase] = []
         self._target_geom: QRect = QRect()
         self._sliding_out: bool = False
+        self._base_opacity: float = 0.96
+        self._hover_alpha: float = 1.0
+        self._hover_faded: bool = False
 
         self._slide_anim = QVariantAnimation(self)
         self._slide_anim.valueChanged.connect(self._on_slide_step)
@@ -1501,9 +1505,46 @@ class PillHudWindow(QWidget):
         self._glint_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._glint_anim.valueChanged.connect(self._on_glint_step)
 
+        self._hover_anim = QVariantAnimation(self)
+        self._hover_anim.setDuration(160)
+        self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._hover_anim.valueChanged.connect(self._on_hover_step)
+
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setInterval(50)
+        self._hover_timer.timeout.connect(self._poll_cursor_hover)
+
         self._progress_timer = QTimer(self)
         self._progress_timer.setInterval(120)
         self._progress_timer.timeout.connect(self._tick_progress_bars)
+
+    def _apply_effective_opacity(self) -> None:
+        self.setWindowOpacity(max(0.0, min(0.96, self._base_opacity * self._hover_alpha)))
+
+    def _on_hover_step(self, val: Any) -> None:
+        self._hover_alpha = max(0.14, min(1.0, float(val)))
+        self._apply_effective_opacity()
+
+    def set_hover_faded(self, faded: bool) -> None:
+        want = bool(faded)
+        if want == self._hover_faded:
+            return
+        self._hover_faded = want
+        target = 0.16 if want else 1.0
+        self._hover_anim.stop()
+        if not _animations_enabled():
+            self._hover_alpha = target
+            self._apply_effective_opacity()
+            return
+        self._hover_anim.setStartValue(self._hover_alpha)
+        self._hover_anim.setEndValue(target)
+        self._hover_anim.start()
+
+    def _poll_cursor_hover(self) -> None:
+        if not self.isVisible() or self._sliding_out:
+            self._hover_timer.stop()
+            return
+        self.set_hover_faded(self.frameGeometry().contains(QCursor.pos()))
 
     def _slide_dx_px(self) -> int:
         w = max(160, self._target_geom.width() or _CountdownCardBase.CARD_WIDTH)
@@ -1516,7 +1557,8 @@ class PillHudWindow(QWidget):
         u = max(0.0, min(1.0, float(val)))
         dx = int(round(self._slide_dx_px() * (1.0 - u)))
         self.move(self._target_geom.x() + dx, self._target_geom.y())
-        self.setWindowOpacity(max(0.0, min(0.96, 0.14 + 0.82 * u if not self._sliding_out else 0.96 * u)))
+        self._base_opacity = max(0.0, min(0.96, 0.14 + 0.82 * u if not self._sliding_out else 0.96 * u))
+        self._apply_effective_opacity()
 
     def _on_slide_finished(self) -> None:
         if self._sliding_out:
@@ -1525,7 +1567,8 @@ class PillHudWindow(QWidget):
             return
         if not self._target_geom.isEmpty():
             self.move(self._target_geom.topLeft())
-        self.setWindowOpacity(0.96)
+        self._base_opacity = 0.96
+        self._apply_effective_opacity()
 
     def _on_glint_step(self, val: Any) -> None:
         t = float(val)
@@ -1538,7 +1581,8 @@ class PillHudWindow(QWidget):
         if not _animations_enabled() or self._target_geom.isEmpty():
             if not self._target_geom.isEmpty():
                 self.setGeometry(self._target_geom)
-            self.setWindowOpacity(0.96)
+            self._base_opacity = 0.96
+            self._apply_effective_opacity()
             if not self.isVisible():
                 self.show()
             self.raise_()
@@ -1588,8 +1632,17 @@ class PillHudWindow(QWidget):
         for card in self._cards:
             card.update_progress(now_m)
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self._hover_timer.isActive():
+            self._hover_timer.start()
+
     def hideEvent(self, event) -> None:
         self._progress_timer.stop()
+        self._hover_timer.stop()
+        self._hover_anim.stop()
+        self._hover_faded = False
+        self._hover_alpha = 1.0
         super().hideEvent(event)
 
     def reset_tracking(self) -> None:
@@ -3083,6 +3136,8 @@ class _SingleDeltaLaneWindow(QWidget):
         self._anchor: tuple[int, int] = (400, 500)
         self._side: str = "right"
         self._last_tick: float | None = None
+        self._hover_alpha: float = 1.0
+        self._hover_override: bool | None = None
         ico_nm = _DELTA_STAT_ICONS.get(kind, "spell")
         _, col_hex, _, _, _ = _DELTA_LANES[kind]
         self._stat_pm = load_game_qpixmap(ico_nm, 20, col_hex) or load_game_qpixmap("spell", 18, col_hex)
@@ -3183,6 +3238,7 @@ class _SingleDeltaLaneWindow(QWidget):
         self._items.clear()
         self._anim_timer.stop()
         self._last_tick = None
+        self._hover_alpha = 1.0
         self.hide()
 
     def _tick_anim(self) -> None:
@@ -3194,6 +3250,14 @@ class _SingleDeltaLaneWindow(QWidget):
         # Cap dt to 35ms so DWM first-show never skips or teleports the slide animation
         dt = min(0.035, max(0.0, now - self._last_tick))
         self._last_tick = now
+        hovered = (
+            self._hover_override
+            if self._hover_override is not None
+            else (self.isVisible() and self.frameGeometry().contains(QCursor.pos()))
+        )
+        target_h = 0.16 if hovered else 1.0
+        step_h = min(1.0, dt * 11.0) if _animations_enabled() else 1.0
+        self._hover_alpha += (target_h - self._hover_alpha) * step_h
         alive: list[dict[str, Any]] = []
         for it in self._items:
             if not it["started"]:
@@ -3253,7 +3317,7 @@ class _SingleDeltaLaneWindow(QWidget):
             dx, dy = w * slide_frac, 0.0
 
         p.save()
-        p.setOpacity(alpha)
+        p.setOpacity(alpha * self._hover_alpha)
         p.translate(dx, dy)
         _paint_delta_pill_body(
             p,

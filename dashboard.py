@@ -1897,6 +1897,29 @@ class DashboardWindow(QMainWindow):
         self.cfg_startup_chk.toggled.connect(self._on_startup_toggled)
         sys_b.addWidget(self.cfg_startup_chk)
 
+        sys_b.addWidget(self._section_kicker("cfg_close_behavior_lbl"))
+        self.cfg_close_behavior_combo = QComboBox()
+        self.cfg_close_behavior_combo.setFixedHeight(28)
+        self.cfg_close_behavior_combo.setCursor(Qt.PointingHandCursor)
+        self.cfg_close_behavior_combo.setStyleSheet(
+            "QComboBox { background: #181c24; color: #f4ead2; border: 1px solid #485264; "
+            "border-radius: 4px; padding: 2px 8px; font-size: 10px; }"
+            "QComboBox:hover { border-color: #f6dc7e; }"
+            "QComboBox QAbstractItemView { background: #151922; color: #f4ead2; "
+            "selection-background-color: #26394e; border: 1px solid #5a503a; }"
+        )
+        self.cfg_close_behavior_combo.addItem(tr("cfg_close_ask"), "ask")
+        self.cfg_close_behavior_combo.addItem(tr("cfg_close_tray"), "tray")
+        self.cfg_close_behavior_combo.addItem(tr("cfg_close_quit"), "quit")
+        self.cfg_close_behavior_combo.currentIndexChanged.connect(self._on_close_behavior_changed)
+        sys_b.addWidget(self.cfg_close_behavior_combo)
+
+        hint_css = "color: #8f9ba6; font-size: 9px; background: transparent; border: none;"
+        close_hint = _bind_i18n(QLabel(tr("cfg_close_behavior_desc")), "cfg_close_behavior_desc")
+        close_hint.setWordWrap(True)
+        close_hint.setStyleSheet(hint_css)
+        sys_b.addWidget(close_hint)
+
         sys_b.addWidget(self._section_kicker("cfg_volume_lbl"))
         vol_row = QHBoxLayout()
         vol_row.setSpacing(8)
@@ -1921,7 +1944,7 @@ class DashboardWindow(QMainWindow):
         sys_b.addLayout(vol_row)
 
         sys_b.addWidget(self._section_kicker("cfg_appearance_lbl"))
-        dofus_card = QPushButton()
+        dofus_card = _bind_i18n(QPushButton(), tip_key="cfg_dofus_desc")
         dofus_card.setCursor(Qt.PointingHandCursor)
         dofus_card.setFixedHeight(38)
         dofus_card.setStyleSheet(
@@ -1945,14 +1968,24 @@ class DashboardWindow(QMainWindow):
         dc_row.addWidget(self.ribbon_dofus_lbl, 1)
         sys_b.addWidget(dofus_card)
 
+        dofus_hint = _bind_i18n(QLabel(tr("cfg_dofus_desc")), "cfg_dofus_desc")
+        dofus_hint.setWordWrap(True)
+        dofus_hint.setStyleSheet(hint_css)
+        sys_b.addWidget(dofus_hint)
+
         sys_b.addWidget(self._section_kicker("cfg_wakfu_paths_lbl"))
         self.cfg_wakfu_dir_btn = _bind_i18n(
-            QPushButton(tr("tool_wakfu_dir")), "tool_wakfu_dir"
+            QPushButton(tr("tool_wakfu_dir")), "tool_wakfu_dir", tip_key="cfg_wakfu_dir_desc"
         )
         self.cfg_wakfu_dir_btn.setCursor(Qt.PointingHandCursor)
         self.cfg_wakfu_dir_btn.setStyleSheet(ctrl_css)
         self.cfg_wakfu_dir_btn.clicked.connect(lambda: self.main._pick_wakfu_dir(self))
         sys_b.addWidget(self.cfg_wakfu_dir_btn)
+
+        wakfu_hint = _bind_i18n(QLabel(tr("cfg_wakfu_dir_desc")), "cfg_wakfu_dir_desc")
+        wakfu_hint.setWordWrap(True)
+        wakfu_hint.setStyleSheet(hint_css)
+        sys_b.addWidget(wakfu_hint)
 
         self.cfg_wakfu_dir_lbl = QLabel("")
         self.cfg_wakfu_dir_lbl.setWordWrap(True)
@@ -2040,15 +2073,15 @@ class DashboardWindow(QMainWindow):
         dat_card, dat_b = _make_neo_card("cfg_sec_data_legal", "book")
         util_grid = QGridLayout()
         util_grid.setSpacing(5)
-        for idx, (lbl_key, ico, cb) in enumerate(
+        for idx, (lbl_key, tip_k, ico, cb) in enumerate(
             (
-                ("tool_json", "book", self.main._export_json),
-                ("tool_csv", "collect", self.main._export_csv),
-                ("btn_clear_history", "history", lambda: self.main._open_clear_history_dialog(self)),
-                ("tool_alerts_cfg", "bell", self.main._open_alert_config),
+                ("tool_json", "cfg_tool_json_desc", "book", self.main._export_json),
+                ("tool_csv", "cfg_tool_csv_desc", "collect", self.main._export_csv),
+                ("btn_clear_history", "cfg_clear_history_desc", "history", lambda: self.main._open_clear_history_dialog(self)),
+                ("tool_alerts_cfg", "cfg_alerts_desc", "bell", self.main._open_alert_config),
             )
         ):
-            ub = _bind_i18n(QPushButton(tr(lbl_key)), lbl_key)
+            ub = _bind_i18n(QPushButton(tr(lbl_key)), lbl_key, tip_key=tip_k)
             ub.setCursor(Qt.PointingHandCursor)
             ub.setStyleSheet(ctrl_css)
             upm = load_game_qpixmap(ico, 11, "#dfd6c1")
@@ -2058,6 +2091,11 @@ class DashboardWindow(QMainWindow):
             ub.clicked.connect(cb)
             util_grid.addWidget(ub, idx // 2, idx % 2)
         dat_b.addLayout(util_grid)
+
+        util_hint = _bind_i18n(QLabel(tr("cfg_tools_summary_desc")), "cfg_tools_summary_desc")
+        util_hint.setWordWrap(True)
+        util_hint.setStyleSheet(hint_css)
+        dat_b.addWidget(util_hint)
 
         self.modes_replay_tutorial_btn = _bind_i18n(
             QPushButton(tr("tut_replay_btn")),
@@ -2069,10 +2107,15 @@ class DashboardWindow(QMainWindow):
         self.modes_replay_tutorial_btn.clicked.connect(self.start_tutorial)
         dat_b.addWidget(self.modes_replay_tutorial_btn)
 
+        tut_hint = _bind_i18n(QLabel(tr("tut_replay_tip")), "tut_replay_tip")
+        tut_hint.setWordWrap(True)
+        tut_hint.setStyleSheet(hint_css)
+        dat_b.addWidget(tut_hint)
+
         ver_row = QHBoxLayout()
         ver_row.setSpacing(6)
         self.cfg_check_updates_btn = _bind_i18n(
-            QPushButton(tr("btn_check_updates")), "btn_check_updates"
+            QPushButton(tr("btn_check_updates")), "btn_check_updates", tip_key="cfg_updates_desc"
         )
         self.cfg_check_updates_btn.setCursor(Qt.PointingHandCursor)
         self.cfg_check_updates_btn.setStyleSheet(ctrl_css)
@@ -2088,10 +2131,15 @@ class DashboardWindow(QMainWindow):
         ver_row.addWidget(v_badge)
         dat_b.addLayout(ver_row)
 
+        upd_hint = _bind_i18n(QLabel(tr("cfg_updates_desc")), "cfg_updates_desc")
+        upd_hint.setWordWrap(True)
+        upd_hint.setStyleSheet(hint_css)
+        dat_b.addWidget(upd_hint)
+
         dat_b.addStretch(1)
 
         leg_main = _bind_i18n(
-            QPushButton(tr("legal_btn_krosmolens")), "legal_btn_krosmolens"
+            QPushButton(tr("legal_btn_krosmolens")), "legal_btn_krosmolens", tip_key="cfg_legal_desc"
         )
         leg_main.setCursor(Qt.PointingHandCursor)
         leg_main.setStyleSheet(ctrl_css)
@@ -2100,11 +2148,11 @@ class DashboardWindow(QMainWindow):
 
         leg_row = QHBoxLayout()
         leg_row.setSpacing(5)
-        for key, url_key in (
-            ("legal_btn_wakfu_cgu", "wakfu_cgu"),
-            ("legal_btn_ankama_cgu", "ankama_cgu"),
+        for key, url_key, tip_k in (
+            ("legal_btn_wakfu_cgu", "wakfu_cgu", "cfg_wakfu_cgu_desc"),
+            ("legal_btn_ankama_cgu", "ankama_cgu", "cfg_ankama_cgu_desc"),
         ):
-            lb = _bind_i18n(QPushButton(tr(key)), key)
+            lb = _bind_i18n(QPushButton(tr(key)), key, tip_key=tip_k)
             lb.setCursor(Qt.PointingHandCursor)
             lb.setStyleSheet(ctrl_css)
             lb.clicked.connect(
@@ -2124,6 +2172,12 @@ class DashboardWindow(QMainWindow):
 
     def _on_startup_toggled(self, checked: bool) -> None:
         self.main.set_start_with_windows(checked)
+
+    def _on_close_behavior_changed(self, combo_idx: int) -> None:
+        if combo_idx < 0:
+            return
+        mode = str(self.cfg_close_behavior_combo.itemData(combo_idx) or "ask")
+        self.main.set_close_behavior(mode)
 
     def _on_volume_slider_changed(self, value: int) -> None:
         self.cfg_volume_val_lbl.setText(f"{int(value)}%")
@@ -2406,6 +2460,23 @@ class DashboardWindow(QMainWindow):
             self.cfg_startup_chk.blockSignals(True)
             self.cfg_startup_chk.setChecked(startup_on)
             self.cfg_startup_chk.blockSignals(False)
+
+        cb_mode = str(self.main.cfg.get("close_behavior", "ask")).strip().lower()
+        cb_labels = (
+            ("ask", tr("cfg_close_ask")),
+            ("tray", tr("cfg_close_tray")),
+            ("quit", tr("cfg_close_quit")),
+        )
+        self.cfg_close_behavior_combo.blockSignals(True)
+        for i, (key, lbl) in enumerate(cb_labels):
+            if i < self.cfg_close_behavior_combo.count():
+                self.cfg_close_behavior_combo.setItemText(i, lbl)
+                self.cfg_close_behavior_combo.setItemData(i, key)
+        cb_idx = self.cfg_close_behavior_combo.findData(cb_mode)
+        if cb_idx < 0:
+            cb_idx = 0
+        self.cfg_close_behavior_combo.setCurrentIndex(cb_idx)
+        self.cfg_close_behavior_combo.blockSignals(False)
 
         vol_pct = int(round(float(self.main.cfg.get("volume", 0.45)) * 100))
         if self.cfg_volume_slider.value() != vol_pct:
@@ -3189,18 +3260,11 @@ class DashboardWindow(QMainWindow):
         if self.main._quitting_app:
             super().closeEvent(event)
             return
-        any_overlay_visible = (
-            self.main.isVisible()
-            or self.main.hub_window.isVisible()
-            or self.main.orb_window.isVisible()
-            or any(w.isVisible() for w in self.main.child_windows.values())
-        )
-        if not any_overlay_visible:
+        choice = self.main.handle_close_request(self)
+        if choice == "quit":
             event.accept()
-            self.main.quit_app()
             return
         event.ignore()
-        self.hide()
 
     def start_tutorial(self) -> None:
         """Launch or replay the interactive spotlight focus tutorial over DashboardWindow."""

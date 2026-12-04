@@ -1996,35 +1996,20 @@ class _WakfuDialogShell(QFrame):
         p.setClipPath(clip)
 
         bg = QLinearGradient(0, 0, 0, rect.height())
-        bg.setColorAt(0.0, QColor(28, 32, 40, 250))
-        bg.setColorAt(0.55, QColor(21, 25, 32, 252))
-        bg.setColorAt(1.0, QColor(15, 18, 24, 254))
+        bg.setColorAt(0.0, QColor(20, 25, 34, 252))
+        bg.setColorAt(0.55, QColor(14, 18, 26, 254))
+        bg.setColorAt(1.0, QColor(10, 13, 20, 255))
         p.fillPath(clip, bg)
 
-        win_tex = load_texture_qpixmap("np_window" if self.width() > 380 else "np_window_small")
-        if win_tex is not None and not win_tex.isNull():
-            p.setOpacity(0.42)
-            p.drawPixmap(
-                0,
-                0,
-                win_tex.scaled(
-                    max(1, self.width()),
-                    max(1, self.height()),
-                    Qt.IgnoreAspectRatio,
-                    Qt.SmoothTransformation,
-                ),
-            )
-            p.setOpacity(1.0)
-
         p.setClipping(False)
-        p.setPen(QPen(QColor(86, 118, 126, 215), 1.2))
+        p.setPen(QPen(QColor(68, 174, 188, 195), 1.2))
         p.drawPath(clip)
-        p.setPen(QPen(QColor(232, 209, 137, 130), 1.0))
+        p.setPen(QPen(QColor(246, 220, 126, 165), 1.0))
         p.drawRoundedRect(rect.adjusted(1.0, 1.0, -1.0, -1.0), 6.0, 6.0)
 
 
 class _WakfuDialogHeader(QFrame):
-    """Draggable Wakfu teal-emerald textured titlebar for frameless dialogs."""
+    """Draggable KrosmoLens Smash obsidian-gold titlebar for frameless dialogs."""
 
     def __init__(self, dialog: QDialog, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -2051,35 +2036,40 @@ class _WakfuDialogHeader(QFrame):
         path.closeSubpath()
         p.setClipPath(path)
 
-        grad = QLinearGradient(0, 0, 0, h)
-        grad.setColorAt(0.0, QColor(36, 132, 144, 248))
-        grad.setColorAt(0.55, QColor(20, 88, 97, 248))
-        grad.setColorAt(1.0, QColor(13, 58, 66, 252))
+        grad = QLinearGradient(0, 0, w, h)
+        grad.setColorAt(0.0, QColor(24, 96, 108, 250))
+        grad.setColorAt(0.35, QColor(18, 66, 78, 250))
+        grad.setColorAt(0.72, QColor(22, 34, 48, 250))
+        grad.setColorAt(1.0, QColor(16, 22, 31, 252))
         p.fillPath(path, grad)
 
-        tex = load_texture_qpixmap("header_medium" if self.width() > 420 else "header_small")
-        if tex is not None and not tex.isNull():
-            p.setOpacity(0.74)
-            p.drawPixmap(
-                0,
-                0,
-                tex.scaled(
-                    max(1, self.width()),
-                    max(1, self.height()),
-                    Qt.IgnoreAspectRatio,
-                    Qt.SmoothTransformation,
-                ),
-            )
-            p.setOpacity(1.0)
+        # Signature Smash Ultimate diagonal teal & champagne-gold speed-slashes
+        p.setPen(Qt.NoPen)
+        for x_frac, width_px, col_s in (
+            (0.0, 12.0, QColor(246, 220, 126, 235)),
+            (0.28, 64.0, QColor(72, 206, 218, 34)),
+            (0.36, 16.0, QColor(246, 220, 126, 42)),
+            (0.70, 88.0, QColor(72, 206, 218, 22)),
+            (0.78, 12.0, QColor(246, 220, 126, 36)),
+        ):
+            sl = QPainterPath()
+            x0 = w * x_frac
+            sl.moveTo(x0, 0.0)
+            sl.lineTo(x0 + width_px, 0.0)
+            sl.lineTo(x0 + width_px - h * 0.55, h)
+            sl.lineTo(x0 - h * 0.55, h)
+            sl.closeSubpath()
+            p.fillPath(sl, col_s)
 
-        p.setPen(QPen(QColor(206, 248, 252, 65), 1.0))
-        p.drawLine(6, 1, max(6, self.width() - 7), 1)
+        p.setPen(QPen(QColor(216, 248, 252, 80), 1.0))
+        p.drawLine(8, 1, max(8, self.width() - 8), 1)
 
         gold = QLinearGradient(0, h - 1, w, h - 1)
-        gold.setColorAt(0.0, QColor(58, 162, 174, 100))
-        gold.setColorAt(0.5, QColor(244, 212, 132, 225))
-        gold.setColorAt(1.0, QColor(58, 162, 174, 100))
-        p.setPen(QPen(gold, 1.3))
+        gold.setColorAt(0.0, QColor(246, 220, 126, 240))
+        gold.setColorAt(0.35, QColor(72, 206, 218, 200))
+        gold.setColorAt(0.75, QColor(246, 220, 126, 210))
+        gold.setColorAt(1.0, QColor(72, 206, 218, 130))
+        p.setPen(QPen(gold, 1.8))
         p.drawLine(0, int(h) - 1, self.width(), int(h) - 1)
 
     def mousePressEvent(self, event) -> None:

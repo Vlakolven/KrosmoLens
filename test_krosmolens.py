@@ -4098,6 +4098,37 @@ class TestWakfuParser(unittest.TestCase):
                 self.assertEqual(dash.hist_sub_stack.currentIndex(), 1)
                 self.assertIn("Kuro", dash.ranking_history_view.summary_lbl.text())
                 app.processEvents()
+
+                # Hover fade transparency on both PillHudWindow and floating delta lane
+                win.pill_hud.set_hover_faded(True)
+                self.assertLess(win.pill_hud._hover_alpha, 0.3)
+                win.pill_hud.set_hover_faded(False)
+                self.assertGreater(win.pill_hud._hover_alpha, 0.9)
+
+                lane = win.delta_overlay._lanes["damage_taken"]
+                lane.push(420, now_wall=10.0)
+                lane._hover_override = True
+                lane._last_tick = 10.0
+                lane._tick_anim()
+                self.assertLess(lane._hover_alpha, 0.3)
+                lane._hover_override = False
+                lane._tick_anim()
+                self.assertGreater(lane._hover_alpha, 0.9)
+
+                # Close behavior config + CloseChoiceDialog + tray minimize
+                self.assertEqual(win.cfg.get("close_behavior"), "ask")
+                dlg = kl.CloseChoiceDialog(dash)
+                dlg.remember_chk.setChecked(True)
+                dlg._pick("tray")
+                self.assertEqual(dlg.choice, "tray")
+                self.assertTrue(dlg.remember)
+                win.set_close_behavior("tray")
+                self.assertEqual(win.cfg["close_behavior"], "tray")
+                dash.show()
+                self.assertEqual(win.handle_close_request(dash), "tray")
+                self.assertFalse(dash.isVisible())
+                win.set_close_behavior("ask")
+                self.assertEqual(win.cfg["close_behavior"], "ask")
             finally:
                 app.processEvents()
                 win.close()

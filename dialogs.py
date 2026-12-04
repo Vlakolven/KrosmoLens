@@ -800,3 +800,101 @@ class DofusPickerDialog(WakfuDialog):
             )
 
 
+class CloseChoiceDialog(WakfuDialog):
+    """Styled close confirmation asking whether to minimize to Windows tray or quit KrosmoLens."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(
+            parent,
+            title=tr("close_dlg_title"),
+            icon_name="bell",
+            on_top=True,
+            resizable=False,
+        )
+        self.choice: str = "cancel"
+        self.remember: bool = False
+        self.setFixedWidth(430)
+
+        warn_box = QFrame()
+        warn_box.setStyleSheet(
+            "QFrame { background: rgba(24, 32, 46, 220); border: 1px solid #594b2e; "
+            "border-left: 3px solid #f6dc7e; border-radius: 6px; }"
+        )
+        wl = QVBoxLayout(warn_box)
+        wl.setContentsMargins(12, 10, 12, 10)
+        wl.setSpacing(5)
+
+        headline = QLabel(tr("close_dlg_headline"))
+        headline.setWordWrap(True)
+        headline.setStyleSheet(
+            "color: #fbf2d6; font-size: 12px; font-weight: bold; background: transparent; border: none;"
+        )
+        wl.addWidget(headline)
+
+        body = QLabel(tr("close_dlg_warning"))
+        body.setWordWrap(True)
+        body.setStyleSheet(
+            "color: #cdd5df; font-size: 10.5px; line-height: 1.35; background: transparent; border: none;"
+        )
+        wl.addWidget(body)
+        self.body_layout.addWidget(warn_box)
+
+        self.remember_chk = QCheckBox(tr("close_dlg_remember"))
+        self.remember_chk.setCursor(Qt.PointingHandCursor)
+        self.remember_chk.setStyleSheet(
+            "QCheckBox { color: #e9e3d5; font-size: 10px; spacing: 6px; background: transparent; }"
+            "QCheckBox::indicator { width: 14px; height: 14px; border-radius: 3px; "
+            "border: 1px solid #5b5546; background: #141923; }"
+            "QCheckBox::indicator:checked { background: #48ceda; border: 1px solid #f6dc7e; }"
+            "QCheckBox::indicator:hover { border-color: #f6dc7e; }"
+        )
+        self.body_layout.addWidget(self.remember_chk)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(7)
+
+        self.tray_btn = QPushButton(tr("close_dlg_tray"))
+        self.tray_btn.setFixedHeight(32)
+        self.tray_btn.setCursor(Qt.PointingHandCursor)
+        self.tray_btn.setStyleSheet(
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+            "stop:0 rgba(128, 108, 60, 245), stop:1 rgba(78, 64, 34, 248)); "
+            "color: #fff8e2; border: 1px solid #f6dc7e; border-radius: 5px; "
+            "padding: 4px 12px; font-size: 10.5px; font-weight: bold; }"
+            "QPushButton:hover { background: rgba(154, 130, 72, 252); }"
+        )
+        self.tray_btn.clicked.connect(lambda: self._pick("tray"))
+        btn_row.addWidget(self.tray_btn, 1)
+
+        self.quit_btn = QPushButton(tr("close_dlg_quit"))
+        self.quit_btn.setFixedHeight(32)
+        self.quit_btn.setCursor(Qt.PointingHandCursor)
+        self.quit_btn.setStyleSheet(
+            "QPushButton { background: rgba(145, 42, 50, 232); color: #fff0f0; "
+            "border: 1px solid #e67880; border-radius: 5px; padding: 4px 12px; "
+            "font-size: 10.5px; font-weight: bold; }"
+            "QPushButton:hover { background: rgba(182, 54, 64, 245); border-color: #ffb2b8; }"
+        )
+        self.quit_btn.clicked.connect(lambda: self._pick("quit"))
+        btn_row.addWidget(self.quit_btn, 1)
+
+        self.cancel_btn = QPushButton(tr("close_dlg_cancel"))
+        self.cancel_btn.setFixedHeight(32)
+        self.cancel_btn.setCursor(Qt.PointingHandCursor)
+        self.cancel_btn.setStyleSheet(
+            "QPushButton { background: #1c222e; color: #cfd6e0; border: 1px solid #485264; "
+            "border-radius: 5px; padding: 4px 10px; font-size: 10px; font-weight: bold; }"
+            "QPushButton:hover { border-color: #f6dc7e; color: #ffffff; }"
+        )
+        self.cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(self.cancel_btn)
+
+        self.body_layout.addLayout(btn_row)
+
+    def _pick(self, action: str) -> None:
+        self.choice = action
+        self.remember = bool(self.remember_chk.isChecked())
+        self.accept()
+
+
+

@@ -66,6 +66,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "states_only_self": False,
     "only_self_universal": False,
     "start_with_windows": False,
+    "close_behavior": "ask",  # "ask" | "tray" | "quit"
     "pills_only_when_wakfu_focused": True,
     "pills_metrics": ["farm", "alerts", "turns", "states"],
     "delta_overlay_enabled": True,

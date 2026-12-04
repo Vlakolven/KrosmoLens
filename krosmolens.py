@@ -284,6 +284,7 @@ from dialogs import (
     LegalNoticeDialog,
     LanguagePickerDialog,
     DofusPickerDialog,
+    CloseChoiceDialog,
 )
 
 class WakfuWindow(QWidget):
@@ -11593,6 +11594,39 @@ class OverlayWindow(WakfuWindow):
             save_config(self.cfg_path, self.cfg)
         self._refresh_ui()
         return ok
+
+    def set_close_behavior(self, mode: str) -> str:
+        """Set close button behavior: 'ask' | 'tray' | 'quit'."""
+        norm = str(mode or "ask").strip().lower()
+        if norm not in ("ask", "tray", "quit"):
+            norm = "ask"
+        self.cfg["close_behavior"] = norm
+        save_config(self.cfg_path, self.cfg)
+        self._refresh_ui()
+        return norm
+
+    def handle_close_request(self, source_window: QWidget | None = None) -> str:
+        """Handle user clicking close on the main dashboard: ask, minimize to tray, or quit."""
+        mode = str(self.cfg.get("close_behavior", "ask")).strip().lower()
+        if mode not in ("ask", "tray", "quit"):
+            mode = "ask"
+        choice = mode
+        if mode == "ask":
+            dlg = CloseChoiceDialog(source_window)
+            dlg.exec_()
+            choice = dlg.choice
+            if dlg.remember and choice in ("tray", "quit"):
+                self.set_close_behavior(choice)
+        if choice == "tray":
+            if source_window is not None:
+                source_window.hide()
+            if self._tray_icon is not None and not self._tray_icon.isVisible():
+                self._tray_icon.show()
+            return "tray"
+        if choice == "quit":
+            self.quit_app()
+            return "quit"
+        return "cancel"
 
     def apply_display_preset(self, preset: str) -> None:
         """Apply a one-click visual mode preset ('window_only' | 'streamer_solo' | 'full_hud')."""
