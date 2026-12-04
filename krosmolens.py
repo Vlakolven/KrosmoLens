@@ -2295,7 +2295,8 @@ class _LiveTacticalStage(QWidget):
 
         cols.addWidget(turn_box, 12)
         cols.addLayout(right_col, 10)
-        outer.addLayout(cols, 1)
+        outer.addLayout(cols, 0)
+        outer.addStretch(1)
 
     @staticmethod
     def _make_live_tile(title_key: str, accent: str, icon_key: str) -> tuple[QFrame, QLabel, QLabel]:
