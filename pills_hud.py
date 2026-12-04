@@ -6,7 +6,9 @@ import ctypes
 import faulthandler
 import html
 import json
+import math
 import os
+import random
 import re
 import sys
 import time
@@ -3717,15 +3719,21 @@ class FloatingDeltaOverlayWindow(QObject):
 
 
 class ScreenVignetteOverlayWindow(QWidget):
-    """Subtle fullscreen click-through edge gradient flash for incoming hits (red), heals (green) and armor (cyan)."""
+    """Fullscreen click-through combat feedback flash.
 
-    RAMP_IN_S = 0.07
-    FADE_OUT_S = 0.42
-    TOTAL_S = RAMP_IN_S + FADE_OUT_S
+    Layered painted effects over a soft edge vignette: blood splatter on
+    hits, rising green magic lines on armor gains, and floating blue hearts
+    with sparkles on heals.
+    """
+
+    RAMP_IN_S = 0.10
+    HOLD_S = 0.30
+    FADE_OUT_S = 0.85
+    TOTAL_S = RAMP_IN_S + HOLD_S + FADE_OUT_S
     _PALETTE: dict[str, tuple[tuple[int, int, int], int]] = {
-        "damage_taken": ((232, 48, 66), 82),
-        "heal": ((72, 232, 118), 74),
-        "armor": ((64, 224, 214), 76),
+        "damage_taken": ((168, 30, 46), 54),
+        "heal": ((62, 140, 235), 44),
+        "armor": ((58, 198, 128), 44),
     }
 
     def __init__(self) -> None:
@@ -3745,6 +3753,7 @@ class ScreenVignetteOverlayWindow(QWidget):
         self._started: bool = False
         self._last_tick: float | None = None
         self._screen_index: int = 0
+        self._fx: list[dict[str, Any]] = []
         self._anim_timer = QTimer(self)
         self._anim_timer.setTimerType(Qt.PreciseTimer)
         self._anim_timer.setInterval(16)
@@ -3784,6 +3793,7 @@ class ScreenVignetteOverlayWindow(QWidget):
             rect = QRect(0, 0, 1280, 720)
         if self.geometry() != rect:
             self.setGeometry(rect)
+        self._spawn_fx(kind, float(rect.width()), float(rect.height()))
         self._age = 0.0
         self._started = False
         self._last_tick = None
@@ -3798,6 +3808,7 @@ class ScreenVignetteOverlayWindow(QWidget):
         self._anim_timer.stop()
         self._age = self.TOTAL_S
         self._last_tick = None
+        self._fx = []
         self.hide()
 
     def _tick(self) -> None:
@@ -3818,31 +3829,106 @@ class ScreenVignetteOverlayWindow(QWidget):
             return
         self.update()
 
-    def paintEvent(self, _event) -> None:
-        if self._age >= self.TOTAL_S:
-            return
-        rgb, max_a = self._PALETTE.get(self._kind, ((232, 48, 66), 82))
-        if self._age < self.RAMP_IN_S:
-            strength = self._age / self.RAMP_IN_S
-        else:
-            u = min(1.0, (self._age - self.RAMP_IN_S) / self.FADE_OUT_S)
-            strength = (1.0 - u) ** 2
-        peak = int(round(max_a * max(0.0, min(1.0, strength))))
-        if peak <= 1:
-            return
+    def _envelope(self) -> float:
+        age = self._age
+        if age < self.RAMP_IN_S:
+            return max(0.0, age / max(0.001, self.RAMP_IN_S))
+        rel = age - self.RAMP_IN_S
+        if rel < self.HOLD_S:
+            return 1.0
+        u = min(1.0, (rel - self.HOLD_S) / max(0.001, self.FADE_OUT_S))
+        return (1.0 - u) ** 1.6
 
-        w, h = float(self.width()), float(self.height())
-        if w <= 2 or h <= 2:
+    @staticmethod
+    def _palpha(prog: float) -> float:
+        if prog <= 0.0 or prog >= 1.0:
+            return 0.0
+        return min(1.0, prog / 0.12) * min(1.0, (1.0 - prog) / 0.32)
+
+    def _spawn_fx(self, kind: str, w: float, h: float) -> None:
+        rnd = random.Random()
+        fx: list[dict[str, Any]] = []
+        if kind == "damage_taken":
+            # Blood splatter: droplets biased to the lower half + drip streaks
+            for _ in range(17):
+                fx.append({
+                    "t": "splat", "x": rnd.uniform(0.03, 0.97) * w,
+                    "y": h * (0.36 + 0.62 * (rnd.random() ** 1.35)),
+                    "r": rnd.uniform(0.005, 0.019) * min(w, h),
+                    "delay": rnd.uniform(0.0, 0.20), "dur": rnd.uniform(0.60, 0.95),
+                    "seed": rnd.random(),
+                })
+            for _ in range(8):
+                fx.append({
+                    "t": "drip", "x": rnd.uniform(0.05, 0.95) * w,
+                    "y": h * rnd.uniform(0.30, 0.78),
+                    "ln": rnd.uniform(0.045, 0.15) * h, "wd": rnd.uniform(1.6, 3.6),
+                    "delay": rnd.uniform(0.04, 0.34), "dur": rnd.uniform(0.62, 0.92),
+                })
+        elif kind == "armor":
+            # Rising green magic lines from the bottom edge
+            for i in range(20):
+                fx.append({
+                    "t": "rline",
+                    "x": (0.05 + 0.90 * (i + rnd.uniform(-0.35, 0.35)) / 19.0) * w,
+                    "hh": rnd.uniform(0.11, 0.28) * h,
+                    "wd": rnd.uniform(1.4, 3.8),
+                    "delay": rnd.uniform(0.0, 0.50), "dur": rnd.uniform(0.58, 0.88),
+                    "ph": rnd.uniform(0.0, math.tau),
+                })
+        else:  # heal
+            # Floating blue hearts + twinkling sparkles
+            for _ in range(9):
+                fx.append({
+                    "t": "heart",
+                    "x": rnd.uniform(0.18, 0.82) * w, "y": h * rnd.uniform(0.66, 0.88),
+                    "s": rnd.uniform(0.014, 0.028) * min(w, h),
+                    "rise": rnd.uniform(0.10, 0.22) * h,
+                    "delay": rnd.uniform(0.0, 0.42), "dur": rnd.uniform(0.72, 1.0),
+                    "ph": rnd.uniform(0.0, math.tau),
+                })
+            for _ in range(18):
+                fx.append({
+                    "t": "spark",
+                    "x": rnd.uniform(0.12, 0.88) * w, "y": rnd.uniform(0.16, 0.84) * h,
+                    "s": rnd.uniform(0.005, 0.013) * min(w, h),
+                    "delay": rnd.uniform(0.0, 0.55), "dur": rnd.uniform(0.55, 0.95),
+                    "ph": rnd.uniform(0.0, math.tau),
+                })
+        self._fx = fx
+
+    @staticmethod
+    def _heart_path(cx: float, cy: float, s: float) -> QPainterPath:
+        path = QPainterPath()
+        path.moveTo(cx, cy + s * 0.32)
+        path.cubicTo(cx - s * 0.60, cy + s * 0.02, cx - s * 0.52, cy - s * 0.44, cx - s * 0.24, cy - s * 0.40)
+        path.cubicTo(cx - s * 0.08, cy - s * 0.37, cx, cy - s * 0.30, cx, cy - s * 0.16)
+        path.cubicTo(cx, cy - s * 0.30, cx + s * 0.08, cy - s * 0.37, cx + s * 0.24, cy - s * 0.40)
+        path.cubicTo(cx + s * 0.52, cy - s * 0.44, cx + s * 0.60, cy + s * 0.02, cx, cy + s * 0.32)
+        path.closeSubpath()
+        return path
+
+    @staticmethod
+    def _spark_path(cx: float, cy: float, r: float) -> QPainterPath:
+        k = r * 0.22
+        path = QPainterPath()
+        path.moveTo(cx, cy - r)
+        path.quadTo(cx + k, cy - k, cx + r, cy)
+        path.quadTo(cx + k, cy + k, cx, cy + r)
+        path.quadTo(cx - k, cy + k, cx - r, cy)
+        path.quadTo(cx - k, cy - k, cx, cy - r)
+        path.closeSubpath()
+        return path
+
+    def _paint_vignette(self, p: QPainter, env: float, w: float, h: float) -> None:
+        rgb, max_a = self._PALETTE.get(self._kind, ((168, 30, 46), 54))
+        peak = int(round(max_a * env))
+        if peak <= 1:
             return
         r, g, b = rgb
         mid = int(peak * 0.36)
         edge_x = max(56.0, min(190.0, w * 0.11))
         edge_y = max(48.0, min(155.0, h * 0.13))
-
-        p = QPainter(self)
-        p.setPen(Qt.NoPen)
-
-        # 4 smooth inward edge gradients leaving the center 100% clear
         for rect, x0, y0, x1, y1 in (
             (QRectF(0.0, 0.0, w, edge_y), 0.0, 0.0, 0.0, edge_y),
             (QRectF(0.0, h - edge_y, w, edge_y), 0.0, h, 0.0, h - edge_y),
@@ -3854,6 +3940,117 @@ class ScreenVignetteOverlayWindow(QWidget):
             grad.setColorAt(0.45, QColor(r, g, b, mid))
             grad.setColorAt(1.0, QColor(r, g, b, 0))
             p.fillRect(rect, grad)
+
+    def _paint_splat(self, p: QPainter, fx: dict[str, Any], a: float, prog: float) -> None:
+        x, y, r = float(fx["x"]), float(fx["y"]), float(fx["r"])
+        seed = float(fx["seed"])
+        sc = 0.35 + 0.65 * min(1.0, prog / 0.22)
+        rx = r * sc * (1.15 + 0.30 * seed)
+        ry = r * sc * (0.78 + 0.28 * ((seed * 5.0) % 1.0))
+        alpha = int(225 * a)
+        p.setBrush(QColor(148, 20, 34, alpha))
+        p.drawEllipse(QRectF(x - rx, y - ry, rx * 2, ry * 2))
+        for k in range(2):
+            ang = seed * 6.283 + k * 2.4
+            d = r * sc * (1.5 + 0.6 * k)
+            sr = r * sc * 0.34
+            p.drawEllipse(QRectF(x + math.cos(ang) * d - sr, y + math.sin(ang) * d * 0.7 - sr, sr * 2, sr * 2))
+        hr = r * sc * 0.5
+        p.setBrush(QColor(240, 100, 108, int(alpha * 0.45)))
+        p.drawEllipse(QRectF(x - rx * 0.5 - hr * 0.4, y - ry * 0.6 - hr * 0.4, hr * 2, hr * 2))
+
+    def _paint_drip(self, p: QPainter, fx: dict[str, Any], a: float, prog: float) -> None:
+        x, y = float(fx["x"]), float(fx["y"])
+        ln, wd = float(fx["ln"]), float(fx["wd"])
+        hgt = ln * min(1.0, prog * 1.7)
+        if hgt <= 1.0:
+            return
+        alpha = int(215 * a)
+        grad = QLinearGradient(x, y, x, y + hgt)
+        grad.setColorAt(0.0, QColor(198, 36, 52, alpha))
+        grad.setColorAt(0.75, QColor(178, 28, 44, int(alpha * 0.7)))
+        grad.setColorAt(1.0, QColor(160, 24, 38, 0))
+        p.fillRect(QRectF(x - wd * 0.5, y, wd, hgt), grad)
+        p.setBrush(QColor(206, 40, 56, alpha))
+        p.drawEllipse(QRectF(x - wd, y - wd, wd * 2, wd * 2))
+
+    def _paint_rline(self, p: QPainter, fx: dict[str, Any], a: float, prog: float, age: float) -> None:
+        x, hh, wd = float(fx["x"]), float(fx["hh"]), float(fx["wd"])
+        h = float(self.height())
+        grow = 1.0 - (1.0 - min(1.0, prog * 1.35)) ** 2
+        top = h - hh * grow
+        pulse = 0.72 + 0.28 * math.sin(age * 5.5 + float(fx["ph"]))
+        alpha = int(215 * a * pulse)
+        if alpha <= 2 or hh * grow <= 2.0:
+            return
+        for widen, afac in ((3.0, 0.30), (1.0, 1.0)):
+            grad = QLinearGradient(0.0, top, 0.0, h + 2.0)
+            grad.setColorAt(0.0, QColor(160, 252, 196, int(alpha * afac)))
+            grad.setColorAt(0.4, QColor(100, 226, 152, int(alpha * afac * 0.7)))
+            grad.setColorAt(1.0, QColor(70, 200, 128, 0))
+            p.fillRect(QRectF(x - wd * widen, top, wd * widen * 2, h + 2.0 - top), grad)
+        tip_r = wd * 2.4
+        p.setBrush(QColor(215, 255, 228, int(alpha * 0.85)))
+        p.drawEllipse(QRectF(x - tip_r, top - tip_r, tip_r * 2, tip_r * 2))
+
+    def _paint_heart(self, p: QPainter, fx: dict[str, Any], a: float, prog: float, age: float) -> None:
+        x, y, s = float(fx["x"]), float(fx["y"]), float(fx["s"])
+        ease = 1.0 - (1.0 - min(1.0, prog)) ** 2
+        yy = y - float(fx["rise"]) * ease
+        xx = x + math.sin(age * 1.9 + float(fx["ph"])) * float(self.width()) * 0.005
+        sc = s * (0.85 + 0.15 * math.sin(prog * math.pi))
+        alpha = int(235 * a)
+        glow = QRadialGradient(xx, yy, sc * 1.9)
+        glow.setColorAt(0.0, QColor(110, 180, 255, int(alpha * 0.30)))
+        glow.setColorAt(1.0, QColor(110, 180, 255, 0))
+        p.setBrush(glow)
+        p.drawEllipse(QRectF(xx - sc * 1.9, yy - sc * 1.9, sc * 3.8, sc * 3.8))
+        hg = QLinearGradient(xx, yy - sc * 0.45, xx, yy + sc * 0.35)
+        hg.setColorAt(0.0, QColor(168, 218, 255, alpha))
+        hg.setColorAt(1.0, QColor(78, 142, 240, int(alpha * 0.92)))
+        p.setBrush(hg)
+        p.drawPath(self._heart_path(xx, yy, sc))
+
+    def _paint_spark(self, p: QPainter, fx: dict[str, Any], a: float, age: float) -> None:
+        x, y, s = float(fx["x"]), float(fx["y"]), float(fx["s"])
+        tw = 0.30 + 0.70 * abs(math.sin(age * 4.2 + float(fx["ph"])))
+        alpha = int(240 * a * tw)
+        if alpha <= 2:
+            return
+        p.setBrush(QColor(208, 234, 255, alpha))
+        p.drawPath(self._spark_path(x, y, s * (0.75 + 0.45 * tw)))
+
+    def paintEvent(self, _event) -> None:
+        if self._age >= self.TOTAL_S:
+            return
+        w, h = float(self.width()), float(self.height())
+        if w <= 2 or h <= 2:
+            return
+        env = self._envelope()
+        if env <= 0.01:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        self._paint_vignette(p, env, w, h)
+        if self._fx:
+            age = self._age
+            for fx in self._fx:
+                prog = (age - float(fx["delay"])) / max(0.05, float(fx["dur"]) * self.TOTAL_S)
+                a = env * self._palpha(prog)
+                if a <= 0.015:
+                    continue
+                t = fx["t"]
+                if t == "splat":
+                    self._paint_splat(p, fx, a, prog)
+                elif t == "drip":
+                    self._paint_drip(p, fx, a, prog)
+                elif t == "rline":
+                    self._paint_rline(p, fx, a, prog, age)
+                elif t == "heart":
+                    self._paint_heart(p, fx, a, prog, age)
+                elif t == "spark":
+                    self._paint_spark(p, fx, a, age)
         p.end()
 
 
