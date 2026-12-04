@@ -573,6 +573,7 @@ class NarratorEngine:
         self._pending_placement: dict[str, Any] | None = None
         self._pending_hit: dict[str, Any] | None = None
         self._pending_ko: dict[str, Any] | None = None
+        self._name_mask: tuple[str, str] | None = None
 
     def reset_fight_memory(self) -> None:
         """Clear per-fight milestone records and transient coalescing buffers."""
@@ -696,13 +697,22 @@ class NarratorEngine:
             except Exception:
                 pass
 
+        actor_val = str(fmt_vars.get("actor") or "")
+        aliado_val = str(fmt_vars.get("aliado") or "Aliado")
+        mask = getattr(self, "_name_mask", None)
+        if mask is not None:
+            real_name, shown_name = mask
+            if actor_val.strip() == real_name:
+                actor_val = shown_name
+            if aliado_val.strip() == real_name:
+                aliado_val = shown_name
         safe_vars = {
-            "actor": str(fmt_vars.get("actor") or ""),
+            "actor": actor_val,
             "enemigo": disp_enemy,
             "hechizo": disp_spell,
             "daño": str(fmt_vars.get("daño") or "0"),
             "elemento": tr_element(str(fmt_vars.get("elemento") or "")),
-            "aliado": str(fmt_vars.get("aliado") or "Aliado"),
+            "aliado": aliado_val,
             "turno": str(fmt_vars.get("turno") or 1),
             "n": str(fmt_vars.get("n") or 1),
             "tiempo": str(fmt_vars.get("tiempo") or "0:00"),
@@ -767,11 +777,15 @@ class NarratorEngine:
             return None
         if self._current_leader and top_dmg < int(second_dmg * 1.10):
             return None
+        chip_actor = top_actor
+        mask = getattr(self, "_name_mask", None)
+        if mask is not None and top_actor.strip() == mask[0]:
+            chip_actor = mask[1]
         beat = self._build_beat(
             "damage_leader",
             now_wall,
             {"actor": top_actor, "daño": _fmt_num(top_dmg)},
-            detail_chip=f"{top_actor} · {_fmt_num(top_dmg)}",
+            detail_chip=f"{chip_actor} · {_fmt_num(top_dmg)}",
         )
         if beat is not None:
             self._current_leader = top_actor
@@ -914,11 +928,14 @@ class NarratorEngine:
         dungeon_active: bool = False,
         only_self: bool = False,
         local_name: str = "",
+        display_name: str = "",
     ) -> list[NarrationBeat]:
         """Consume newly emitted WakfuState combat_events and emit crisp milestone notices."""
         del dungeon_active
         beats: list[NarrationBeat] = []
         self_name = (local_name or "").strip()
+        disp_self = (display_name or "").strip()
+        self._name_mask = (self_name, disp_self) if self_name and disp_self and disp_self != self_name else None
 
         for ev in events:
             seq = int(ev.get("seq", 0))
@@ -1078,11 +1095,15 @@ class NarratorEngine:
 
             elif kind == "ally_ko":
                 ally = str(ev.get("ally") or "Aliado")
+                chip_ally = ally
+                mask = getattr(self, "_name_mask", None)
+                if mask is not None and ally.strip() == mask[0]:
+                    chip_ally = mask[1]
                 beat = self._build_beat(
                     "ally_ko",
                     ev_wall,
                     {"aliado": ally, "turno": int(ev.get("turn", 1))},
-                    detail_chip=f"K.O. · {ally}",
+                    detail_chip=f"K.O. · {chip_ally}",
                 )
 
             elif kind == "player_ko":

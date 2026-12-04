@@ -82,6 +82,10 @@ from ui_common import (
     get_official_legal_urls,
     localized_enemy_summary,
     open_external_url,
+    player_label,
+    privacy_name,
+    build_character_entries,
+    CharacterPickerButton,
 )
 from krosmolens import (
     AlertsView,
@@ -215,6 +219,7 @@ class RankingHistoryView(QWidget):
         self._only_groups: bool = False
         self._render_sig: Any = None
         self._last_state: Any = None
+        self._hide_name: bool = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -362,8 +367,9 @@ class RankingHistoryView(QWidget):
         vl.addWidget(bar)
         return row_f
 
-    def update_ranking(self, state: Any, force: bool = False) -> None:
+    def update_ranking(self, state: Any, force: bool = False, hide_name: bool = False) -> None:
         self._last_state = state
+        self._hide_name = bool(hide_name)
         hist = state.fight_history
         live_f = state.active_or_last_fight
         live_sig = (
@@ -379,6 +385,7 @@ class RankingHistoryView(QWidget):
             hist[-1].number if hist else 0,
             live_sig,
             self._only_groups,
+            self._hide_name,
             state.character_switch_seq,
         )
         if not force and sig == self._render_sig:
@@ -409,7 +416,9 @@ class RankingHistoryView(QWidget):
                         ex_parts.append(f"+{fmt_compact(e['armor'])} 🛡")
                     self._live_lay.addWidget(
                         self._make_podium_row(
-                            r_i, e["name"], e["damage"], e["share_pct"], max_d, e["is_local"], " · ".join(ex_parts)
+                            r_i,
+                            tr("adventurer") if (self._hide_name and e["is_local"]) else e["name"],
+                            e["damage"], e["share_pct"], max_d, e["is_local"], " · ".join(ex_parts)
                         )
                     )
             else:
@@ -428,11 +437,14 @@ class RankingHistoryView(QWidget):
 
         if winners:
             top_w = winners[0]
+            top_w_name = (
+                tr("adventurer") if (self._hide_name and top_w.get("is_local")) else top_w["name"]
+            )
             self.summary_lbl.setText(
                 tr(
                     "rank_summary_leader",
                     fights=summary["total_fights"],
-                    name=top_w["name"],
+                    name=top_w_name,
                     wins=top_w["wins"],
                 )
             )
@@ -459,9 +471,10 @@ class RankingHistoryView(QWidget):
                 hl.setContentsMargins(10, 7, 10, 7)
                 hl.setSpacing(10)
                 nm_col = "#84f2dc" if w["is_local"] else "#f6efe0"
+                w_name = tr("adventurer") if (self._hide_name and w["is_local"]) else w["name"]
                 left_l = QLabel(
                     f'<b style="color:{rk_col};">#{idx + 1}</b> '
-                    f'<b style="color:{nm_col};">{html.escape(w["name"][:22])}</b>'
+                    f'<b style="color:{nm_col};">{html.escape(w_name[:22])}</b>'
                 )
                 left_l.setTextFormat(Qt.RichText)
                 left_l.setStyleSheet("font-size: 11px; background: transparent; border: none;")
@@ -522,13 +535,19 @@ class RankingHistoryView(QWidget):
                 max_d = max((e["damage"] for e in top3), default=1) or 1
                 for r_i, e in enumerate(top3):
                     cl.addWidget(
-                        self._make_podium_row(r_i, e["name"], e["damage"], e["share_pct"], max_d, e["is_local"])
+                        self._make_podium_row(
+                            r_i,
+                            tr("adventurer") if (self._hide_name and e["is_local"]) else e["name"],
+                            e["damage"], e["share_pct"], max_d, e["is_local"],
+                        )
                     )
 
                 rest = fr["all_ranked"][3:]
                 if rest:
                     rest_txt = " · ".join(
-                        f"#{i + 4} {e['name'][:14]} ({fmt_compact(e['damage'])})"
+                        f"#{i + 4} "
+                        f"{(tr('adventurer') if (self._hide_name and e.get('is_local')) else e['name'])[:14]} "
+                        f"({fmt_compact(e['damage'])})"
                         for i, e in enumerate(rest)
                     )
                     rl = QLabel(rest_txt)
@@ -665,20 +684,9 @@ class DashboardWindow(QMainWindow):
         id_col.addWidget(self.top_class_lbl)
         hl.addLayout(id_col)
 
-        self.char_selector = _bind_i18n(QComboBox(), tip_key="char_combo_tip")
-        self.char_selector.setCursor(Qt.PointingHandCursor)
-        self.char_selector.setMinimumWidth(100)
-        self.char_selector.setMaximumWidth(150)
-        self.char_selector.setStyleSheet(
-            "QComboBox { background: rgba(20, 24, 30, 224); color: #f6e29c; "
-            "border: 1px solid #6f644d; border-radius: 4px; padding: 2px 7px; "
-            "font-size: 10px; font-weight: bold; }"
-            "QComboBox:hover { border-color: #e8d189; }"
-            "QComboBox::drop-down { border: none; width: 16px; }"
-            "QComboBox QAbstractItemView { background: #1d2128; color: #f5efe1; "
-            "selection-background-color: #4c4435; border: 1px solid #756950; }"
-        )
-        self.char_selector.activated[str].connect(self.main.select_character_profile)
+        self.char_selector = CharacterPickerButton(accent="#e8d189")
+        self.char_selector.setToolTip(tr("char_combo_tip"))
+        self.char_selector.char_selected.connect(self.main.select_character_profile)
         self.char_selector.setVisible(False)
         hl.addWidget(self.char_selector)
 
@@ -1368,7 +1376,11 @@ class DashboardWindow(QMainWindow):
         self.hist_sub_stack.setCurrentIndex(self._hist_sub_idx)
         self._sync_hist_sub_styles()
         if self._hist_sub_idx == 1 and hasattr(self, "ranking_history_view"):
-            self.ranking_history_view.update_ranking(self.main.state, force=True)
+            self.ranking_history_view.update_ranking(
+                self.main.state,
+                force=True,
+                hide_name=bool(self.main.cfg.get("hide_player_name")),
+            )
 
     def _sync_hist_sub_styles(self) -> None:
         self.btn_hist_sub_fights.setStyleSheet(_make_segmented_pill_css(self._hist_sub_idx == 0))
@@ -2051,6 +2063,20 @@ class DashboardWindow(QMainWindow):
         ind_lay.addWidget(self.cfg_ind_states_chk)
         priv_b.addWidget(ind_box)
 
+        self.cfg_hide_name_chk = _bind_i18n(
+            QCheckBox(tr("cfg_hide_name")), "cfg_hide_name", tip_key="cfg_hide_name_tip"
+        )
+        self.cfg_hide_name_chk.setCursor(Qt.PointingHandCursor)
+        self.cfg_hide_name_chk.setStyleSheet(chk_css)
+        self.cfg_hide_name_chk.setChecked(bool(self.main.cfg.get("hide_player_name", False)))
+        self.cfg_hide_name_chk.toggled.connect(self.main.set_hide_player_name)
+        priv_b.addWidget(self.cfg_hide_name_chk)
+
+        hide_name_hint = _bind_i18n(QLabel(tr("cfg_hide_name_tip")), "cfg_hide_name_tip")
+        hide_name_hint.setWordWrap(True)
+        hide_name_hint.setStyleSheet(hint_css)
+        priv_b.addWidget(hide_name_hint)
+
         priv_b.addWidget(self._section_kicker("cfg_hud_visibility_lbl"))
         self.cfg_focus_chk = _bind_i18n(
             QCheckBox(tr("pills_focus_on")), "pills_focus_on", tip_key="pills_focus_tip"
@@ -2444,11 +2470,13 @@ class DashboardWindow(QMainWindow):
             ubtn.setText(u_txt)
             ubtn.setStyleSheet(u_css)
 
+        hide_name_val = bool(self.main.cfg.get("hide_player_name", False))
         for chk, val in (
             (self.cfg_ind_narrator_chk, nar_self),
             (self.cfg_ind_pills_chk, pills_self),
             (self.cfg_ind_states_chk, states_self),
             (self.cfg_focus_chk, focus_on),
+            (self.cfg_hide_name_chk, hide_name_val),
         ):
             if chk.isChecked() != val:
                 chk.blockSignals(True)
@@ -3003,26 +3031,23 @@ class DashboardWindow(QMainWindow):
             self.top_class_lbl.setText(f"{c_name} · {c_title}")
             self._rebuild_roles(info["roles"], info["elements"])
 
-        pname = state.player_name or (
+        hide_name = bool(self.main.cfg.get("hide_player_name"))
+        pname = player_label(self.main.cfg, state.player_name) or (
             tr("char_switch_pending") if state.awaiting_character else tr("waiting_log")
         )
         self.top_player_lbl.setText(pname)
         self.setWindowTitle(
             tr("dashboard_player_title", name=pname)
-            if state.player_name
+            if state.player_name and not hide_name
             else tr("dashboard_title")
         )
 
-        char_names = state.character_names()
-        self.char_selector.blockSignals(True)
-        cur_items = [self.char_selector.itemText(i) for i in range(self.char_selector.count())]
-        if cur_items != char_names:
-            self.char_selector.clear()
-            self.char_selector.addItems(char_names)
-        if state.player_name and state.player_name in char_names:
-            self.char_selector.setCurrentText(state.player_name)
-        self.char_selector.setVisible(bool(char_names))
-        self.char_selector.blockSignals(False)
+        char_entries = build_character_entries(state)
+        self.char_selector.set_characters(
+            char_entries,
+            state.player_name or "",
+            player_label(self.main.cfg, state.player_name) or tr("adventurer"),
+        )
 
         in_placement = bool(
             state.in_fight and state.current_fight and state.current_fight.placement_phase
@@ -3163,7 +3188,10 @@ class DashboardWindow(QMainWindow):
             self._dirty_tabs = dirty
 
         if not defer_hidden_tabs or cur_tab == 0:
-            self.combat_view.update_fight(fight, ses, rebuild_lists, now_wall, records=recs)
+            self.combat_view.update_fight(
+                fight, ses, rebuild_lists, now_wall, records=recs,
+                hide_name=bool(self.main.cfg.get("hide_player_name")),
+            )
             dirty.discard(0)
         elif rebuild_lists:
             dirty.add(0)
@@ -3177,6 +3205,7 @@ class DashboardWindow(QMainWindow):
             history=state.fight_history,
             local_name=str(state.player_name or ""),
             only_self=bool(self.main.cfg.get("states_only_self", False)),
+            hide_name=bool(self.main.cfg.get("hide_player_name")),
         )
         n_st = len(fight.active_states) if (fight is not None and state.in_fight) else 0
         self.btn_rail_states.setText(
@@ -3230,9 +3259,16 @@ class DashboardWindow(QMainWindow):
 
         if not defer_hidden_tabs or cur_tab == 2:
             if not defer_hidden_tabs or self._hist_sub_idx == 0:
-                self.history_view.update_history(state, rebuild_lists, now_wall)
+                self.history_view.update_history(
+                    state, rebuild_lists, now_wall,
+                    hide_name=bool(self.main.cfg.get("hide_player_name")),
+                )
             if not defer_hidden_tabs or self._hist_sub_idx == 1:
-                self.ranking_history_view.update_ranking(state, force=False)
+                self.ranking_history_view.update_ranking(
+                    state,
+                    force=False,
+                    hide_name=bool(self.main.cfg.get("hide_player_name")),
+                )
             dirty.discard(2)
         elif rebuild_lists:
             dirty.add(2)

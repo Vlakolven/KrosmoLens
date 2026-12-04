@@ -68,6 +68,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "start_with_windows": False,
     "close_behavior": "ask",  # "ask" | "tray" | "quit"
     "pills_only_when_wakfu_focused": True,
+    "hide_player_name": False,
     "pills_metrics": ["farm", "alerts", "turns", "states"],
     "delta_overlay_enabled": True,
     "delta_overlay_side": "top",  # "left" | "right" | "top"

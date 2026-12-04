@@ -254,6 +254,10 @@ from ui_common import (
     _get_player_art_prefs,
     _save_player_art_pref,
     snap_widget_position,
+    player_label,
+    privacy_name,
+    build_character_entries,
+    CharacterPickerButton,
     _WakfuHeaderBar,
     _WakfuShellFrame,
     paint_smash_hero_backdrop,
@@ -1005,7 +1009,7 @@ class CharacterBanner(QFrame):
             _apply_game_icon(self.sex_btn, "male", "♂", 11, "#9ed8e4")
         cls_txt = breed_name(state.player_breed) or tr("adventurer")
         self.class_lbl.setText(cls_txt)
-        self.name_lbl.setText(state.player_name or tr("waiting_wakfu"))
+        self.name_lbl.setText(player_label(self.cfg, state.player_name) or tr("waiting_wakfu"))
 
         if state.in_fight:
             self.status_badge.setText(tr("status_combat_short"))
@@ -2338,6 +2342,7 @@ class _LiveTacticalStage(QWidget):
         now_wall: float,
         records: dict[str, Any] | None = None,
         rebuild: bool = False,
+        hide_name: bool = False,
     ) -> None:
         if rebuild:
             self._enemy_sig = None
@@ -2586,6 +2591,7 @@ class _LiveTacticalStage(QWidget):
         members = fight.party_ranking()
         psig = (
             get_language(),
+            hide_name,
             tuple(
                 (m.name, m.breed_id, m.is_local_player, m.ko, m.damage_taken, m.healing_received, m.armor)
                 for m in members[:6]
@@ -2627,7 +2633,8 @@ class _LiveTacticalStage(QWidget):
                     info_l.setSpacing(1)
                     cls_s = f' <span style="color:#8396a0;font-size:9px;">({html.escape(breed_name(m.breed_id))})</span>' if m.breed_id else ""
                     nm_col = "#f6e296" if m.is_local_player else "#e8e2d4"
-                    n_lbl = QLabel(f'<b style="color:{nm_col};">{html.escape(m.name)}</b>{cls_s}')
+                    disp_mname = tr("adventurer") if (hide_name and m.is_local_player) else m.name
+                    n_lbl = QLabel(f'<b style="color:{nm_col};">{html.escape(disp_mname)}</b>{cls_s}')
                     n_lbl.setTextFormat(Qt.RichText)
                     n_lbl.setStyleSheet("font-size: 11px; background: transparent; border: none;")
                     info_l.addWidget(n_lbl)
@@ -2824,6 +2831,7 @@ class FightDetailView(QWidget):
         self._view_mode = "summary"  # "live" | "summary"
         self._last_auto_active: bool | None = None
         self._last_records: dict[str, Any] | None = None
+        self._hide_name: bool = False
         self._last_session_ref: SessionStats | None = None
         self._last_now_wall: float = 0.0
         self.export_png_btn: QPushButton | None = None
@@ -3305,6 +3313,7 @@ class FightDetailView(QWidget):
                 self._last_now_wall,
                 records=self._last_records,
                 rebuild=True,
+                hide_name=self._hide_name,
             )
 
     def _sync_mode_buttons(self) -> None:
@@ -3448,11 +3457,13 @@ class FightDetailView(QWidget):
         rebuild_lists: bool,
         now_wall: float,
         records: dict[str, Any] | None = None,
+        hide_name: bool = False,
     ) -> None:
         """Refresh fight labels, auto-switching between Live Tactical and Post-Combat Summary."""
         self._last_fight_ref = fight
         self._last_session_ref = session
         self._last_now_wall = now_wall
+        self._hide_name = bool(hide_name)
         if records is not None:
             self._last_records = records
         if self._view_stack is not None and self.live_stage is not None:
@@ -3466,7 +3477,8 @@ class FightDetailView(QWidget):
                 self._sync_mode_buttons()
             if self._view_mode == "live" or rebuild_lists:
                 self.live_stage.update_live(
-                    fight, session, now_wall, records=self._last_records, rebuild=rebuild_lists
+                    fight, session, now_wall, records=self._last_records, rebuild=rebuild_lists,
+                    hide_name=self._hide_name,
                 )
         self.turn_card.update_turn(fight)
         if hasattr(self, "turn_chart"):
@@ -4222,6 +4234,7 @@ class HistoryView(QStackedWidget):
         self._last_history: list[FightStats] = []
         self._card_frames: dict[int, QFrame] = {}
         self._compare_picks: list[int] = []
+        self._hide_name: bool = False
 
         list_page = QWidget()
         list_page.setStyleSheet("background: transparent;")
@@ -4452,9 +4465,10 @@ class HistoryView(QStackedWidget):
         return dlg
 
     def update_history(
-        self, state: WakfuState, rebuild: bool, now_wall: float
+        self, state: WakfuState, rebuild: bool, now_wall: float, hide_name: bool = False
     ) -> None:
         """Refresh history list cards and active detail view if open."""
+        self._hide_name = bool(hide_name)
         total_any = state.total_history_count("all")
         self.clear_btn.setEnabled(total_any > 0)
         cur_lang = get_language()
@@ -4501,10 +4515,13 @@ class HistoryView(QStackedWidget):
                 state.session if self._external_detail is not None else None,
                 True,
                 now_wall,
+                hide_name=self._hide_name,
             )
         elif self._external_detail is not None:
             self._selected_idx = None
-            self._external_detail.update_fight(None, state.session, True, now_wall)
+            self._external_detail.update_fight(
+                None, state.session, True, now_wall, hide_name=self._hide_name
+            )
         elif self._selected_idx is not None:
             self.close_detail()
 
@@ -4653,9 +4670,13 @@ class HistoryView(QStackedWidget):
                     frm.set_active(c_idx == index)
                 else:
                     frm.setStyleSheet(self._card_qss(c_idx == index))
-            self._external_detail.update_fight(history[index], None, True, time.monotonic())
+            self._external_detail.update_fight(
+                history[index], None, True, time.monotonic(), hide_name=self._hide_name
+            )
             return
-        self.detail_view.update_fight(history[index], None, True, time.monotonic())
+        self.detail_view.update_fight(
+            history[index], None, True, time.monotonic(), hide_name=self._hide_name
+        )
         self.setCurrentIndex(1)
 
     def close_detail(self) -> None:
@@ -5927,6 +5948,7 @@ class PartyView(QWidget):
         self._render_sig: Any = None
         self._last_args: tuple[FightStats | None, SessionStats | None, float] = (None, None, 1.0)
         self._last_extras: dict[str, Any] = {"history": None, "local_name": ""}
+        self._hide_name: bool = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -5992,10 +6014,17 @@ class PartyView(QWidget):
         history: list[FightStats] | None = None,
         local_name: str = "",
         only_self: bool = False,
+        hide_name: bool = False,
     ) -> None:
         """Render tactical party board: vitals, active states and support hints (no ally damage rankings)."""
         self._last_args = (fight, session, now_wall)
-        self._last_extras = {"history": history, "local_name": local_name or "", "only_self": bool(only_self)}
+        self._hide_name = bool(hide_name)
+        self._last_extras = {
+            "history": history,
+            "local_name": local_name or "",
+            "only_self": bool(only_self),
+            "hide_name": self._hide_name,
+        }
         rows_data: list[dict[str, Any]] = []
         dur = 1.0
         if self._scope == "fight" and fight is not None:
@@ -6076,6 +6105,7 @@ class PartyView(QWidget):
         sig = (
             get_language(),
             self._scope,
+            self._hide_name,
             int(dur) if (fight and fight.active and self._scope == "fight") else 0,
             tuple(
                 (
@@ -6114,9 +6144,9 @@ class PartyView(QWidget):
         max_recent = max((r["recent"] for r in rows_data), default=0) or 1
         max_heal = max((r["heal_done"] for r in rows_data), default=0) or 1
         for r in rows_data[:12]:
-            nm = r["name"]
-            bid = r["breed_id"]
             is_local = r["is_local"]
+            nm = tr("adventurer") if (self._hide_name and is_local) else r["name"]
+            bid = r["breed_id"]
             roles = BREED_ROLES.get(bid or -1, ())
             cls_txt = breed_name(bid) or ""
             card = QFrame()
@@ -8436,7 +8466,10 @@ class DetachedModuleWindow(WakfuWindow):
                     f'{sep}{_mini_pill(tr("rew_next_lvl"), nxt, "#35a7d8")}'
                 )
         elif self.fight_view is not None:
-            self.fight_view.update_fight(fight, ses, rebuild_lists, now_wall)
+            self.fight_view.update_fight(
+                fight, ses, rebuild_lists, now_wall,
+                hide_name=bool(self.main.cfg.get("hide_player_name")),
+            )
             if fight is None:
                 self.mini_lbl.setText(
                     f'<span style="color:#8fa0a8;">{html.escape(tr("no_combat"))}</span>'
@@ -8566,7 +8599,10 @@ class DetachedModuleWindow(WakfuWindow):
                     f'<span style="color:#8fa0a8;">{html.escape(tr("summary_no_states"))}</span>'
                 )
         elif self.history_view is not None:
-            self.history_view.update_history(state, rebuild_lists, now_wall)
+            self.history_view.update_history(
+                state, rebuild_lists, now_wall,
+                hide_name=bool(self.main.cfg.get("hide_player_name")),
+            )
             hist = state.fight_history
             if hist:
                 last = hist[-1]
@@ -8664,12 +8700,18 @@ class DetachedModuleWindow(WakfuWindow):
                 history=state.fight_history,
                 local_name=str(state.player_name or ""),
                 only_self=bool(self.main.cfg.get("states_only_self", False)),
+                hide_name=bool(self.main.cfg.get("hide_player_name")),
             )
             ranking = fight.party_ranking() if fight is not None else []
             if ranking:
                 top_m = ranking[0]
+                top_disp = (
+                    tr("adventurer")
+                    if (self.main.cfg.get("hide_player_name") and top_m.is_local_player)
+                    else top_m.name
+                )
                 self.mini_lbl.setText(
-                    f'<b style="color:#f2dc7e;">{html.escape(top_m.name)}</b> '
+                    f'<b style="color:#f2dc7e;">{html.escape(top_disp)}</b> '
                     f'<span style="color:#8fd0da;">{fmt_compact(top_m.damage_dealt)}</span>'
                     f'{sep}<span style="color:#9eb0b8;">{len(ranking)}</span>'
                 )
@@ -9662,21 +9704,11 @@ class _HeroShowcaseCard(QFrame):
         )
         name_row.addWidget(self.hero_player_lbl, 1)
 
-        self.char_combo = _bind_i18n(QComboBox(), tip_key="char_combo_tip")
-        self.char_combo.setCursor(Qt.PointingHandCursor)
-        self.char_combo.setMinimumWidth(98)
-        self.char_combo.setMaximumWidth(145)
-        self.char_combo.setStyleSheet(
-            "QComboBox { background: #14262d; color: #f5df8c; border: 1px solid #3c7b87; "
-            "border-radius: 4px; padding: 2px 6px; font-size: 10px; font-weight: bold; }"
-            "QComboBox:hover { border-color: #f2dc7e; }"
-            "QComboBox::drop-down { border: none; width: 16px; }"
-            "QComboBox QAbstractItemView { background: #0f1b20; color: #f2ead9; "
-            "selection-background-color: #214e57; border: 1px solid #3c7b87; }"
-        )
-        self.char_combo.activated[str].connect(self.main.select_character_profile)
-        self.char_combo.setVisible(False)
-        name_row.addWidget(self.char_combo)
+        self.char_picker = CharacterPickerButton(accent="#3c7b87")
+        self.char_picker.setToolTip(tr("char_combo_tip"))
+        self.char_picker.char_selected.connect(self.main.select_character_profile)
+        self.char_picker.setVisible(False)
+        name_row.addWidget(self.char_picker)
         root.addLayout(name_row)
 
         self.hero_title_lbl = QLabel(f"{tr('adventurer')} · {tr('adventurer_title')}")
@@ -9885,20 +9917,16 @@ class _HeroShowcaseCard(QFrame):
             self._rebuild_roles_row(info["roles"], info["elements"])
 
         self.hero_player_lbl.setText(
-            state.player_name
+            player_label(self.main.cfg, state.player_name)
             or (tr("char_switch_pending") if state.awaiting_character else tr("waiting_log"))
         )
 
-        char_names = state.character_names()
-        self.char_combo.blockSignals(True)
-        cur_items = [self.char_combo.itemText(i) for i in range(self.char_combo.count())]
-        if cur_items != char_names:
-            self.char_combo.clear()
-            self.char_combo.addItems(char_names)
-        if state.player_name and state.player_name in char_names:
-            self.char_combo.setCurrentText(state.player_name)
-        self.char_combo.setVisible(len(char_names) > 1)
-        self.char_combo.blockSignals(False)
+        char_entries = build_character_entries(state)
+        self.char_picker.set_characters(
+            char_entries,
+            state.player_name or "",
+            player_label(self.main.cfg, state.player_name) or tr("adventurer"),
+        )
 
         in_placement = bool(
             state.in_fight and state.current_fight and state.current_fight.placement_phase
@@ -9935,8 +9963,8 @@ class _HeroShowcaseCard(QFrame):
         sep = '<span style="color:#4f646d;"> · </span>'
         k_sign = "+" if ses.kamas >= 0 else ""
         pj_badge = (
-            f'{sep}<span style="color:#8cd3de;">{html.escape(tr_chars_count(len(char_names)))}</span>'
-            if len(char_names) > 1
+            f'{sep}<span style="color:#8cd3de;">{html.escape(tr_chars_count(len(char_entries)))}</span>'
+            if len(char_entries) > 1
             else ""
         )
         self.hero_kpi_lbl.setText(
@@ -11398,7 +11426,7 @@ class OverlayWindow(WakfuWindow):
                 wavs = sorted(ev_dir.glob("*.wav"))
                 if wavs:
                     wav = wavs[0]
-        actor = self.state.player_name or tr("adventurer")
+        actor = player_label(self.cfg, self.state.player_name) or tr("adventurer")
         from narrator import _TEMPLATES_I18N
 
         cur_lang = get_language()
@@ -11464,6 +11492,7 @@ class OverlayWindow(WakfuWindow):
             hold_in_combat=bool(self.cfg.get("pills_hold_in_combat", True)),
             only_when_wakfu_focused=bool(self.cfg.get("pills_only_when_wakfu_focused", False)),
             ranking_only_self=bool(self.cfg.get("pills_ranking_only_self", False)),
+            hide_player_name=bool(self.cfg.get("hide_player_name", False)),
             on_vip_event=self._on_pill_vip_event,
         )
 
@@ -11551,6 +11580,13 @@ class OverlayWindow(WakfuWindow):
         """Filter the States & Party tactical panel to show only the local player."""
         self.cfg["states_only_self"] = bool(enabled)
         self._sync_universal_only_self_flag()
+        save_config(self.cfg_path, self.cfg)
+        self._rendered_version = -1
+        self._refresh_ui()
+
+    def set_hide_player_name(self, enabled: bool) -> None:
+        """Mask the local character name across the UI, rankings, narrator and exports."""
+        self.cfg["hide_player_name"] = bool(enabled)
         save_config(self.cfg_path, self.cfg)
         self._rendered_version = -1
         self._refresh_ui()
@@ -11890,7 +11926,7 @@ class OverlayWindow(WakfuWindow):
         dkey = str(self.cfg.get("hub_dofus", "emeraude"))
         card_pm = render_fight_card_png(
             target,
-            self.state.player_name or tr("adventurer"),
+            player_label(self.cfg, self.state.player_name) or tr("adventurer"),
             self.state.player_breed,
             eff_sex,
             custom_img,
@@ -12389,6 +12425,7 @@ class OverlayWindow(WakfuWindow):
             dungeon_active=bool(self.stopwatch.running and self.stopwatch.manual_started),
             only_self=bool(self.cfg.get("narrator_only_self", False)),
             local_name=str(self.state.player_name or ""),
+            display_name=player_label(self.cfg, self.state.player_name),
         )
         for beat in beats:
             self._deliver_narration_beat(beat)
@@ -12471,7 +12508,7 @@ class OverlayWindow(WakfuWindow):
             and self.state.current_fight.placement_phase
         )
         self._update_header_status(self.state.in_fight, placement=in_placement)
-        hdr_name = self.state.player_name or (
+        hdr_name = player_label(self.cfg, self.state.player_name) or (
             tr("char_switch_pending") if self.state.awaiting_character else tr("waiting_log")
         )
         self.header_title_lbl.setText(hdr_name)
@@ -12509,7 +12546,10 @@ class OverlayWindow(WakfuWindow):
             self.mini_banner.update_state(self.state, now_wall)
 
             glb = self.state.global_session_summary(now_wall)
-            self.combat_detail.update_fight(fight, self.state.session, rebuild_lists, now_wall)
+            self.combat_detail.update_fight(
+                fight, self.state.session, rebuild_lists, now_wall,
+                hide_name=bool(self.cfg.get("hide_player_name")),
+            )
             self.session_view.update_session(
                 self.state.session, rebuild_lists, now_wall, fight_history=self.state.fight_history
             )
@@ -12529,6 +12569,7 @@ class OverlayWindow(WakfuWindow):
                 history=self.state.fight_history,
                 local_name=str(self.state.player_name or ""),
                 only_self=bool(self.cfg.get("states_only_self", False)),
+                hide_name=bool(self.cfg.get("hide_player_name")),
             )
             self.splits_view.update_splits(
                 self.state,
@@ -12538,7 +12579,10 @@ class OverlayWindow(WakfuWindow):
                 last_pb_fight_num=self._last_pb_fight_num,
                 rebuild=rebuild_lists,
             )
-            self.history_view.update_history(self.state, rebuild_lists, now_wall)
+            self.history_view.update_history(
+                self.state, rebuild_lists, now_wall,
+                hide_name=bool(self.cfg.get("hide_player_name")),
+            )
             self.states_view.update_states(self.state, self.cfg, fight, force=rebuild_lists)
 
             # Update dock module card titles & compact previews

@@ -2150,6 +2150,7 @@ class PillHudWindow(QWidget):
         hold_in_combat: bool = True,
         only_when_wakfu_focused: bool = False,
         ranking_only_self: bool = False,
+        hide_player_name: bool = False,
         on_vip_event: Callable[[], None] | None = None,
     ) -> None:
         """Update floating readable cards with grouped loot (14s), turn-paced hold/flush, and focus guard."""
@@ -2190,6 +2191,22 @@ class PillHudWindow(QWidget):
                 for bk in ("best_heal", "best_armor"):
                     v = ranking_snap.get(bk) or (0, "", False)
                     ranking_snap[bk] = v if str(v[1]).strip() == me else (0, "", False)
+        if hide_player_name and state.player_name and ranking_snap:
+            me = str(state.player_name).strip()
+            masked = tr("adventurer")
+            ranking_snap = dict(ranking_snap)
+            ranking_snap["top_damage"] = [
+                (masked if str(row[0]).strip() == me else row[0],) + tuple(row[1:])
+                for row in (ranking_snap.get("top_damage") or [])
+            ]
+            for bk in ("best_crit", "best_hit"):
+                v = ranking_snap.get(bk) or (0, "", "", False)
+                if str(v[1]).strip() == me:
+                    ranking_snap[bk] = (v[0], masked) + tuple(v[2:])
+            for bk in ("best_heal", "best_armor"):
+                v = ranking_snap.get(bk) or (0, "", False)
+                if str(v[1]).strip() == me:
+                    ranking_snap[bk] = (v[0], masked) + tuple(v[2:])
         ranking_has_data = bool(
             ranking_snap
             and (

@@ -28,6 +28,7 @@ from PyQt5.QtCore import (
     QPointF,
     QRect,
     QRectF,
+    QSize,
     Qt,
     QThread,
     QTimer,
@@ -2792,6 +2793,288 @@ def snap_widget_position(
     out_x = best_x if abs(best_x - px) <= threshold else px
     out_y = best_y if abs(best_y - py) <= threshold else py
     return QPoint(out_x, out_y)
+
+
+def player_label(cfg: dict[str, Any], name: str | None) -> str:
+    """Display label for the local character, honoring the hide-name privacy option."""
+    if name and cfg.get("hide_player_name"):
+        return tr("adventurer")
+    return name or ""
+
+
+def privacy_name(cfg: dict[str, Any], name: str, is_self: bool) -> str:
+    """Mask `name` when it belongs to the local player and hide-name is enabled."""
+    if is_self and cfg.get("hide_player_name"):
+        return tr("adventurer")
+    return name
+
+
+def build_character_entries(state: WakfuState) -> list[dict[str, Any]]:
+    """Build picker rows for every character profile seen this session."""
+    entries: list[dict[str, Any]] = []
+    for name in state.character_names():
+        prof = state.characters.get(name)
+        breed_id = prof.breed_id if prof is not None else None
+        sex = int(getattr(prof, "sex", 0) or 0)
+        sub_parts = [breed_name(breed_id) if breed_id is not None else "", "♀" if sex else "♂"]
+        fights = int(getattr(getattr(prof, "session", None), "fights", 0) or 0)
+        if fights > 0:
+            sub_parts.append(f"{fights} {tr('combats_word')}")
+        entries.append(
+            {
+                "name": name,
+                "breed_id": breed_id,
+                "sex": sex,
+                "sub": " · ".join(p for p in sub_parts if p),
+            }
+        )
+    return entries
+
+
+class _CharacterPickerRow(QFrame):
+    """Single selectable row inside the character picker popup."""
+
+    def __init__(
+        self,
+        entry: dict[str, Any],
+        active: bool,
+        accent: str,
+        on_pick: Callable[[str], None],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("charPickRow")
+        self.setCursor(Qt.PointingHandCursor)
+        self._on_pick = on_pick
+        self._name = str(entry.get("name") or "")
+        self._hover = False
+        self._active = bool(active)
+        self._accent = accent
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(8, 5, 10, 5)
+        lay.setSpacing(9)
+
+        icon = QLabel()
+        icon.setFixedSize(24, 24)
+        icon.setStyleSheet("background: transparent; border: none;")
+        pm = load_breed_icon(entry.get("breed_id"), tint=accent)
+        if pm is not None:
+            icon.setPixmap(
+                pil_to_qpixmap(pm).scaled(
+                    24, 24, Qt.KeepAspectRatio, Qt.SmoothTransformation
+                )
+            )
+        lay.addWidget(icon)
+
+        col = QVBoxLayout()
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(1)
+        nm = QLabel(self._name)
+        nm.setStyleSheet(
+            "color: #f4ead2; font-size: 11px; font-weight: bold; "
+            "background: transparent; border: none;"
+        )
+        sub = QLabel(str(entry.get("sub") or ""))
+        sub.setStyleSheet(
+            "color: #9aa7b0; font-size: 9px; background: transparent; border: none;"
+        )
+        col.addWidget(nm)
+        col.addWidget(sub)
+        lay.addLayout(col, 1)
+        self._apply_style()
+
+    def _apply_style(self) -> None:
+        if self._active:
+            bg, border = "rgba(104, 86, 48, 215)", self._accent
+        elif self._hover:
+            bg, border = "rgba(70, 60, 44, 180)", "transparent"
+        else:
+            bg, border = "transparent", "transparent"
+        self.setStyleSheet(
+            "#charPickRow { background: %s; border: none; border-left: 3px solid %s; "
+            "border-radius: 4px; }" % (bg, border)
+        )
+
+    def enterEvent(self, event) -> None:
+        self._hover = True
+        self._apply_style()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hover = False
+        self._apply_style()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._on_pick(self._name)
+        super().mousePressEvent(event)
+
+
+class _CharacterPickerPopup(QFrame):
+    """Frameless card-style popup listing session characters with breed icons."""
+
+    def __init__(
+        self,
+        entries: list[dict[str, Any]],
+        active_name: str,
+        on_pick: Callable[[str], None],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint)
+        self.setObjectName("charPickerPopup")
+        self.setStyleSheet(
+            "QFrame#charPickerPopup { background: #14181f; border: 1px solid #6f644d; "
+            "border-radius: 8px; }"
+        )
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(3)
+
+        title = QLabel(f"{tr('char_picker_title')} · {len(entries)}")
+        title.setStyleSheet(
+            "color: #e8d189; font-size: 9px; font-weight: bold; letter-spacing: 1px; "
+            "background: transparent; border: none; padding: 0 4px 4px 4px;"
+        )
+        lay.addWidget(title)
+
+        accent = "#e8d189"
+        rows: list[QWidget] = []
+        for e in entries:
+            nm = str(e.get("name") or "")
+            rows.append(
+                _CharacterPickerRow(
+                    e,
+                    active=(nm == active_name),
+                    accent=accent,
+                    on_pick=lambda n=nm: on_pick(n),
+                    parent=self,
+                )
+            )
+        if len(rows) > 8:
+            scroll = QScrollArea()
+            scroll.setWidgetResizable(True)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            scroll.setStyleSheet(_SCROLLBAR_QSS)
+            scroll.setFixedHeight(300)
+            inner = QWidget()
+            il = QVBoxLayout(inner)
+            il.setContentsMargins(0, 0, 0, 0)
+            il.setSpacing(3)
+            for r in rows:
+                il.addWidget(r)
+            il.addStretch()
+            scroll.setWidget(inner)
+            lay.addWidget(scroll)
+        else:
+            for r in rows:
+                lay.addWidget(r)
+
+    def show_below(self, anchor: QWidget) -> None:
+        """Position the popup under `anchor`, flipping/clamping to the anchor's screen."""
+        self.ensurePolished()
+        self.adjustSize()
+        pos = anchor.mapToGlobal(QPoint(0, anchor.height() + 5))
+        screen = QApplication.screenAt(anchor.mapToGlobal(anchor.rect().center()))
+        if screen is None:
+            screen = QApplication.primaryScreen()
+        if screen is not None:
+            geo = screen.availableGeometry()
+            if pos.x() + self.width() > geo.right():
+                pos.setX(
+                    max(
+                        geo.left() + 4,
+                        anchor.mapToGlobal(QPoint(0, 0)).x() - self.width() + anchor.width(),
+                    )
+                )
+            if pos.y() + self.height() > geo.bottom():
+                pos.setY(
+                    max(
+                        geo.top() + 4,
+                        anchor.mapToGlobal(QPoint(0, 0)).y() - self.height() - 5,
+                    )
+                )
+            pos.setX(max(geo.left() + 4, min(pos.x(), geo.right() - self.width() - 4)))
+            pos.setY(max(geo.top() + 4, min(pos.y(), geo.bottom() - self.height() - 4)))
+        self.move(pos)
+        self.show()
+        self.raise_()
+
+
+class CharacterPickerButton(QPushButton):
+    """Wakfu-styled character switcher button opening the card-style picker popup."""
+
+    char_selected = pyqtSignal(str)
+
+    def __init__(self, accent: str = "#e8d189", parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._accent = accent
+        self._entries: list[dict[str, Any]] = []
+        self._active_name = ""
+        self._popup: _CharacterPickerPopup | None = None
+        self.setCursor(Qt.PointingHandCursor)
+        self._apply_style()
+        self.clicked.connect(self._open_picker)
+
+    def _apply_style(self) -> None:
+        self.setStyleSheet(
+            "QPushButton { background: rgba(20, 24, 31, 225); color: #f4ead2; "
+            f"border: 1px solid {self._accent}; border-radius: 4px; "
+            "padding: 2px 10px 2px 8px; font-size: 10px; font-weight: bold; }"
+            "QPushButton:hover { border-color: #fae492; background: rgba(52, 44, 30, 235); }"
+        )
+
+    def count(self) -> int:
+        """Number of character entries (compat with the old QComboBox selector API)."""
+        return len(self._entries)
+
+    def set_characters(
+        self,
+        entries: list[dict[str, Any]],
+        active_name: str,
+        label: str,
+    ) -> None:
+        """Refresh entries/active character; button shows only when 2+ characters exist."""
+        self._entries = list(entries)
+        self._active_name = active_name
+        self.setText(f"{label}  ▾")
+        active = next((e for e in self._entries if e.get("name") == active_name), None)
+        pm = load_breed_icon(active.get("breed_id") if active else None, tint=self._accent)
+        if pm is not None:
+            self.setIcon(QIcon(pil_to_qpixmap(pm)))
+            self.setIconSize(QSize(16, 16))
+        else:
+            self.setIcon(QIcon())
+        self.setVisible(len(self._entries) > 1)
+
+    def _open_picker(self) -> None:
+        if len(self._entries) < 2:
+            return
+        if self._popup is not None:
+            self._popup.close()
+            self._popup.deleteLater()
+            self._popup = None
+
+        def _pick(n: str) -> None:
+            self._close_popup()
+            if n != self._active_name:
+                self.char_selected.emit(n)
+
+        self._popup = _CharacterPickerPopup(
+            self._entries, self._active_name, _pick, parent=self
+        )
+        self._popup.show_below(self)
+
+    def _close_popup(self) -> None:
+        if self._popup is not None:
+            self._popup.close()
+            self._popup.deleteLater()
+            self._popup = None
+
+    def hideEvent(self, event) -> None:
+        self._close_popup()
+        super().hideEvent(event)
 
 
 class _WakfuHeaderBar(QFrame):
