@@ -23,6 +23,7 @@ from PyQt5.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSpinBox,
     QSplitter,
@@ -453,6 +454,149 @@ class _DollBackdropWidget(QWidget):
             p.drawPixmap(cx, cy, scaled)
 
 
+_STAT_CARD_COLORS: dict[str, str] = {
+    "ap": "#ff8a7a", "wp": "#ffb36b", "mp": "#7ab8ff", "hp": "#7ee08f",
+    "range": "#d8c9a3", "crit_pct": "#ffd166", "block": "#9ad0c2",
+    "elem_mastery": "#e8d189", "dist_mastery": "#c9a2ff", "melee_mastery": "#ff9d76",
+    "crit_mastery": "#ffd166", "rear_mastery": "#b8e0ff", "berserk_mastery": "#ff7d6e",
+    "heal_mastery": "#8fe3b0", "crit_res": "#ffd166", "rear_res": "#b8e0ff",
+    "dodge": "#8fd0ff", "lock": "#c9b8ff", "init": "#e8d189",
+    "willpower": "#b8a8d8", "wisdom": "#a8c8e0",
+    "armor_given": "#9ad0c2", "armor_received": "#7ee0d0",
+    "elem_res": "#7ad0ff",
+    "fire_res": "#ff9d6e", "water_res": "#6ec8ff", "earth_res": "#c8a86e", "air_res": "#b8f0d0",
+}
+_STAT_CARD_ORDER: tuple[str, ...] = (
+    "ap", "wp", "mp", "hp", "range", "crit_pct", "block",
+    "elem_mastery", "dist_mastery", "melee_mastery", "crit_mastery",
+    "rear_mastery", "berserk_mastery", "heal_mastery",
+    "elem_res", "fire_res", "water_res", "earth_res", "air_res",
+    "crit_res", "rear_res", "dodge", "lock", "init", "willpower", "wisdom",
+    "armor_given", "armor_received",
+)
+
+
+def _item_stat_entries(item: dict[str, Any]) -> list[tuple[str, str, str]]:
+    """Return (label, value_text, color) triples for a picker card, stat-order preserved."""
+    s = item.get("s") or {}
+    entries: list[tuple[str, str, str]] = []
+    seen: set[str] = set()
+    for k in _STAT_CARD_ORDER:
+        val = int(s.get(k, 0))
+        if val != 0:
+            seen.add(k)
+            entries.append((_stat_short_label(k), f"{'+' if val > 0 else ''}{val}", _STAT_CARD_COLORS.get(k, "#cfd6e4")))
+    if item.get("re"):
+        val, _n = item["re"]
+        entries.append((_stat_short_label("elem_mastery"), f"+{val}", _STAT_CARD_COLORS["elem_mastery"]))
+    if item.get("rr"):
+        val, _n = item["rr"]
+        entries.append((_stat_short_label("elem_res"), f"+{val}", _STAT_CARD_COLORS["elem_res"]))
+    for k, val in s.items():
+        if k not in seen and int(val) != 0:
+            entries.append((_stat_short_label(k), f"{'+' if int(val) > 0 else ''}{int(val)}", _STAT_CARD_COLORS.get(k, "#cfd6e4")))
+    return entries
+
+
+class _ItemCard(QFrame):
+    """Compact item card for the picker: rarity-framed icon, name/meta and color-coded stat chips."""
+
+    def __init__(
+        self,
+        item: dict[str, Any],
+        catalog: BuilderCatalog,
+        lang: str,
+        on_select: Callable[["_ItemCard"], None] | None = None,
+        on_activate: Callable[[], None] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.item_id = int(item["id"])
+        self._on_select = on_select
+        self._on_activate = on_activate
+        self._selected = False
+        rar_lbl, rar_col = _rarity_info(int(item["rar"]))
+        nm = catalog.item_name(item, lang)
+        lvl = int(item.get("lvl", 0))
+        tag_2h = " · 2M" if catalog.is_two_handed(item) else ""
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(8, 6, 10, 6)
+        lay.setSpacing(10)
+
+        icon_box = QFrame()
+        icon_box.setFixedSize(46, 46)
+        icon_box.setStyleSheet(
+            f"QFrame {{ background: #0e1118; border: 1px solid {rar_col}; border-radius: 6px; }}"
+        )
+        il = QVBoxLayout(icon_box)
+        il.setContentsMargins(0, 0, 0, 0)
+        il.setAlignment(Qt.AlignCenter)
+        ic = QLabel()
+        ic.setAlignment(Qt.AlignCenter)
+        pm = load_item_qpixmap_by_gfx(int(item.get("gfx", 0)), 38)
+        if pm is not None and not pm.isNull():
+            ic.setPixmap(pm)
+        il.addWidget(ic)
+        lay.addWidget(icon_box, 0, Qt.AlignVCenter)
+
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(3)
+        name_lbl = QLabel(nm)
+        name_lbl.setStyleSheet(f"color: {rar_col}; font-size: 12px; font-weight: bold; background: transparent; border: none;")
+        right.addWidget(name_lbl)
+        meta_lbl = QLabel(f"Nv. {lvl} · {rar_lbl}{tag_2h}")
+        meta_lbl.setStyleSheet("color: #9ba4b0; font-size: 9.5px; background: transparent; border: none;")
+        right.addWidget(meta_lbl)
+
+        stats = _item_stat_entries(item)
+        if stats:
+            chips = QHBoxLayout()
+            chips.setContentsMargins(0, 0, 0, 0)
+            chips.setSpacing(10)
+            for lbl, val, col in stats[:10]:
+                cl = QLabel(f'<span style="color:{col};font-weight:bold;">{html.escape(val)}</span> <span style="color:#8d97a5;font-size:9px;">{html.escape(lbl)}</span>')
+                cl.setTextFormat(Qt.RichText)
+                cl.setStyleSheet("background: transparent; border: none;")
+                chips.addWidget(cl)
+            chips.addStretch(1)
+            right.addLayout(chips)
+        else:
+            empty = QLabel("—")
+            empty.setStyleSheet("color: #5c6470; font-size: 10px; background: transparent; border: none;")
+            right.addWidget(empty)
+        lay.addLayout(right, 1)
+        self._apply_style()
+
+    def _apply_style(self) -> None:
+        if self._selected:
+            self.setStyleSheet(
+                "QFrame { background: rgba(98, 86, 56, 90); border: 1px solid #e8d189; border-left: 3px solid #e8d189; border-radius: 5px; }"
+                "QLabel { background: transparent; border: none; }"
+            )
+        else:
+            self.setStyleSheet(
+                "QFrame { background: #141820; border: 1px solid #2c333f; border-radius: 5px; }"
+                "QFrame:hover { background: #1a2029; border-color: #4c4435; }"
+                "QLabel { background: transparent; border: none; }"
+            )
+
+    def set_selected(self, sel: bool) -> None:
+        self._selected = bool(sel)
+        self._apply_style()
+
+    def mousePressEvent(self, event) -> None:
+        super().mousePressEvent(event)
+        if self._on_select is not None:
+            self._on_select(self)
+
+    def mouseDoubleClickEvent(self, event) -> None:
+        super().mouseDoubleClickEvent(event)
+        if self._on_activate is not None:
+            self._on_activate()
+
+
 class _ItemPickerDialog(WakfuDialog):
     """Fast Wakfu-styled item picker modal filtered by slot, level, rarity, and desired stat."""
 
@@ -524,10 +668,26 @@ class _ItemPickerDialog(WakfuDialog):
         self.count_lbl.setStyleSheet("color: #9ba4b0; font-size: 10px;")
         lay.addWidget(self.count_lbl)
 
-        self.list_w = QListWidget()
-        self.list_w.setIconSize(QSize(32, 32))
-        self.list_w.itemDoubleClicked.connect(self._on_equip_clicked)
-        lay.addWidget(self.list_w, 1)
+        self._cards: list[_ItemCard] = []
+        self._sel_card: _ItemCard | None = None
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            "QScrollBar:vertical { background: #11151b; width: 8px; border-radius: 4px; }"
+            "QScrollBar::handle:vertical { background: #3c4350; border-radius: 4px; min-height: 24px; }"
+            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
+        )
+        self._cards_host = QWidget()
+        self._cards_lay = QVBoxLayout(self._cards_host)
+        self._cards_lay.setContentsMargins(2, 2, 4, 2)
+        self._cards_lay.setSpacing(5)
+        self._cards_lay.addStretch(1)
+        scroll.setWidget(self._cards_host)
+        lay.addWidget(scroll, 1)
 
         btn_row = QHBoxLayout()
         if current_item_id:
@@ -568,21 +728,27 @@ class _ItemPickerDialog(WakfuDialog):
             limit=120,
         )
         self.count_lbl.setText(tr("bld_picker_results", n=len(items)))
-        self.list_w.clear()
+        while self._cards_lay.count() > 1:
+            it = self._cards_lay.takeAt(0)
+            wdg = it.widget()
+            if wdg is not None:
+                wdg.deleteLater()
+        self._cards = []
+        self._sel_card = None
         for it in items:
-            nm = self._catalog.item_name(it, self._lang)
-            rar_lbl, rar_col = _rarity_info(int(it["rar"]))
-            stats_s = format_item_stats_line(it, max_parts=9)
-            tag_2h = " · 2M" if self._catalog.is_two_handed(it) else ""
-            li = QListWidgetItem(f"{nm}  (Nv. {it['lvl']} · {rar_lbl}{tag_2h})\n{stats_s}")
-            li.setData(Qt.UserRole, int(it["id"]))
-            li.setForeground(QColor(rar_col))
-            pm = load_item_qpixmap_by_gfx(int(it.get("gfx", 0)), 32)
-            if pm is not None and not pm.isNull():
-                li.setIcon(QIcon(pm))
-            self.list_w.addItem(li)
-        if self.list_w.count() > 0:
-            self.list_w.setCurrentRow(0)
+            card = _ItemCard(
+                it, self._catalog, self._lang,
+                on_select=self._select_card, on_activate=self._on_equip_clicked,
+            )
+            self._cards_lay.insertWidget(self._cards_lay.count() - 1, card)
+            self._cards.append(card)
+        if self._cards:
+            self._select_card(self._cards[0])
+
+    def _select_card(self, card: _ItemCard) -> None:
+        for c in self._cards:
+            c.set_selected(c is card)
+        self._sel_card = card
 
     def _on_unequip_clicked(self) -> None:
         self.selected_item_id = None
@@ -594,10 +760,9 @@ class _ItemPickerDialog(WakfuDialog):
         self.accept()
 
     def _on_equip_clicked(self, _item: Any = None) -> None:
-        cur = self.list_w.currentItem()
-        if cur is None:
+        if self._sel_card is None:
             return
-        self.selected_item_id = int(cur.data(Qt.UserRole))
+        self.selected_item_id = self._sel_card.item_id
         self.cleared = False
         self.accept()
 
