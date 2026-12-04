@@ -285,6 +285,7 @@ from dialogs import (
     LanguagePickerDialog,
     DofusPickerDialog,
     CloseChoiceDialog,
+    UpdateAvailableDialog,
 )
 
 class WakfuWindow(QWidget):
@@ -10833,6 +10834,14 @@ class OverlayWindow(WakfuWindow):
         self._tray_icon: QSystemTrayIcon | None = None
         self._tray_menu: QMenu | None = None
         self._update_worker: QThread | None = None
+        if "unittest" not in sys.modules:
+            QTimer.singleShot(
+                4000,
+                lambda: (
+                    not self._quitting_app
+                    and self.check_for_updates(self.dashboard_window or self, silent=True)
+                ),
+            )
         self._apply_app_icon()
         self._setup_tray_icon()
         self._refresh_ui()
@@ -12832,22 +12841,34 @@ class OverlayWindow(WakfuWindow):
             tone="ok",
         )
 
-    def check_for_updates(self, parent: QWidget | None = None) -> None:
-        """Manually query GitHub Releases (only on user click; zero background network calls)."""
+    def check_for_updates(self, parent: QWidget | None = None, silent: bool = False) -> None:
+        """Query GitHub Releases; when silent=True, only notifies if a newer version is available."""
         if self._update_worker is not None and self._update_worker.isRunning():
             return
         host = parent or self
         worker = _UpdateCheckWorker(self)
 
         def _on_done(status: str, info: str, url: str) -> None:
+            if self._quitting_app:
+                return
             if status == "update":
-                _notify(
-                    host,
-                    tr("update_title"),
-                    tr("update_available", latest=info, current=APP_VERSION),
-                    tone="ok",
+                from ui_common import apply_windows_self_update
+
+                def _apply_and_restart(new_exe: Path) -> None:
+                    if apply_windows_self_update(new_exe, Path(sys.executable)):
+                        self.quit_app()
+
+                dlg = UpdateAvailableDialog(
+                    latest_tag=info,
+                    current_version=APP_VERSION,
+                    html_url=url,
+                    asset_url=getattr(worker, "asset_url", ""),
+                    on_ready_to_restart=_apply_and_restart,
+                    parent=host,
                 )
-                open_external_url(url)
+                dlg.exec_()
+            elif silent:
+                return
             elif status == "ok":
                 _notify(
                     host,

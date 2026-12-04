@@ -897,4 +897,149 @@ class CloseChoiceDialog(WakfuDialog):
         self.accept()
 
 
+class UpdateAvailableDialog(WakfuDialog):
+    """Styled 1-click auto-updater dialog with live download progress bar."""
+
+    def __init__(
+        self,
+        latest_tag: str,
+        current_version: str,
+        html_url: str,
+        asset_url: str,
+        on_ready_to_restart: Callable[[Path], None] | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(
+            parent,
+            title=tr("update_title"),
+            icon_name="collect",
+            on_top=True,
+            resizable=False,
+        )
+        self._html_url = html_url
+        self._asset_url = asset_url
+        self._on_ready = on_ready_to_restart
+        self._dl_worker: Any = None
+        self.setFixedWidth(430)
+
+        box = QFrame()
+        box.setStyleSheet(
+            "QFrame { background: rgba(24, 32, 46, 220); border: 1px solid #594b2e; "
+            "border-left: 3px solid #f6dc7e; border-radius: 6px; }"
+        )
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(12, 10, 12, 10)
+        bl.setSpacing(6)
+
+        msg = QLabel(tr("update_available", latest=latest_tag, current=current_version))
+        msg.setWordWrap(True)
+        msg.setStyleSheet(
+            "color: #fbf2d6; font-size: 11px; font-weight: bold; background: transparent; border: none;"
+        )
+        bl.addWidget(msg)
+
+        self._status_lbl = QLabel("")
+        self._status_lbl.setWordWrap(True)
+        self._status_lbl.setStyleSheet(
+            "color: #9be8ef; font-size: 10px; background: transparent; border: none;"
+        )
+        self._status_lbl.hide()
+        bl.addWidget(self._status_lbl)
+
+        self._prog = QProgressBar()
+        self._prog.setRange(0, 100)
+        self._prog.setValue(0)
+        self._prog.setFixedHeight(10)
+        self._prog.setTextVisible(False)
+        self._prog.setStyleSheet(
+            "QProgressBar { background: #141923; border: 1px solid #485264; border-radius: 4px; }"
+            "QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+            "stop:0 #3fd2e2, stop:1 #f6dc7e); border-radius: 3px; }"
+        )
+        self._prog.hide()
+        bl.addWidget(self._prog)
+        self.body_layout.addWidget(box)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(7)
+
+        self.update_btn = QPushButton(tr("update_btn_now"))
+        self.update_btn.setFixedHeight(32)
+        self.update_btn.setCursor(Qt.PointingHandCursor)
+        self.update_btn.setStyleSheet(
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+            "stop:0 rgba(128, 108, 60, 245), stop:1 rgba(78, 64, 34, 248)); "
+            "color: #fff8e2; border: 1px solid #f6dc7e; border-radius: 5px; "
+            "padding: 4px 12px; font-size: 10.5px; font-weight: bold; }"
+            "QPushButton:hover { background: rgba(154, 130, 72, 252); }"
+            "QPushButton:disabled { background: #262b36; color: #7e8796; border-color: #3c4454; }"
+        )
+        self.update_btn.clicked.connect(self._start_update)
+        btn_row.addWidget(self.update_btn, 1)
+
+        self.github_btn = QPushButton(tr("update_btn_github"))
+        self.github_btn.setFixedHeight(32)
+        self.github_btn.setCursor(Qt.PointingHandCursor)
+        self.github_btn.setStyleSheet(
+            "QPushButton { background: #1c222e; color: #cfd6e0; border: 1px solid #485264; "
+            "border-radius: 5px; padding: 4px 10px; font-size: 10px; font-weight: bold; }"
+            "QPushButton:hover { border-color: #f6dc7e; color: #ffffff; }"
+        )
+        self.github_btn.clicked.connect(self._open_github)
+        btn_row.addWidget(self.github_btn)
+
+        self.later_btn = QPushButton(tr("update_btn_later"))
+        self.later_btn.setFixedHeight(32)
+        self.later_btn.setCursor(Qt.PointingHandCursor)
+        self.later_btn.setStyleSheet(self.github_btn.styleSheet())
+        self.later_btn.clicked.connect(self.reject)
+        btn_row.addWidget(self.later_btn)
+
+        self.body_layout.addLayout(btn_row)
+
+    def _open_github(self) -> None:
+        from ui_common import open_external_url
+
+        open_external_url(self._html_url)
+        self.accept()
+
+    def _start_update(self) -> None:
+        if not getattr(sys, "frozen", False) or not self._asset_url or sys.platform != "win32":
+            self._open_github()
+            return
+        from ui_common import _UpdateDownloadWorker
+
+        self.update_btn.setEnabled(False)
+        self.github_btn.setEnabled(False)
+        self.later_btn.setEnabled(False)
+        self._status_lbl.setText(tr("update_downloading", pct=0))
+        self._status_lbl.show()
+        self._prog.setValue(0)
+        self._prog.show()
+
+        dest = Path(sys.executable).with_suffix(".exe.new")
+        w = _UpdateDownloadWorker(self._asset_url, dest, self)
+        w.progress.connect(self._on_progress)
+        w.finished_download.connect(self._on_finished)
+        self._dl_worker = w
+        w.start()
+
+    def _on_progress(self, pct: int) -> None:
+        self._prog.setValue(int(pct))
+        self._status_lbl.setText(tr("update_downloading", pct=int(pct)))
+
+    def _on_finished(self, ok: bool, payload: str) -> None:
+        if not ok:
+            self._status_lbl.setText(tr("update_download_err", err=payload))
+            self.update_btn.setEnabled(True)
+            self.github_btn.setEnabled(True)
+            self.later_btn.setEnabled(True)
+            return
+        self._status_lbl.setText(tr("update_applying"))
+        if self._on_ready is not None:
+            self._on_ready(Path(payload))
+        self.accept()
+
+
+
 

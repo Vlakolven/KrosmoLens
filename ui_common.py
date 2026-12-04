@@ -187,9 +187,13 @@ def _parse_semver(tag: str) -> tuple[int, ...]:
 
 
 class _UpdateCheckWorker(QThread):
-    """Manual-only background worker that queries GitHub Releases API when clicked."""
+    """Background worker that queries GitHub Releases API for the latest version & .exe asset."""
 
     finished_check = pyqtSignal(str, str, str)  # status ("ok"|"update"|"err"), latest_tag, url
+
+    def __init__(self, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self.asset_url: str = ""
 
     def run(self) -> None:
         try:
@@ -201,12 +205,105 @@ class _UpdateCheckWorker(QThread):
                 data = json.loads(resp.read().decode("utf-8", errors="ignore"))
             tag = str(data.get("tag_name") or "").strip()
             html_url = str(data.get("html_url") or GITHUB_RELEASES_PAGE_URL).strip()
+            asset_url = ""
+            for asset in data.get("assets") or []:
+                nm = str(asset.get("name") or "").lower()
+                dl = str(asset.get("browser_download_url") or "").strip()
+                if nm.endswith(".exe") and dl:
+                    asset_url = dl
+                    break
+            self.asset_url = asset_url
             if tag and _parse_semver(tag) > _parse_semver(APP_VERSION):
                 self.finished_check.emit("update", tag, html_url)
             else:
                 self.finished_check.emit("ok", tag or APP_VERSION, html_url)
         except Exception as exc:
             self.finished_check.emit("err", str(exc)[:120], GITHUB_RELEASES_PAGE_URL)
+
+
+class _UpdateDownloadWorker(QThread):
+    """Downloads a release .exe asset to a sibling .new file with progress and PE validation."""
+
+    progress = pyqtSignal(int)
+    finished_download = pyqtSignal(bool, str)  # ok, path_or_error
+
+    def __init__(self, url: str, dest_path: Path, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._url = str(url or "").strip()
+        self._dest = Path(dest_path)
+
+    def run(self) -> None:
+        try:
+            req = urllib.request.Request(
+                self._url,
+                headers={"User-Agent": f"KrosmoLens/{APP_VERSION}", "Accept": "application/octet-stream"},
+            )
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                total = int(resp.headers.get("Content-Length") or 0)
+                downloaded = 0
+                first_chunk = b""
+                with open(self._dest, "wb") as fh:
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        if not first_chunk:
+                            first_chunk = chunk[:2]
+                        fh.write(chunk)
+                        downloaded += len(chunk)
+                        if total > 0:
+                            self.progress.emit(min(99, int(downloaded * 100 / total)))
+            if first_chunk != b"MZ" or downloaded < 100_000:
+                try:
+                    self._dest.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                self.finished_download.emit(False, "Invalid executable downloaded")
+                return
+            self.progress.emit(100)
+            self.finished_download.emit(True, str(self._dest))
+        except Exception as exc:
+            try:
+                self._dest.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self.finished_download.emit(False, str(exc)[:140])
+
+
+def apply_windows_self_update(new_exe: Path, current_exe: Path) -> bool:
+    """Spawn a hidden helper script that waits for exit, swaps current_exe with new_exe, and relaunches."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import subprocess
+        import tempfile
+
+        pid = os.getpid()
+        bat = Path(tempfile.gettempdir()) / f"krosmolens_update_{pid}.bat"
+        cur_s = str(current_exe.resolve())
+        new_s = str(new_exe.resolve())
+        work_s = str(current_exe.resolve().parent)
+        script = (
+            "@echo off\r\n"
+            f":wait\r\n"
+            f"tasklist /FI \"PID eq {pid}\" 2>NUL | find \"{pid}\" >NUL\r\n"
+            f"if not errorlevel 1 (\r\n"
+            f"  timeout /t 1 /nobreak >NUL\r\n"
+            f"  goto wait\r\n"
+            f")\r\n"
+            f"move /Y \"{new_s}\" \"{cur_s}\" >NUL\r\n"
+            f"start \"\" /D \"{work_s}\" \"{cur_s}\"\r\n"
+            f"del \"%~f0\"\r\n"
+        )
+        bat.write_text(script, encoding="utf-8")
+        subprocess.Popen(
+            ["cmd.exe", "/c", str(bat)],
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            close_fds=True,
+        )
+        return True
+    except Exception:
+        return False
 
 
 ELEM_COLORS: dict[str, str] = {
