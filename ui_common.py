@@ -176,7 +176,7 @@ from parser import (
 )
 
 
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 GITHUB_RELEASES_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases/latest"
 GITHUB_RELEASES_PAGE_URL = "https://github.com/Vlakolven/KrosmoLens/releases/latest"
 
@@ -492,60 +492,75 @@ _DOCK_CARD_QSS = (
 
 _WAKFU_BTN_HERO_TEAL = (
     "QPushButton { "
-    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #267c8a, stop:0.55 #1d6470, stop:1 #164e58); "
-    "color: #f6f3e8; border: 1px solid #3b9aa9; border-top-color: #6bc8d6; border-radius: 4px; "
-    "font-size: 10px; font-weight: bold; padding: 5px 8px; text-align: left; }"
+    "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #2b92a2, stop:0.55 #1d6b78, stop:1 #134852); "
+    "color: #fbf7ec; border: 1px solid #48bccb; border-left: 3px solid #82f0fc; border-radius: 5px; "
+    "font-size: 10px; font-weight: bold; padding: 5px 8px; }"
     "QPushButton:hover { "
-    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2d92a2, stop:0.55 #237786, stop:1 #1b5c68); "
-    "border-color: #e8d189; color: #ffffff; }"
+    "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #36abbd, stop:0.55 #248292, stop:1 #195b68); "
+    "border-color: #f6dc7e; border-left-color: #fff2b2; color: #ffffff; }"
+    "QPushButton:disabled { background: #181d24; color: #54626c; border-color: #2b3440; border-left-color: #364150; }"
 )
 
 _WAKFU_BTN_HERO_GOLD = (
     "QPushButton { "
-    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #776a52, stop:0.55 #5a503d, stop:1 #443c2d); "
-    "color: #faf2dc; border: 1px solid #a89670; border-top-color: #e8d189; border-radius: 4px; "
+    "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #8c7748, stop:0.55 #685734, stop:1 #473b22); "
+    "color: #fff8e2; border: 1px solid #d4b972; border-left: 3px solid #fae492; border-radius: 5px; "
     "font-size: 10px; font-weight: bold; padding: 5px 8px; }"
     "QPushButton:hover { "
-    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #8d7e62, stop:0.55 #6e614a, stop:1 #524836); "
-    "border-color: #f5e2a8; color: #ffffff; }"
+    "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #a68d54, stop:0.55 #7e693e, stop:1 #58492a); "
+    "border-color: #fff0b4; border-left-color: #ffffff; color: #ffffff; }"
+    "QPushButton:disabled { background: #191d24; color: #5c636e; border-color: #2f3540; border-left-color: #424954; }"
 )
 
 _WAKFU_BTN_HERO_DANGER = (
     "QPushButton { "
-    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #632c32, stop:0.55 #492025, stop:1 #331619); "
-    "color: #fae0e0; border: 1px solid #964850; border-top-color: #c96c74; border-radius: 4px; "
+    "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #7e333c, stop:0.55 #5a2329, stop:1 #3b171b); "
+    "color: #ffe8ea; border: 1px solid #bd5a64; border-left: 3px solid #ff8c96; border-radius: 5px; "
     "font-size: 10px; font-weight: bold; padding: 5px 8px; }"
     "QPushButton:hover { "
-    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #7a373f, stop:0.55 #5c282e, stop:1 #411c20); "
-    "border-color: #ef99a0; color: #ffffff; }"
+    "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #9a3e48, stop:0.55 #702c33, stop:1 #4c1d22); "
+    "border-color: #ffb2b8; color: #ffffff; }"
+    "QPushButton:disabled { background: #191c22; color: #5c6068; border-color: #2f333c; }"
+)
+
+_SMASH_BTN_NEUTRAL = (
+    "QPushButton { "
+    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2c3340, stop:1 #1b2029); "
+    "color: #f0eadc; border: 1px solid #485364; border-left: 3px solid #6b7a8e; border-radius: 5px; "
+    "font-size: 10px; font-weight: bold; padding: 4px 10px; }"
+    "QPushButton:hover { "
+    "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #463f30, stop:1 #2b323e); "
+    "border-color: #e8d189; border-left-color: #fae492; color: #ffffff; }"
+    "QPushButton:disabled { background: #161a21; color: #545e6a; border-color: #272d37; border-left-color: #323a46; }"
 )
 
 _WAKFU_PILL_ON = (
     "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-    "stop:0 rgba(108, 97, 74, 215), stop:1 rgba(54, 49, 40, 215)); color: #fff6dc; "
-    "border: 1px solid #cbb67c; border-left: 3px solid #e8d189; border-radius: 4px; "
+    "stop:0 rgba(124, 108, 72, 232), stop:1 rgba(54, 48, 36, 232)); color: #fff8e2; "
+    "border: 1px solid #e2c980; border-left: 3px solid #fae492; border-radius: 5px; "
     "font-size: 10px; font-weight: bold; text-align: left; padding: 4px 7px; }"
     "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-    "stop:0 rgba(126, 113, 86, 235), stop:1 rgba(68, 61, 49, 235)); }"
+    "stop:0 rgba(144, 126, 84, 245), stop:1 rgba(70, 62, 46, 242)); border-color: #fff0b4; }"
 )
 
 _WAKFU_PILL_OFF = (
-    "QPushButton { background: #1c2027; color: #c4c8cf; border: 1px solid #2e343e; "
-    "border-left: 2px solid #4d483d; border-radius: 4px; font-size: 10px; "
+    "QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #232833, stop:1 #181c24); "
+    "color: #c8cfd8; border: 1px solid #353d4a; "
+    "border-left: 2px solid #525b68; border-radius: 5px; font-size: 10px; "
     "text-align: left; padding: 4px 7px; }"
-    "QPushButton:hover { background: #262b34; border-color: #8c7e62; color: #f6efe0; }"
+    "QPushButton:hover { background: #2c3340; border-color: #b8a36c; border-left-color: #e8d189; color: #ffffff; }"
 )
 
 _SECTION_TITLE_QSS = (
-    "color: #dfd6c1; font-size: 10px; font-weight: bold; "
+    "color: #e4d8bd; font-size: 10px; font-weight: bold; letter-spacing: 0.5px; "
     "background: transparent; border: none; padding-top: 2px;"
 )
 
 _HDR_BTN_QSS = (
-    "QPushButton { background: rgba(16, 26, 30, 140); color: #ece7da; "
-    "border: 1px solid rgba(224, 214, 186, 85); border-radius: 3px; "
+    "QPushButton { background: rgba(16, 22, 30, 190); color: #f2ece0; "
+    "border: 1px solid rgba(232, 209, 137, 115); border-radius: 4px; "
     "font-size: 11px; font-weight: bold; padding: 0px 4px; }"
-    "QPushButton:hover { background: rgba(114, 102, 78, 215); border-color: #e8d189; color: #ffffff; }"
+    "QPushButton:hover { background: rgba(124, 106, 68, 232); border-color: #fae492; color: #ffffff; }"
 )
 
 _HEADER_BAR_QSS = (
@@ -756,6 +771,155 @@ def _render_control_mods_html(fight: FightStats | None) -> str:
     return "<br/>".join(lines)
 
 
+_SMASH_HERO_BG_CACHE: dict[tuple[int, int, str], QPixmap] = {}
+
+
+def paint_smash_hero_backdrop(
+    p: QPainter, rect: QRectF, accent: QColor | str = "#45c9d8"
+) -> None:
+    """Paint a cached Super Smash Bros. Ultimate painterly brush-stroke gradient backdrop."""
+    w = max(16, int(round(rect.width())))
+    h = max(16, int(round(rect.height())))
+    acc = QColor(accent) if isinstance(accent, str) else QColor(accent)
+    if not acc.isValid():
+        acc = QColor("#45c9d8")
+    key = (w, h, acc.name())
+    pm = _SMASH_HERO_BG_CACHE.get(key)
+    if pm is None:
+        if len(_SMASH_HERO_BG_CACHE) >= 32:
+            _SMASH_HERO_BG_CACHE.clear()
+        pm = QPixmap(w, h)
+        pm.fill(Qt.transparent)
+        bp = QPainter(pm)
+        bp.setRenderHint(QPainter.Antialiasing, True)
+        bp.setPen(Qt.NoPen)
+
+        wf, hf = float(w), float(h)
+        ar, ag, ab = acc.red(), acc.green(), acc.blue()
+
+        # 1. Deep diagonal obsidian -> Wakfu-teal -> accent Smash canvas
+        base = QLinearGradient(0.0, 0.0, wf, hf)
+        base.setColorAt(0.0, QColor(12, 17, 27, 255))
+        base.setColorAt(0.45, QColor(max(14, ar // 4), max(28, ag // 3), max(38, ab // 3), 255))
+        base.setColorAt(0.78, QColor(14, 24, 36, 255))
+        base.setColorAt(1.0, QColor(8, 11, 18, 255))
+        bp.fillRect(QRectF(0.0, 0.0, wf, hf), base)
+
+        # 2. Dramatic radial fighter spotlight behind character silhouette
+        spot = QRadialGradient(QPointF(wf * 0.50, hf * 0.44), max(wf, hf) * 0.62)
+        spot.setColorAt(0.0, QColor(min(255, ar + 55), min(255, ag + 55), min(255, ab + 40), 145))
+        spot.setColorAt(0.45, QColor(ar, ag, ab, 68))
+        spot.setColorAt(1.0, QColor(ar, ag, ab, 0))
+        bp.fillRect(QRectF(0.0, 0.0, wf, hf), spot)
+
+        def _brush_stroke(
+            y_left: float,
+            y_right: float,
+            thickness: float,
+            col_a: QColor,
+            col_b: QColor,
+            jagged: tuple[float, ...],
+        ) -> None:
+            pts_top: list[QPointF] = []
+            pts_bot: list[QPointF] = []
+            n = len(jagged)
+            for i, j in enumerate(jagged):
+                t = i / max(1, n - 1)
+                x = -wf * 0.12 + wf * 1.24 * t
+                yc = y_left * (1.0 - t) + y_right * t
+                taper = 0.55 + 0.45 * (1.0 - abs(t - 0.5) * 1.35)
+                half = thickness * 0.5 * max(0.28, taper)
+                pts_top.append(QPointF(x, yc - half * (1.0 + j)))
+                pts_bot.append(QPointF(x, yc + half * (1.0 - j * 0.75)))
+            path = QPainterPath()
+            path.moveTo(pts_top[0])
+            for pt in pts_top[1:]:
+                path.lineTo(pt)
+            for pt in reversed(pts_bot):
+                path.lineTo(pt)
+            path.closeSubpath()
+            sg = QLinearGradient(0.0, y_left, wf, y_right)
+            sg.setColorAt(0.0, col_a)
+            sg.setColorAt(0.55, col_b)
+            sg.setColorAt(1.0, QColor(col_b.red(), col_b.green(), col_b.blue(), 18))
+            bp.fillPath(path, sg)
+
+        # 3. Expressive Smash Ultimate jagged dry-brush paint sweeps
+        _brush_stroke(
+            hf * 0.72,
+            hf * 0.16,
+            hf * 0.34,
+            QColor(18, 92, 110, 165),
+            QColor(ar, ag, ab, 150),
+            (0.18, -0.14, 0.24, -0.08, 0.20, -0.22, 0.15, -0.10, 0.26, -0.16),
+        )
+        _brush_stroke(
+            hf * 0.84,
+            hf * 0.34,
+            hf * 0.16,
+            QColor(250, 224, 132, 170),
+            QColor(255, 244, 194, 135),
+            (-0.15, 0.28, -0.18, 0.22, -0.26, 0.16, -0.12, 0.24, -0.20, 0.14),
+        )
+        _brush_stroke(
+            hf * 0.48,
+            hf * 0.04,
+            hf * 0.11,
+            QColor(92, 224, 238, 125),
+            QColor(255, 250, 225, 95),
+            (0.22, -0.20, 0.14, -0.24, 0.18, -0.12, 0.26, -0.18, 0.12, -0.22),
+        )
+        # Bold dark ink slash accent for dramatic painterly contrast
+        _brush_stroke(
+            hf * 0.62,
+            hf * 0.24,
+            hf * 0.045,
+            QColor(6, 10, 16, 185),
+            QColor(10, 14, 22, 110),
+            (-0.20, 0.15, -0.25, 0.18, -0.15, 0.22, -0.18, 0.12),
+        )
+
+        # 4. Dry-brush bristle streak lines & painterly paint splatters (deterministic)
+        bristle_pen = QPen(QColor(255, 246, 208, 92), 1.3)
+        bp.setPen(bristle_pen)
+        for dy_frac in (-0.05, 0.02, 0.08):
+            bp.drawLine(
+                QPointF(-wf * 0.04, hf * (0.76 + dy_frac)),
+                QPointF(wf * 1.04, hf * (0.22 + dy_frac)),
+            )
+        bp.setPen(Qt.NoPen)
+        splatters = (
+            (0.14, 0.68, 3.6, (250, 228, 146, 190)),
+            (0.22, 0.56, 2.2, (92, 224, 238, 180)),
+            (0.18, 0.42, 1.8, (255, 248, 215, 165)),
+            (0.31, 0.78, 2.8, (ar, ag, ab, 190)),
+            (0.76, 0.24, 3.8, (250, 228, 146, 200)),
+            (0.84, 0.34, 2.4, (92, 224, 238, 185)),
+            (0.88, 0.18, 2.0, (255, 248, 215, 175)),
+            (0.68, 0.16, 2.6, (ar, ag, ab, 185)),
+            (0.82, 0.52, 2.1, (250, 228, 146, 155)),
+            (0.12, 0.28, 2.3, (ar, ag, ab, 155)),
+            (0.90, 0.44, 1.7, (255, 244, 198, 145)),
+            (0.28, 0.24, 1.9, (250, 228, 146, 140)),
+        )
+        for sx, sy, sr, (cr, cg, cb, ca) in splatters:
+            bp.setBrush(QColor(cr, cg, cb, ca))
+            bp.drawEllipse(QPointF(wf * sx, hf * sy), sr, sr * 0.85)
+
+        # 5. Soft edge vignette so character PNG pops cleanly off the stage
+        vig = QLinearGradient(0.0, 0.0, 0.0, hf)
+        vig.setColorAt(0.0, QColor(8, 11, 18, 108))
+        vig.setColorAt(0.26, QColor(8, 11, 18, 0))
+        vig.setColorAt(0.74, QColor(8, 11, 18, 32))
+        vig.setColorAt(1.0, QColor(7, 10, 16, 215))
+        bp.fillRect(QRectF(0.0, 0.0, wf, hf), vig)
+
+        bp.end()
+        _SMASH_HERO_BG_CACHE[key] = pm
+
+    p.drawPixmap(int(round(rect.left())), int(round(rect.top())), pm)
+
+
 def render_fight_card_png(
     fight: FightStats,
     player_name: str,
@@ -776,56 +940,122 @@ def render_fight_card_png(
     accent = dofus_accent(dofus_key)
     acc_c = QColor(accent)
 
-    # Outer obsidian chamfered card
+    # Outer Smash Ultimate x Wakfu chamfered card
     outer = QPainterPath()
-    cut = 14.0
-    outer.moveTo(cut, 1.0)
+    cut = 16.0
+    outer.moveTo(1.0, 1.0)
     outer.lineTo(W - cut, 1.0)
     outer.lineTo(W - 1.0, cut)
-    outer.lineTo(W - 1.0, H - cut)
-    outer.lineTo(W - cut, H - 1.0)
+    outer.lineTo(W - 1.0, H - 1.0)
     outer.lineTo(cut, H - 1.0)
     outer.lineTo(1.0, H - cut)
-    outer.lineTo(1.0, cut)
     outer.closeSubpath()
+
+    won = not fight.player_ko
+    res_col = QColor("#6ee888") if won else QColor("#ea6670")
+    res_txt = f"🏆 {tr('victory').upper()}" if won else f"☠ {tr('defeat').upper()}"
 
     p.save()
     p.setClipPath(outer)
     bg = QLinearGradient(0, 0, W, H)
-    bg.setColorAt(0.0, QColor(24, 29, 38, 255))
-    bg.setColorAt(0.55, QColor(17, 20, 27, 255))
-    bg.setColorAt(1.0, QColor(12, 15, 21, 255))
+    bg.setColorAt(0.0, QColor(28, 34, 46, 255))
+    bg.setColorAt(0.55, QColor(17, 21, 30, 255))
+    bg.setColorAt(1.0, QColor(11, 14, 21, 255))
     p.fillPath(outer, bg)
 
-    # Subtle top warm Wakfu header glow
+    # Signature Smash diagonal geometric backdrop planes
+    p.setPen(Qt.NoPen)
+    for x_frac, width_px, alpha_s, col_s in (
+        (0.46, 150.0, 16, QColor("#45c9d8")),
+        (0.68, 36.0, 20, QColor("#fae492")),
+        (0.82, 110.0, 12, res_col),
+    ):
+        sl = QPainterPath()
+        x0 = W * x_frac
+        sl.moveTo(x0, 0.0)
+        sl.lineTo(x0 + width_px, 0.0)
+        sl.lineTo(x0 + width_px - H * 0.45, H)
+        sl.lineTo(x0 - H * 0.45, H)
+        sl.closeSubpath()
+        p.fillPath(sl, QColor(col_s.red(), col_s.green(), col_s.blue(), alpha_s))
+
+    # Top Smash Ultimate header bar with slanted Victory/Defeat energy slashes
     top_bar = QLinearGradient(0, 0, W, 0)
-    top_bar.setColorAt(0.0, QColor(74, 64, 46, 215))
-    top_bar.setColorAt(0.5, QColor(52, 46, 35, 195))
-    top_bar.setColorAt(1.0, QColor(34, 38, 46, 215))
-    p.fillRect(QRectF(0, 0, W, 44), top_bar)
-    p.setPen(QPen(QColor(232, 209, 137, 170), 1.0))
-    p.drawLine(0, 44, W, 44)
+    top_bar.setColorAt(0.0, QColor(26, 98, 110, 248))
+    top_bar.setColorAt(0.45, QColor(22, 46, 58, 246))
+    top_bar.setColorAt(1.0, QColor(18, 22, 32, 248))
+    p.fillRect(QRectF(0, 0, W, 46), top_bar)
+    for x_frac, w_px, col_s in (
+        (0.0, 14.0, QColor("#fae492")),
+        (0.32, 54.0, QColor(res_col.red(), res_col.green(), res_col.blue(), 42)),
+        (0.40, 14.0, QColor(246, 220, 126, 54)),
+        (0.74, 62.0, QColor(69, 201, 216, 28)),
+    ):
+        sl = QPainterPath()
+        x0 = W * x_frac
+        sl.moveTo(x0, 0.0)
+        sl.lineTo(x0 + w_px, 0.0)
+        sl.lineTo(x0 + w_px - 24.0, 46.0)
+        sl.lineTo(x0 - 24.0, 46.0)
+        sl.closeSubpath()
+        p.fillPath(sl, col_s)
+    rim_top = QLinearGradient(0, 46, W, 46)
+    rim_top.setColorAt(0.0, QColor("#fae492"))
+    rim_top.setColorAt(0.45, res_col)
+    rim_top.setColorAt(1.0, QColor("#45c9d8"))
+    p.setPen(QPen(rim_top, 2.0))
+    p.drawLine(0, 46, W, 46)
+
+    # Helper for Smash chamfered card panels inside the PNG
+    def _draw_smash_panel(r: QRectF, accent_hex: str, cut_px: float = 9.0, slash_w: float = 8.0) -> None:
+        cp = QPainterPath()
+        cp.moveTo(r.left(), r.top())
+        cp.lineTo(r.right() - cut_px, r.top())
+        cp.lineTo(r.right(), r.top() + cut_px)
+        cp.lineTo(r.right(), r.bottom())
+        cp.lineTo(r.left() + cut_px, r.bottom())
+        cp.lineTo(r.left(), r.bottom() - cut_px)
+        cp.closeSubpath()
+        ac = QColor(accent_hex)
+        p.save()
+        p.setClipPath(cp)
+        cbg = QLinearGradient(r.left(), r.top(), r.right(), r.bottom())
+        cbg.setColorAt(0.0, QColor(32, 38, 50, 242))
+        cbg.setColorAt(0.6, QColor(21, 25, 34, 244))
+        cbg.setColorAt(1.0, QColor(14, 18, 25, 248))
+        p.fillPath(cp, cbg)
+        wash = QLinearGradient(r.left(), r.top(), r.left() + r.width() * 0.55, r.bottom())
+        wash.setColorAt(0.0, QColor(ac.red(), ac.green(), ac.blue(), 46))
+        wash.setColorAt(1.0, QColor(ac.red(), ac.green(), ac.blue(), 0))
+        p.fillPath(cp, wash)
+        if slash_w > 0:
+            sb = QPainterPath()
+            sb.moveTo(r.left(), r.top())
+            sb.lineTo(r.left() + slash_w, r.top())
+            sb.lineTo(r.left() + max(2.5, slash_w * 0.35), r.bottom())
+            sb.lineTo(r.left(), r.bottom())
+            sb.closeSubpath()
+            p.setPen(Qt.NoPen)
+            p.fillPath(sb, ac)
+        p.restore()
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(ac.red(), ac.green(), ac.blue(), 155), 1.3))
+        p.drawPath(cp)
 
     # --- LEFT HERO PANEL (x=14..220, y=56..390) ---
     hero_rect = QRectF(14, 56, 206, 334)
-    p.save()
     hp_path = QPainterPath()
-    hp_path.addRoundedRect(hero_rect, 8.0, 8.0)
+    hcut = 12.0
+    hp_path.moveTo(hero_rect.left(), hero_rect.top())
+    hp_path.lineTo(hero_rect.right() - hcut, hero_rect.top())
+    hp_path.lineTo(hero_rect.right(), hero_rect.top() + hcut)
+    hp_path.lineTo(hero_rect.right(), hero_rect.bottom())
+    hp_path.lineTo(hero_rect.left() + hcut, hero_rect.bottom())
+    hp_path.lineTo(hero_rect.left(), hero_rect.bottom() - hcut)
+    hp_path.closeSubpath()
+    p.save()
     p.setClipPath(hp_path)
-    p.fillRect(hero_rect, QColor(16, 20, 26, 240))
-
-    bg_img = load_breed_background(player_breed)
-    if bg_img is not None:
-        bg_pm = pil_to_qpixmap(bg_img)
-        if not bg_pm.isNull():
-            scaled_bg = bg_pm.scaled(
-                int(hero_rect.width()),
-                int(hero_rect.height()),
-                Qt.KeepAspectRatioByExpanding,
-                Qt.SmoothTransformation,
-            )
-            p.drawPixmap(int(hero_rect.left()), int(hero_rect.top()), scaled_bg)
-            p.fillRect(hero_rect, QColor(12, 16, 22, 125))
+    paint_smash_hero_backdrop(p, hero_rect, acc_c)
 
     hero_img = load_full_character_art(
         player_breed, player_sex, custom_img, base_dir=base_dir
@@ -834,7 +1064,7 @@ def render_fight_card_png(
         hpm = pil_to_qpixmap(hero_img)
         if not hpm.isNull():
             sh = hpm.scaled(
-                int(hero_rect.width() - 12),
+                int(hero_rect.width() - 10),
                 int(hero_rect.height() - 62),
                 Qt.KeepAspectRatio,
                 Qt.SmoothTransformation,
@@ -843,110 +1073,108 @@ def render_fight_card_png(
             hy = int(hero_rect.top() + 8)
             p.drawPixmap(hx, hy, sh)
 
-    # Bottom scrim inside hero frame for player name & class
-    scrim = QLinearGradient(0, hero_rect.bottom() - 96, 0, hero_rect.bottom())
-    scrim.setColorAt(0.0, QColor(12, 15, 20, 0))
-    scrim.setColorAt(0.45, QColor(12, 15, 20, 215))
-    scrim.setColorAt(1.0, QColor(12, 15, 20, 248))
-    p.fillRect(QRectF(hero_rect.left(), hero_rect.bottom() - 96, hero_rect.width(), 96), scrim)
+    # Bottom scrim inside hero frame for player name, class & Victory/Defeat Smash badge
+    scrim = QLinearGradient(0, hero_rect.bottom() - 102, 0, hero_rect.bottom())
+    scrim.setColorAt(0.0, QColor(12, 15, 22, 0))
+    scrim.setColorAt(0.45, QColor(12, 15, 22, 220))
+    scrim.setColorAt(1.0, QColor(10, 13, 19, 252))
+    p.fillRect(QRectF(hero_rect.left(), hero_rect.bottom() - 102, hero_rect.width(), 102), scrim)
 
     info = load_class_info(player_breed, lang=get_language())
     cls_name = info["name"] if player_breed is not None else tr("adventurer")
-    f_name = QFont("Segoe UI", 13, QFont.Bold)
+    f_name = QFont("Segoe UI", 14, QFont.Bold)
     p.setFont(f_name)
-    p.setPen(QColor("#fbf4e2"))
+    p.setPen(QColor("#fff8e4"))
     p.drawText(
-        QRectF(hero_rect.left() + 10, hero_rect.bottom() - 62, hero_rect.width() - 20, 24),
+        QRectF(hero_rect.left() + 12, hero_rect.bottom() - 68, hero_rect.width() - 24, 24),
         Qt.AlignLeft | Qt.AlignVCenter,
         player_name or tr("adventurer"),
     )
-    f_cls = QFont("Segoe UI", 9)
+    f_cls = QFont("Segoe UI", 9, QFont.Bold)
     p.setFont(f_cls)
     p.setPen(QColor("#d9cca6"))
     p.drawText(
-        QRectF(hero_rect.left() + 10, hero_rect.bottom() - 40, hero_rect.width() - 20, 18),
+        QRectF(hero_rect.left() + 12, hero_rect.bottom() - 45, hero_rect.width() - 24, 18),
         Qt.AlignLeft | Qt.AlignVCenter,
         cls_name,
     )
 
-    won = not fight.player_ko
-    res_col = QColor("#7ab839") if won else QColor("#e06c6e")
-    res_txt = tr("victory").upper() if won else tr("defeat").upper()
-    badge_r = QRectF(hero_rect.left() + 10, hero_rect.bottom() - 22, 82, 16)
-    p.setPen(QPen(res_col, 1.0))
-    p.setBrush(QColor(res_col.red(), res_col.green(), res_col.blue(), 48))
-    p.drawRoundedRect(badge_r, 3.0, 3.0)
+    badge_r = QRectF(hero_rect.left() + 12, hero_rect.bottom() - 25, 110, 19)
+    p.setPen(QPen(QColor("#fae492"), 1.2))
+    bg_b = QLinearGradient(badge_r.left(), 0, badge_r.right(), 0)
+    bg_b.setColorAt(0.0, QColor(res_col.red(), res_col.green(), res_col.blue(), 190))
+    bg_b.setColorAt(1.0, QColor(42, 36, 24, 220))
+    p.setBrush(bg_b)
+    p.drawRoundedRect(badge_r, 4.0, 4.0)
     p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-    p.setPen(res_col)
+    p.setPen(QColor("#fff9e6"))
     p.drawText(badge_r, Qt.AlignCenter, res_txt)
     p.restore()
 
-    p.setPen(QPen(QColor(acc_c.red(), acc_c.green(), acc_c.blue(), 170), 1.4))
+    hero_trim = QLinearGradient(hero_rect.left(), hero_rect.top(), hero_rect.right(), hero_rect.bottom())
+    hero_trim.setColorAt(0.0, QColor("#fae492"))
+    hero_trim.setColorAt(0.5, acc_c)
+    hero_trim.setColorAt(1.0, res_col)
+    p.setPen(QPen(hero_trim, 1.6))
     p.setBrush(Qt.NoBrush)
-    p.drawRoundedRect(hero_rect, 8.0, 8.0)
+    p.drawPath(hp_path)
 
     # --- TOP HEADER BAR CONTENT ---
     dpm = load_dofus_qpixmap(dofus_key, 26)
     if dpm is not None and not dpm.isNull():
-        p.drawPixmap(16, 9, dpm)
+        p.drawPixmap(20, 10, dpm)
     dur = fight.duration(None if not fight.active else time.monotonic())
     dps = fight.dps(None if not fight.active else time.monotonic())
-    p.setFont(QFont("Segoe UI", 12, QFont.Bold))
-    p.setPen(QColor("#fbf4e2"))
+    p.setFont(QFont("Segoe UI", 13, QFont.Bold))
+    p.setPen(QColor("#fff8e4"))
     loc_enemies = localized_enemy_summary(fight)
     hdr_title = f"#{fight.number} · {loc_enemies}" if fight.number else loc_enemies
-    p.drawText(QRectF(50, 6, 510, 32), Qt.AlignLeft | Qt.AlignVCenter, hdr_title)
+    p.drawText(QRectF(54, 7, 505, 32), Qt.AlignLeft | Qt.AlignVCenter, hdr_title)
 
     p.setFont(QFont("Segoe UI", 9, QFont.Bold))
-    p.setPen(QColor("#e8d189"))
+    p.setPen(QColor("#fae492"))
     p.drawText(
-        QRectF(565, 6, 198, 32),
+        QRectF(565, 7, 196, 32),
         Qt.AlignRight | Qt.AlignVCenter,
         f"⏱ {fmt_duration(dur)}  ·  {fight.turns} {tr('turns_word')}",
     )
 
-    # --- RIGHT STAGE: 3 BIG KPI CARDS (x=234..764, y=56..126) ---
-    dom = fight.dominant_element()
-    dom_col = ELEM_COLORS.get(dom, "#f0c869")
+    # --- RIGHT STAGE: 3 GIANT CHAMFERED SMASH KPI SLABS (x=234..764, y=56..128) ---
+    single_el = _single_element_or_empty(fight.by_element)
+    dmg_col = ELEM_COLORS.get(single_el, "#fae492")
+    dmg_sub_txt = _format_elements_compact_text(fight.by_element, fight.damage_dealt)
     kpi_specs = [
-        (tr("kpi_dmg_total").upper(), fmt_int(fight.damage_dealt), tr_element(dom) if dom else "", dom_col),
+        (tr("kpi_dmg_total").upper(), fmt_int(fight.damage_dealt), dmg_sub_txt, dmg_col),
         (tr("kpi_dps").upper(), f"{fmt_int(dps)}/s", f"{fight.hits} hits", "#5cc8f0"),
         (
             tr("kpi_best_hit").upper(),
             fmt_int(fight.best_hit[0]) if fight.best_hit[0] > 0 else "—",
             spell_display_name(fight.best_hit[1])[:20] if fight.best_hit[0] > 0 else "",
-            "#f2d144",
+            "#fae492",
         ),
     ]
     kw = 170
     for idx, (klbl, kval, ksub, kcol) in enumerate(kpi_specs):
-        kr = QRectF(234 + idx * (kw + 10), 56, kw, 70)
-        p.setPen(QPen(QColor(92, 86, 68, 175), 1.0))
-        p.setBrush(QColor(24, 29, 37, 236))
-        p.drawRoundedRect(kr, 6.0, 6.0)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(kcol))
-        p.drawRect(QRectF(kr.left() + 1, kr.top() + 1, kr.width() - 2, 2.5))
+        kr = QRectF(234 + idx * (kw + 10), 56, kw, 72)
+        _draw_smash_panel(kr, kcol, cut_px=9.0, slash_w=9.0)
 
         p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-        p.setPen(QColor("#9ea8b4"))
-        p.drawText(QRectF(kr.left() + 10, kr.top() + 8, kr.width() - 20, 14), Qt.AlignLeft, klbl)
-        p.setFont(QFont("Segoe UI", 16, QFont.Bold))
+        p.setPen(QColor("#b8c8d4"))
+        p.drawText(QRectF(kr.left() + 14, kr.top() + 7, kr.width() - 22, 14), Qt.AlignLeft, klbl)
+        p.setFont(QFont("Segoe UI", 17, QFont.Bold))
         p.setPen(QColor(kcol))
-        p.drawText(QRectF(kr.left() + 10, kr.top() + 23, kr.width() - 20, 26), Qt.AlignLeft, kval)
+        p.drawText(QRectF(kr.left() + 14, kr.top() + 23, kr.width() - 22, 28), Qt.AlignLeft, kval)
         if ksub:
-            p.setFont(QFont("Segoe UI", 8))
-            p.setPen(QColor("#c7ced6"))
-            p.drawText(QRectF(kr.left() + 10, kr.top() + 50, kr.width() - 20, 15), Qt.AlignLeft, ksub)
+            p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+            p.setPen(QColor("#d6dee6"))
+            p.drawText(QRectF(kr.left() + 14, kr.top() + 52, kr.width() - 22, 15), Qt.AlignLeft, ksub)
 
     # --- MIDDLE LEFT: TOP 4 SPELLS (x=234..526, y=138..304) ---
     sp_box = QRectF(234, 138, 292, 166)
-    p.setPen(QPen(QColor(64, 72, 84, 190), 1.0))
-    p.setBrush(QColor(20, 24, 31, 232))
-    p.drawRoundedRect(sp_box, 6.0, 6.0)
+    _draw_smash_panel(sp_box, "#45c9d8", cut_px=8.0, slash_w=5.0)
     p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-    p.setPen(QColor("#e8d189"))
-    p.drawText(QRectF(sp_box.left() + 10, sp_box.top() + 7, sp_box.width() - 20, 16), Qt.AlignLeft, tr("sec_spells").upper())
+    p.setPen(QColor("#fae492"))
+    p.drawText(QRectF(sp_box.left() + 12, sp_box.top() + 7, sp_box.width() - 20, 16), Qt.AlignLeft, tr("sec_spells").upper())
 
     top_spells = sorted(
         fight.spells.items(), key=lambda kv: (kv[1].damage, kv[1].uses), reverse=True
@@ -956,40 +1184,42 @@ def render_fight_card_png(
         ry = sp_box.top() + 28 + idx * 33
         spm = load_spell_qpixmap(sname, size=22)
         if spm is not None and not spm.isNull():
-            p.drawPixmap(int(sp_box.left() + 10), int(ry), spm)
+            p.drawPixmap(int(sp_box.left() + 12), int(ry), spm)
         el = sp.dominant_element()
         ecol = QColor(ELEM_COLORS.get(el, "#e8d189"))
         p.setFont(QFont("Segoe UI", 9, QFont.Bold))
-        p.setPen(QColor("#f4efe2"))
+        p.setPen(QColor("#fbf5e6"))
         disp_sn = spell_display_name(sname, lang=get_language())
         if len(disp_sn) > 22:
             disp_sn = disp_sn[:21] + "…"
-        p.drawText(QRectF(sp_box.left() + 38, ry - 1, 175, 16), Qt.AlignLeft | Qt.AlignVCenter, disp_sn)
+        p.drawText(QRectF(sp_box.left() + 40, ry - 1, 172, 16), Qt.AlignLeft | Qt.AlignVCenter, disp_sn)
         p.setPen(ecol)
         p.drawText(QRectF(sp_box.right() - 78, ry - 1, 68, 16), Qt.AlignRight | Qt.AlignVCenter, fmt_int(sp.damage))
         frac = min(1.0, sp.damage / total_d)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(40, 46, 56, 220))
-        p.drawRoundedRect(QRectF(sp_box.left() + 38, ry + 18, 244, 5), 2.0, 2.0)
-        p.setBrush(ecol)
-        p.drawRoundedRect(QRectF(sp_box.left() + 38, ry + 18, max(3.0, 244.0 * frac), 5), 2.0, 2.0)
+        p.setBrush(QColor(12, 16, 22, 230))
+        p.drawRoundedRect(QRectF(sp_box.left() + 40, ry + 18, 240, 5.5), 2.5, 2.5)
+        bw = max(4.0, 240.0 * frac)
+        bg_bar = QLinearGradient(sp_box.left() + 40, 0, sp_box.left() + 40 + bw, 0)
+        bg_bar.setColorAt(0.0, ecol)
+        bg_bar.setColorAt(1.0, QColor("#fff2c2"))
+        p.setBrush(bg_bar)
+        p.drawRoundedRect(QRectF(sp_box.left() + 40, ry + 18, bw, 5.5), 2.5, 2.5)
 
     # --- MIDDLE RIGHT: COMBAT & CONTROL STATS (x=536..764, y=138..304) ---
     st_box = QRectF(536, 138, 228, 166)
-    p.setPen(QPen(QColor(64, 72, 84, 190), 1.0))
-    p.setBrush(QColor(20, 24, 31, 232))
-    p.drawRoundedRect(st_box, 6.0, 6.0)
+    _draw_smash_panel(st_box, "#fae492", cut_px=8.0, slash_w=5.0)
     p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-    p.setPen(QColor("#e8d189"))
-    p.drawText(QRectF(st_box.left() + 10, st_box.top() + 7, st_box.width() - 20, 16), Qt.AlignLeft, tr("sec_combat").upper())
+    p.setPen(QColor("#fae492"))
+    p.drawText(QRectF(st_box.left() + 12, st_box.top() + 7, st_box.width() - 20, 16), Qt.AlignLeft, tr("sec_combat").upper())
 
     crit_pct = int(round((fight.crits * 100) / fight.casts)) if fight.casts else 0
     stat_rows = [
-        (tr("stat_dmg_taken"), fmt_int(fight.damage_taken), "#e06c6e"),
-        (tr("stat_heals"), fmt_int(fight.healing), "#7ab839"),
-        (tr("stat_armor"), fmt_int(fight.armor), "#4fc2ad"),
-        (tr("stat_crits"), f"{fight.crits}/{fight.casts} ({crit_pct}%)", "#f2d144"),
-        (tr("stat_kills"), str(fight.kills), "#f4efe2"),
+        (tr("stat_dmg_taken"), fmt_int(fight.damage_taken), "#ea727a"),
+        (tr("stat_heals"), fmt_int(fight.healing), "#7ee08f"),
+        (tr("stat_armor"), fmt_int(fight.armor), "#56d4c8"),
+        (tr("stat_crits"), f"{fight.crits}/{fight.casts} ({crit_pct}%)", "#fae492"),
+        (tr("stat_kills"), str(fight.kills), "#fbf5e6"),
     ]
     rem_txt = " ".join(
         f"-{v}{k}"
@@ -1001,33 +1231,31 @@ def render_fight_card_png(
     for idx, (slbl, sval, scol) in enumerate(stat_rows[:6]):
         ry = st_box.top() + 28 + idx * 22
         p.setFont(QFont("Segoe UI", 9))
-        p.setPen(QColor("#a9b3be"))
-        p.drawText(QRectF(st_box.left() + 10, ry, 122, 18), Qt.AlignLeft | Qt.AlignVCenter, slbl)
+        p.setPen(QColor("#b6c2ce"))
+        p.drawText(QRectF(st_box.left() + 12, ry, 120, 18), Qt.AlignLeft | Qt.AlignVCenter, slbl)
         p.setFont(QFont("Segoe UI", 9, QFont.Bold))
         p.setPen(QColor(scol))
         p.drawText(QRectF(st_box.right() - 102, ry, 92, 18), Qt.AlignRight | Qt.AlignVCenter, sval)
 
-    # --- BOTTOM STRIP: RARE DROPS / REWARDS (x=234..764, y=314..390) ---
+    # --- BOTTOM STRIP: REWARDS & CONFIRMED DROPS (x=234..764, y=314..390) ---
     bot_box = QRectF(234, 314, 530, 76)
-    p.setPen(QPen(QColor(64, 72, 84, 190), 1.0))
-    p.setBrush(QColor(20, 24, 31, 232))
-    p.drawRoundedRect(bot_box, 6.0, 6.0)
+    _draw_smash_panel(bot_box, "#6ee888", cut_px=8.0, slash_w=5.0)
     p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-    p.setPen(QColor("#9be0b0"))
+    p.setPen(QColor("#8cf09e"))
     rew_hdr = f"+{fmt_compact(fight.xp)} XP  ·  {'+' if fight.kamas >= 0 else ''}{fmt_compact(fight.kamas)} K"
-    p.drawText(QRectF(bot_box.left() + 10, bot_box.top() + 7, 250, 16), Qt.AlignLeft, tr("sec_rewards").upper())
-    p.setPen(QColor("#e8d189"))
+    p.drawText(QRectF(bot_box.left() + 12, bot_box.top() + 7, 250, 16), Qt.AlignLeft, tr("sec_rewards").upper())
+    p.setPen(QColor("#fae492"))
     p.drawText(QRectF(bot_box.right() - 250, bot_box.top() + 7, 240, 16), Qt.AlignRight, rew_hdr)
 
     drop_entries = []
     for dnm, dqty in fight.drops_by_item.items():
         rars = load_item_rarity(dnm)
         rlbl, rcol = format_item_rarity(rars, tr)
-        drop_entries.append((-(max(rars) if rars else 1), dnm, dqty, rlbl, rcol))
+        drop_entries.append((-(rars[0] if len(rars) == 1 else 0), dnm, dqty, rlbl, rcol))
     drop_entries.sort()
 
     if drop_entries:
-        dx = bot_box.left() + 10
+        dx = bot_box.left() + 12
         dy = bot_box.top() + 30
         for _rk, dnm, dqty, rlbl, rcol in drop_entries[:3]:
             ipm = load_item_qpixmap(dnm, size=20)
@@ -1036,11 +1264,12 @@ def render_fight_card_png(
             disp_d = item_display_name(dnm)
             short_d = disp_d if len(disp_d) <= 18 else disp_d[:17] + "…"
             p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-            p.setPen(QColor("#f4efe2"))
-            p.drawText(QRectF(dx + 24, dy, 144, 14), Qt.AlignLeft, f"{dqty}x {short_d}")
-            p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-            p.setPen(QColor(rcol))
-            p.drawText(QRectF(dx + 24, dy + 14, 144, 14), Qt.AlignLeft, rlbl)
+            p.setPen(QColor("#fbf5e6"))
+            p.drawText(QRectF(dx + 24, dy if rlbl else dy + 6, 144, 15), Qt.AlignLeft, f"{dqty}x {short_d}")
+            if rlbl:
+                p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+                p.setPen(QColor(rcol))
+                p.drawText(QRectF(dx + 24, dy + 15, 144, 14), Qt.AlignLeft, rlbl)
             dx += 172
     else:
         el_parts = [
@@ -1048,10 +1277,10 @@ def render_fight_card_png(
             for e, v in sorted(fight.by_element.items(), key=lambda kv: -kv[1])[:4]
             if v > 0
         ]
-        p.setFont(QFont("Segoe UI", 9))
-        p.setPen(QColor("#b8c2cc"))
+        p.setFont(QFont("Segoe UI", 9, QFont.Bold))
+        p.setPen(QColor("#c4d0da"))
         p.drawText(
-            QRectF(bot_box.left() + 10, bot_box.top() + 34, bot_box.width() - 20, 22),
+            QRectF(bot_box.left() + 12, bot_box.top() + 34, bot_box.width() - 24, 22),
             Qt.AlignLeft | Qt.AlignVCenter,
             "   ·   ".join(el_parts) if el_parts else tr("loot_empty_fight"),
         )
@@ -1059,19 +1288,17 @@ def render_fight_card_png(
     # --- ENEMIES DEFEATED STRIP (x=234..764, y=398..438) ---
     foes = sorted(fight.enemy_ko_counts.items(), key=lambda kv: (-kv[1], kv[0]))
     foe_box = QRectF(234, 398, 530, 40)
-    p.setPen(QPen(QColor(64, 72, 84, 190), 1.0))
-    p.setBrush(QColor(20, 24, 31, 232))
-    p.drawRoundedRect(foe_box, 6.0, 6.0)
+    _draw_smash_panel(foe_box, "#e8d189", cut_px=7.0, slash_w=5.0)
     p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-    p.setPen(QColor("#e8d189"))
+    p.setPen(QColor("#fae492"))
     p.drawText(
-        QRectF(foe_box.left() + 10, foe_box.top() + 6, 96, 14),
-        Qt.AlignLeft,
+        QRectF(foe_box.left() + 12, foe_box.top() + 11, 96, 16),
+        Qt.AlignLeft | Qt.AlignVCenter,
         tr("metric_enemies").upper(),
     )
     if foes:
-        pitch = (foe_box.width() - 112) / 5.0
-        fx = foe_box.left() + 108
+        pitch = (foe_box.width() - 114) / 5.0
+        fx = foe_box.left() + 110
         fy = foe_box.top() + 5
         shown = foes[:5]
         for ename, ecnt in shown:
@@ -1081,14 +1308,14 @@ def render_fight_card_png(
             disp_en = monster_display_name(ename, breed_id=fight.enemy_breeds.get(ename))
             short_en = disp_en if len(disp_en) <= 15 else disp_en[:14] + "…"
             p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-            p.setPen(QColor("#f4efe2"))
+            p.setPen(QColor("#fbf5e6"))
             p.drawText(
                 QRectF(fx + 28, fy + 1, pitch - 30, 13),
                 Qt.AlignLeft | Qt.AlignVCenter,
                 short_en,
             )
-            p.setFont(QFont("Segoe UI", 8))
-            p.setPen(QColor("#e8d189"))
+            p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+            p.setPen(QColor("#fae492"))
             p.drawText(
                 QRectF(fx + 28, fy + 14, pitch - 30, 12),
                 Qt.AlignLeft | Qt.AlignVCenter,
@@ -1107,26 +1334,30 @@ def render_fight_card_png(
         p.setFont(QFont("Segoe UI", 9))
         p.setPen(QColor("#8ea0a8"))
         p.drawText(
-            QRectF(foe_box.left() + 10, foe_box.top() + 12, foe_box.width() - 20, 16),
+            QRectF(foe_box.left() + 112, foe_box.top() + 12, foe_box.width() - 120, 16),
             Qt.AlignLeft | Qt.AlignVCenter,
             "—",
         )
 
     # Footer watermark
-    p.setFont(QFont("Segoe UI", 8))
-    p.setPen(QColor("#7e8792"))
+    p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+    p.setPen(QColor("#8d9aa6"))
     stamp = fight.recorded_at[:16].replace("T", " ") if fight.recorded_at else fight.start_clock
     p.drawText(
-        QRectF(16, H - 24, W - 32, 18),
+        QRectF(20, H - 24, W - 40, 18),
         Qt.AlignLeft | Qt.AlignVCenter,
         "KrosmoLens · 100% Pasivo · Wakfu",
     )
-    p.drawText(QRectF(16, H - 24, W - 32, 18), Qt.AlignRight | Qt.AlignVCenter, stamp)
+    p.drawText(QRectF(20, H - 24, W - 40, 18), Qt.AlignRight | Qt.AlignVCenter, stamp)
     p.restore()
 
-    # Double brushed metallic gold frame
+    # Metallic dual-tone Smash outer frame
+    outer_rim = QLinearGradient(0, 0, W, H)
+    outer_rim.setColorAt(0.0, QColor("#fae492"))
+    outer_rim.setColorAt(0.5, QColor("#45c9d8"))
+    outer_rim.setColorAt(1.0, QColor("#fae492"))
     p.setBrush(Qt.NoBrush)
-    p.setPen(QPen(QColor(232, 209, 137, 215), 1.6))
+    p.setPen(QPen(outer_rim, 2.0))
     p.drawPath(outer)
     p.end()
     return pm
@@ -1238,9 +1469,9 @@ def open_external_url(url: str) -> bool:
 
 
 class _WakfuCopperBar(QFrame):
-    """Authentic Wakfu brushed-bronze card header textured with HeaderMediumCopper.tga."""
+    """Smash Ultimate x Wakfu angled metallic ribbon header used across all cards."""
 
-    def __init__(self, parent: QWidget | None = None, height: int = 28) -> None:
+    def __init__(self, parent: QWidget | None = None, height: int = 30) -> None:
         super().__init__(parent)
         self.setFixedHeight(height)
 
@@ -1250,7 +1481,7 @@ class _WakfuCopperBar(QFrame):
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         w, h = float(self.width()), float(self.height())
         path = QPainterPath()
-        r = 5.0
+        r = 6.0
         path.moveTo(0.0, h)
         path.lineTo(0.0, r)
         path.quadTo(0.0, 0.0, r, 0.0)
@@ -1260,28 +1491,52 @@ class _WakfuCopperBar(QFrame):
         path.closeSubpath()
         p.setClipPath(path)
 
-        grad = QLinearGradient(0, 0, 0, h)
-        grad.setColorAt(0.0, QColor(92, 82, 66, 236))
-        grad.setColorAt(0.55, QColor(68, 61, 49, 240))
-        grad.setColorAt(1.0, QColor(48, 43, 35, 244))
+        # Deep obsidian-bronze Smash ribbon base
+        grad = QLinearGradient(0, 0, w, 0)
+        grad.setColorAt(0.0, QColor(74, 64, 46, 246))
+        grad.setColorAt(0.32, QColor(44, 40, 36, 246))
+        grad.setColorAt(0.75, QColor(28, 33, 42, 246))
+        grad.setColorAt(1.0, QColor(21, 25, 33, 248))
         p.fillPath(path, grad)
 
-        tex = load_texture_qpixmap("header_copper" if self.width() > 360 else "header_copper_sm")
-        if tex is not None and not tex.isNull():
-            p.setOpacity(0.68)
-            p.drawPixmap(
-                0,
-                0,
-                tex.scaled(
-                    max(1, self.width()),
-                    max(1, self.height()),
-                    Qt.IgnoreAspectRatio,
-                    Qt.SmoothTransformation,
-                ),
-            )
-            p.setOpacity(1.0)
+        # Subtle Smash Ultimate diagonal speed-slash bands
+        p.setPen(Qt.NoPen)
+        slash1 = QPainterPath()
+        slash1.moveTo(w * 0.42, 0.0)
+        slash1.lineTo(w * 0.56, 0.0)
+        slash1.lineTo(w * 0.56 - h * 0.9, h)
+        slash1.lineTo(w * 0.42 - h * 0.9, h)
+        slash1.closeSubpath()
+        p.fillPath(slash1, QColor(232, 209, 137, 14))
 
-        p.setPen(QPen(QColor(232, 209, 137, 130), 1.0))
+        slash2 = QPainterPath()
+        slash2.moveTo(w * 0.62, 0.0)
+        slash2.lineTo(w * 0.68, 0.0)
+        slash2.lineTo(w * 0.68 - h * 0.9, h)
+        slash2.lineTo(w * 0.62 - h * 0.9, h)
+        slash2.closeSubpath()
+        p.fillPath(slash2, QColor(95, 201, 178, 15))
+
+        # Bold slanted left Wakfu gold accent wedge
+        wedge = QPainterPath()
+        wedge.moveTo(0.0, 0.0)
+        wedge.lineTo(10.0, 0.0)
+        wedge.lineTo(4.0, h)
+        wedge.lineTo(0.0, h)
+        wedge.closeSubpath()
+        wg = QLinearGradient(0.0, 0.0, 0.0, h)
+        wg.setColorAt(0.0, QColor("#fae492"))
+        wg.setColorAt(1.0, QColor("#b89545"))
+        p.fillPath(wedge, wg)
+
+        # Subtle top specular glint + bold angled gold bottom trim
+        p.setPen(QPen(QColor(255, 244, 210, 48), 1.0))
+        p.drawLine(0, 1, self.width(), 1)
+        bot_g = QLinearGradient(0.0, h - 1.0, w, h - 1.0)
+        bot_g.setColorAt(0.0, QColor(246, 220, 126, 220))
+        bot_g.setColorAt(0.45, QColor(232, 209, 137, 135))
+        bot_g.setColorAt(1.0, QColor(95, 201, 178, 85))
+        p.setPen(QPen(bot_g, 1.5))
         p.drawLine(0, int(h) - 1, self.width(), int(h) - 1)
 
 
@@ -1347,9 +1602,9 @@ class _WakfuAnimatedTabBar(QFrame):
             _bind_i18n(btn, label_key_or_text if is_k else "", tip_key=tip_k)
         btn.setCheckable(True)
         btn.setCursor(Qt.PointingHandCursor)
-        btn.setFixedHeight(24 if self._compact else 27)
+        btn.setFixedHeight(25 if self._compact else 31)
         if icon_name:
-            pm = load_game_qpixmap(icon_name, 12 if self._compact else 13, "#dfd5bc")
+            pm = load_game_qpixmap(icon_name, 12 if self._compact else 14, "#efe4c6")
             if pm is not None and not pm.isNull():
                 btn.setIcon(QIcon(pm))
                 btn.setIconSize(pm.size())
@@ -1395,21 +1650,21 @@ class _WakfuAnimatedTabBar(QFrame):
             QTimer.singleShot(0, lambda: self._snap_indicator(animate=False))
 
     def _apply_btn_styles(self) -> None:
-        fs = "9px" if self._compact else "10px"
-        pad = "2px 4px" if self._compact else "3px 10px"
+        fs = "9px" if self._compact else "10.5px"
+        pad = "2px 5px" if self._compact else "4px 11px"
         for i, btn in enumerate(self._buttons):
             active = i == self._current_idx
             if btn.isChecked() != active:
                 btn.setChecked(active)
             btn.setStyleSheet(
-                f"QPushButton {{ background: rgba(108, 96, 72, 130); color: #fbf4e2; "
-                f"border: 1px solid rgba(232, 209, 137, 135); border-radius: 4px; "
-                f"font-size: {fs}; font-weight: bold; padding: {pad}; }}"
+                f"QPushButton {{ background: transparent; color: #fff8e2; "
+                f"border: none; border-radius: 4px; "
+                f"font-size: {fs}; font-weight: bold; letter-spacing: 0.4px; padding: {pad}; }}"
                 if active
-                else f"QPushButton {{ background: transparent; color: #a7acb4; "
-                f"border: 1px solid transparent; border-radius: 4px; "
-                f"font-size: {fs}; font-weight: bold; padding: {pad}; }}"
-                "QPushButton:hover { background: rgba(66, 62, 53, 140); color: #f0e8d4; }"
+                else f"QPushButton {{ background: transparent; color: #9ea8b6; "
+                f"border: none; border-radius: 4px; "
+                f"font-size: {fs}; font-weight: bold; letter-spacing: 0.3px; padding: {pad}; }}"
+                "QPushButton:hover { background: rgba(95, 201, 178, 28); color: #f6eed8; }"
             )
 
     def _snap_indicator(self, animate: bool) -> None:
@@ -1418,8 +1673,8 @@ class _WakfuAnimatedTabBar(QFrame):
         btn = self._buttons[self._current_idx]
         if not btn.isVisible() or btn.width() <= 0:
             return
-        tx = float(btn.x() + 4)
-        tw = float(max(12, btn.width() - 8))
+        tx = float(btn.x())
+        tw = float(max(18, btn.width()))
         if (not self._ind_ready) or (not animate) or (not _animations_enabled()) or (not self.isVisible()):
             self._anim_x.stop()
             self._anim_w.stop()
@@ -1460,14 +1715,37 @@ class _WakfuAnimatedTabBar(QFrame):
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
-        y = float(self.height()) - 2.5
-        bar_grad = QLinearGradient(self._ind_x, y, self._ind_x + self._ind_w, y)
-        bar_grad.setColorAt(0.0, QColor(232, 209, 137, 140))
-        bar_grad.setColorAt(0.5, QColor(248, 228, 162, 255))
-        bar_grad.setColorAt(1.0, QColor(232, 209, 137, 140))
+        h = float(self.height())
+        skew = 6.0 if not self._compact else 4.0
+        x0 = self._ind_x + 2.0
+        x1 = self._ind_x + self._ind_w - 2.0
+        y0 = 2.5
+        y1 = h - 2.5
+
+        # Smash Ultimate slanted parallelogram gliding active plate
+        poly = QPainterPath()
+        poly.moveTo(x0 + skew, y0)
+        poly.lineTo(x1 + skew * 0.35, y0)
+        poly.lineTo(x1 - skew * 0.65, y1)
+        poly.lineTo(x0, y1)
+        poly.closeSubpath()
+
+        fill_g = QLinearGradient(x0, y0, x1, y1)
+        fill_g.setColorAt(0.0, QColor(126, 106, 62, 185))
+        fill_g.setColorAt(0.55, QColor(78, 86, 74, 175))
+        fill_g.setColorAt(1.0, QColor(42, 92, 92, 180))
+        p.setPen(QPen(QColor(244, 218, 140, 190), 1.2))
+        p.setBrush(fill_g)
+        p.drawPath(poly)
+
+        # Bright angled gold-cyan energy underline
+        bar_grad = QLinearGradient(x0, y1, x1, y1)
+        bar_grad.setColorAt(0.0, QColor("#fae492"))
+        bar_grad.setColorAt(0.55, QColor("#fff3c2"))
+        bar_grad.setColorAt(1.0, QColor("#5fc9b2"))
         p.setPen(Qt.NoPen)
         p.setBrush(bar_grad)
-        p.drawRoundedRect(QRectF(self._ind_x, y - 0.5, self._ind_w, 2.4), 1.2, 1.2)
+        p.drawRoundedRect(QRectF(x0 + 2.0, h - 3.6, max(8.0, (x1 - x0) - 6.0), 2.8), 1.4, 1.4)
 
 
 class _WakfuAnimatedStack(QStackedWidget):
@@ -1668,35 +1946,150 @@ def _format_damage_html(
     return f'<b style="color:{col};">{html.escape(amount_txt)}</b>'
 
 
+class _SmashKpiTile(QFrame):
+    """Smash Bros. Ultimate x Wakfu slanted stat slab with hover diagonal glint animation."""
+
+    def __init__(self, accent_color: str) -> None:
+        super().__init__()
+        self._accent = QColor(accent_color)
+        self._hover_t: float = 0.0
+        self._sheen_t: float = -1.0
+        self.setProperty("hud_role", "kpi")
+        self.setProperty("kpi_accent", accent_color)
+        self.setAttribute(Qt.WA_Hover, True)
+        self.setStyleSheet("background: transparent; border: none;")
+
+        self._hover_anim = QVariantAnimation(self)
+        self._hover_anim.setDuration(180)
+        self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._hover_anim.valueChanged.connect(self._on_hover_val)
+
+        self._sheen_anim = QVariantAnimation(self)
+        self._sheen_anim.setDuration(380)
+        self._sheen_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._sheen_anim.valueChanged.connect(self._on_sheen_val)
+
+    def _on_hover_val(self, val: Any) -> None:
+        self._hover_t = float(val)
+        self.update()
+
+    def _on_sheen_val(self, val: Any) -> None:
+        self._sheen_t = float(val)
+        self.update()
+
+    def enterEvent(self, event) -> None:
+        if _animations_enabled():
+            self._hover_anim.stop()
+            self._hover_anim.setStartValue(self._hover_t)
+            self._hover_anim.setEndValue(1.0)
+            self._hover_anim.start()
+            self._sheen_anim.stop()
+            self._sheen_anim.setStartValue(0.0)
+            self._sheen_anim.setEndValue(1.0)
+            self._sheen_anim.start()
+        else:
+            self._hover_t = 1.0
+            self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        if _animations_enabled():
+            self._hover_anim.stop()
+            self._hover_anim.setStartValue(self._hover_t)
+            self._hover_anim.setEndValue(0.0)
+            self._hover_anim.start()
+        else:
+            self._hover_t = 0.0
+            self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        if w < 12 or h < 12:
+            return
+        cut = 9.0
+        rect = QRectF(1.0, 1.0, w - 2.0, h - 2.0)
+
+        # Chamfered Brawl/Ultimate card silhouette (angled top-right & bottom-left cuts)
+        path = QPainterPath()
+        path.moveTo(rect.left(), rect.top())
+        path.lineTo(rect.right() - cut, rect.top())
+        path.lineTo(rect.right(), rect.top() + cut)
+        path.lineTo(rect.right(), rect.bottom())
+        path.lineTo(rect.left() + cut, rect.bottom())
+        path.lineTo(rect.left(), rect.bottom() - cut)
+        path.closeSubpath()
+
+        p.save()
+        p.setClipPath(path)
+
+        bg = QLinearGradient(0.0, 0.0, w, h)
+        bg.setColorAt(0.0, QColor(33, 39, 50, 244))
+        bg.setColorAt(0.65, QColor(22, 26, 35, 246))
+        bg.setColorAt(1.0, QColor(15, 19, 26, 250))
+        p.fillPath(path, bg)
+
+        # Diagonal colored accent wash on the left side
+        wash = QLinearGradient(0.0, 0.0, w * 0.65, h * 0.4)
+        a_wash = int(round(46 + 34 * self._hover_t))
+        wash.setColorAt(0.0, QColor(self._accent.red(), self._accent.green(), self._accent.blue(), a_wash))
+        wash.setColorAt(1.0, QColor(self._accent.red(), self._accent.green(), self._accent.blue(), 0))
+        p.fillPath(path, wash)
+
+        # Bold slanted left Smash accent stripe
+        stripe = QPainterPath()
+        stripe.moveTo(rect.left(), rect.top())
+        stripe.lineTo(rect.left() + 9.0, rect.top())
+        stripe.lineTo(rect.left() + 3.0, rect.bottom())
+        stripe.lineTo(rect.left(), rect.bottom())
+        stripe.closeSubpath()
+        p.fillPath(stripe, self._accent)
+
+        # Animated diagonal hover sheen sweep
+        if 0.0 <= self._sheen_t < 1.0:
+            sx = -40.0 + (w + 80.0) * self._sheen_t
+            sh = QLinearGradient(sx - 24.0, 0.0, sx + 24.0, h)
+            sh.setColorAt(0.0, QColor(255, 255, 255, 0))
+            sh.setColorAt(0.5, QColor(255, 246, 214, 58))
+            sh.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.fillRect(rect, sh)
+        p.restore()
+
+        # Crisp border that brightens smoothly on hover
+        b_col = QColor(
+            self._accent.red(),
+            self._accent.green(),
+            self._accent.blue(),
+            int(round(110 + 115 * self._hover_t)),
+        )
+        p.setPen(QPen(b_col, 1.35 if self._hover_t > 0.2 else 1.1))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+
+
 def _make_kpi_tile(
     title: str,
     accent_color: str,
     icon_name: str | None = None,
     icon_tint: str | None = None,
 ) -> tuple[QFrame, QLabel, QLabel]:
-    tile = QFrame()
-    tile.setProperty("hud_role", "kpi")
-    tile.setProperty("kpi_accent", accent_color)
-    tile.setStyleSheet(
-        f"QFrame {{ background: rgba(29, 33, 40, 236); "
-        f"border-top: 2px solid {accent_color}; "
-        "border-left: 1px solid #353b45; border-right: 1px solid #353b45; "
-        "border-bottom: 1px solid #353b45; border-radius: 4px; }"
-    )
+    tile = _SmashKpiTile(accent_color)
     vbox = QVBoxLayout(tile)
-    vbox.setContentsMargins(6, 4, 6, 4)
-    vbox.setSpacing(1)
+    vbox.setContentsMargins(16, 8, 12, 8)
+    vbox.setSpacing(3)
 
     hdr_row = QHBoxLayout()
     hdr_row.setContentsMargins(0, 0, 0, 0)
-    hdr_row.setSpacing(3)
+    hdr_row.setSpacing(5)
     hdr_row.addStretch()
     if icon_name:
-        pm = load_game_qpixmap(icon_name, 11, tint=icon_tint)
+        pm = load_game_qpixmap(icon_name, 14, tint=icon_tint or accent_color)
         if pm is not None and not pm.isNull():
             ico_lbl = QLabel()
             ico_lbl.setPixmap(pm)
-            ico_lbl.setFixedSize(11, 11)
+            ico_lbl.setFixedSize(14, 14)
             ico_lbl.setStyleSheet("background: transparent; border: none;")
             hdr_row.addWidget(ico_lbl)
     is_key = has_key(title)
@@ -1705,7 +2098,7 @@ def _make_kpi_tile(
         _bind_i18n(top_lbl, title, upper=True)
     top_lbl.setAlignment(Qt.AlignCenter)
     top_lbl.setStyleSheet(
-        "color: #8fa0a8; font-size: 8px; font-weight: bold; "
+        "color: #becad4; font-size: 9.5px; font-weight: bold; letter-spacing: 0.7px; "
         "background: transparent; border: none;"
     )
     hdr_row.addWidget(top_lbl)
@@ -1715,14 +2108,14 @@ def _make_kpi_tile(
     val_lbl.setAlignment(Qt.AlignCenter)
     val_lbl.setTextFormat(Qt.RichText)
     val_lbl.setStyleSheet(
-        "color: #f2ead9; font-size: 13px; font-weight: bold; "
+        "color: #fff8e6; font-size: 22px; font-weight: bold; "
         "background: transparent; border: none;"
     )
     sub_lbl = QLabel("")
     sub_lbl.setAlignment(Qt.AlignCenter)
     sub_lbl.setTextFormat(Qt.RichText)
     sub_lbl.setStyleSheet(
-        "color: #9eb0b8; font-size: 9px; background: transparent; border: none;"
+        "color: #b4c4ce; font-size: 10px; font-weight: bold; background: transparent; border: none;"
     )
     vbox.addLayout(hdr_row)
     vbox.addWidget(val_lbl)
@@ -1784,6 +2177,82 @@ def _make_stat_pair(
     )
     grid.addWidget(val_lbl, row, base_col + 1, 1, 3 if span_value else 1)
     return val_lbl
+
+
+def _single_element_or_empty(by_element: dict[str, int]) -> str:
+    """Return the element key only if 100% of damage came from one element."""
+    pos = [k for k, v in by_element.items() if v > 0]
+    return pos[0] if len(pos) == 1 else ""
+
+
+def _render_elements_compact_html(
+    by_element: dict[str, int], total_damage: int, max_items: int = 3
+) -> str:
+    """Compact multi-element breakdown for Total Damage KPIs (never reduces multi-element damage to one)."""
+    entries = [
+        (elem, dmg)
+        for elem, dmg in sorted(by_element.items(), key=lambda kv: kv[1], reverse=True)
+        if dmg > 0
+    ]
+    if not entries:
+        return ""
+    if len(entries) == 1:
+        return _element_badge_html(entries[0][0], compact=True)
+    parts: list[str] = []
+    for elem, dmg in entries[:max_items]:
+        pct = int(round((dmg * 100) / total_damage)) if total_damage > 0 else 0
+        parts.append(f'{_element_badge_html(elem, compact=True)} <span style="color:#9eb0ba;">{pct}%</span>')
+    if len(entries) > max_items:
+        parts.append(f'<span style="color:#8fa0a8;">+{len(entries) - max_items}</span>')
+    return '<span style="color:#586770;"> · </span>'.join(parts)
+
+
+def _format_elements_compact_text(
+    by_element: dict[str, int], total_damage: int, max_items: int = 3
+) -> str:
+    """Plain-text element breakdown for the Discord Fight PNG KPI subtitle."""
+    entries = [
+        (elem, dmg)
+        for elem, dmg in sorted(by_element.items(), key=lambda kv: kv[1], reverse=True)
+        if dmg > 0
+    ]
+    if not entries:
+        return ""
+    if len(entries) == 1:
+        return tr_element(entries[0][0])
+    parts: list[str] = []
+    for elem, dmg in entries[:max_items]:
+        pct = int(round((dmg * 100) / total_damage)) if total_damage > 0 else 0
+        base, sub = _parse_element_key(elem)
+        short = tr_element(sub if (base == "Luz" and sub) else base)[:3]
+        parts.append(f"{short} {pct}%")
+    return " · ".join(parts)
+
+
+def _turn_casts_by_spell(turn: Any) -> dict[str, list[Any]]:
+    """Group individual per-turn casts by spell name, preserving cast order."""
+    grouped: dict[str, list[Any]] = {}
+    for tc in getattr(turn, "cast_list", None) or ():
+        grouped.setdefault(tc.spell, []).append(tc)
+    return grouped
+
+
+def _format_turn_casts_html(casts: list[Any], fallback_elem: str = "") -> str:
+    """Format individual cast damages for a spell cast multiple times in one turn."""
+    if len(casts) <= 1:
+        return ""
+    chips: list[str] = []
+    for tc in casts:
+        el = _single_element_or_empty(tc.by_element) if getattr(tc, "by_element", None) else ""
+        if not el:
+            el = tc.dominant_element() if hasattr(tc, "dominant_element") else fallback_elem
+        col = _element_color(el) if el else "#f2ead9"
+        crit_pfx = '<span style="color:#f5d378;">★</span>' if getattr(tc, "is_crit", False) else ""
+        if tc.damage > 0:
+            chips.append(f'{crit_pfx}<b style="color:{col};">{fmt_int(tc.damage)}</b>')
+        else:
+            chips.append(f'{crit_pfx}<span style="color:#788c94;">—</span>')
+    return '<span style="color:#586770;"> · </span>'.join(chips)
 
 
 def _render_elements_html(by_element: dict[str, int], total_damage: int) -> str:
@@ -1935,33 +2404,34 @@ def _create_spell_table_widget(
     container.setStyleSheet(_PANEL_QSS)
     container.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
     outer = QVBoxLayout(container)
-    outer.setContentsMargins(6, 5, 6, 5)
-    outer.setSpacing(3)
+    outer.setContentsMargins(8, 7, 8, 7)
+    outer.setSpacing(5)
 
     hdr = QHBoxLayout()
-    hdr.setContentsMargins(2, 0, 6, 2)
+    hdr.setContentsMargins(6, 0, 8, 2)
     hdr.setSpacing(4)
     hdr_css = (
-        "color: #7c8e96; font-size: 9px; font-weight: bold; "
+        "color: #93a6b2; font-size: 9px; font-weight: bold; letter-spacing: 0.3px; "
         "background: transparent; border: none;"
     )
     for text, width, align in (
         ("col_spell", 0, Qt.AlignLeft),
-        ("col_uses", 32, Qt.AlignRight),
-        ("col_crit", 28, Qt.AlignRight),
-        ("col_dmg", 54, Qt.AlignRight),
-        ("%", 32, Qt.AlignRight),
+        ("col_uses", 30, Qt.AlignRight),
+        ("col_crit", 30, Qt.AlignRight),
+        ("col_dmg", 58, Qt.AlignRight),
+        ("%", 34, Qt.AlignRight),
     ):
         is_key = has_key(text)
-        lbl = QLabel(tr(text) if is_key else text)
+        lbl = QLabel((tr(text) if is_key else text).upper())
         if is_key:
-            _bind_i18n(lbl, text)
+            _bind_i18n(lbl, text, upper=True)
         lbl.setStyleSheet(hdr_css)
         lbl.setAlignment(align | Qt.AlignVCenter)
         if width:
             lbl.setFixedWidth(width)
             hdr.addWidget(lbl)
         else:
+            lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             hdr.addWidget(lbl, 1)
     outer.addLayout(hdr)
 
@@ -1974,8 +2444,8 @@ def _create_spell_table_widget(
 
     inner = QWidget()
     rows_layout = QVBoxLayout(inner)
-    rows_layout.setContentsMargins(0, 0, 2, 0)
-    rows_layout.setSpacing(4)
+    rows_layout.setContentsMargins(0, 0, 3, 0)
+    rows_layout.setSpacing(6)
     rows_layout.addStretch()
     scroll.setWidget(inner)
     outer.addWidget(scroll, 1)
@@ -2039,9 +2509,12 @@ def _populate_spell_table(
                 "elem_col": dmg_col,
             }
         )
-        row_w.setMinimumHeight(28)
+        row_w.setMinimumHeight(40)
         row_w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        row_w.setStyleSheet("background: transparent; border: none;")
+        row_w.setStyleSheet(
+            f"QWidget {{ background: rgba(24, 29, 39, 215); "
+            f"border: 1px solid rgba(64, 74, 88, 130); border-left: 3px solid {dmg_col}; border-radius: 5px; }}"
+        )
         avg_dmg = sp.avg_damage()
         elem_tip = (
             " · ".join(
@@ -2055,41 +2528,42 @@ def _populate_spell_table(
             else tr("no_dmg_lbl")
         )
         vbox = QVBoxLayout(row_w)
-        vbox.setContentsMargins(2, 1, 2, 1)
-        vbox.setSpacing(2)
+        vbox.setContentsMargins(7, 5, 7, 5)
+        vbox.setSpacing(4)
 
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
         top.setSpacing(4)
 
-        sp_pm = load_spell_qpixmap(disp_name, 16)
+        sp_pm = load_spell_qpixmap(disp_name, 22)
         if sp_pm is not None:
             icon_lbl = QLabel()
-            icon_lbl.setFixedSize(16, 16)
+            icon_lbl.setFixedSize(22, 22)
             icon_lbl.setPixmap(sp_pm)
             icon_lbl.setStyleSheet("background: transparent; border: none;")
             top.addWidget(icon_lbl)
 
-        name_html = f'<span style="color:#eae4d5;">{html.escape(disp_name)}</span>'
+        name_html = f'<b style="color:#f5efe0;">{html.escape(disp_name)}</b>'
         if base_elem == "Luz" and sub_elem:
             sub_col = ELEM_COLORS.get(sub_elem, "#e5c86b")
             name_html += (
-                f' <span style="color:#f2dc7e;font-size:9px;">✦Luz</span>'
-                f'<b style="color:{sub_col};font-size:9px;">({html.escape(sub_elem)})</b>'
+                f' <span style="color:#f2dc7e;font-size:9.5px;">✦Luz</span>'
+                f'<b style="color:{sub_col};font-size:9.5px;">({html.escape(sub_elem)})</b>'
             )
         elif base_elem == "Luz":
-            name_html += ' <span style="color:#f2dc7e;font-size:9px;">✦Luz</span>'
+            name_html += ' <span style="color:#f2dc7e;font-size:9.5px;">✦Luz</span>'
 
         name_lbl = QLabel(name_html)
         name_lbl.setTextFormat(Qt.RichText)
-        name_lbl.setMinimumHeight(16)
+        name_lbl.setMinimumHeight(18)
+        name_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         name_lbl.setStyleSheet(
-            "color: #eae4d5; font-size: 10px; background: transparent; border: none;"
+            "color: #f5efe0; font-size: 11px; background: transparent; border: none;"
         )
         top.addWidget(name_lbl, 1)
 
-        uses_txt = str(sp.uses) if sp.uses > 0 else "—"
-        crit_txt = str(sp.crits) if sp.uses > 0 else "—"
+        uses_txt = f"×{sp.uses}" if sp.uses > 0 else "—"
+        crit_txt = f"★{sp.crits}" if sp.crits > 0 else ("0" if sp.uses > 0 else "—")
         dmg_txt = fmt_int(sp.damage) if sp.damage > 0 else "—"
         pct_val = (
             int(round((sp.damage * 100) / total_damage))
@@ -2098,17 +2572,17 @@ def _populate_spell_table(
         )
         pct_txt = f"{pct_val}%" if sp.damage > 0 else "—"
 
-        for txt, width, color in (
-            (uses_txt, 32, "#b5c2c9"),
-            (crit_txt, 28, "#d8b35a" if sp.crits > 0 else "#6e7d85"),
-            (dmg_txt, 54, dmg_col if sp.damage > 0 else "#6e7d85"),
-            (pct_txt, 32, "#35a7d8" if sp.damage > 0 else "#6e7d85"),
+        for txt, width, color, fsz, is_b in (
+            (uses_txt, 30, "#b8c7d0", "10px", True),
+            (crit_txt, 30, "#f6dc7e" if sp.crits > 0 else "#6e7d85", "10px", sp.crits > 0),
+            (dmg_txt, 58, dmg_col if sp.damage > 0 else "#6e7d85", "12px", sp.damage > 0),
+            (pct_txt, 34, "#66c8e8" if sp.damage > 0 else "#6e7d85", "10px", sp.damage > 0),
         ):
             val = QLabel(txt)
             val.setFixedWidth(width)
             val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             val.setStyleSheet(
-                f"color: {color}; font-size: 10px; font-weight: {'bold' if width == 54 and sp.damage > 0 else 'normal'}; "
+                f"color: {color}; font-size: {fsz}; font-weight: {'bold' if is_b else 'normal'}; "
                 "background: transparent; border: none;"
             )
             top.addWidget(val)
@@ -2117,7 +2591,7 @@ def _populate_spell_table(
 
         bar = QProgressBar()
         bar.setTextVisible(False)
-        bar.setFixedHeight(3)
+        bar.setFixedHeight(5)
         bar.setRange(0, max(1, max_dmg))
         bar.setValue(sp.damage if max_dmg > 0 else 0)
         if base_elem == "Luz" and sub_elem:
@@ -2126,12 +2600,12 @@ def _populate_spell_table(
                 f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #f2dc7e, stop:1 {sub_col})"
             )
         elif sp.damage > 0 and dom:
-            chunk_bg = dmg_col
+            chunk_bg = f"qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {dmg_col}, stop:1 #fff2c2)"
         else:
             chunk_bg = "#2ca8b8"
         bar.setStyleSheet(
-            "QProgressBar { background: #1e262c; border: none; border-radius: 1px; }"
-            f"QProgressBar::chunk {{ background: {chunk_bg}; border-radius: 1px; }}"
+            "QProgressBar { background: rgba(12, 16, 22, 230); border: none; border-radius: 2px; }"
+            f"QProgressBar::chunk {{ background: {chunk_bg}; border-radius: 2px; }}"
         )
         vbox.addWidget(bar)
         _seal_spell_row(row_w)
@@ -2269,15 +2743,16 @@ class _WakfuHeaderBar(QFrame):
             p.drawLine(0, int(h) - 1, self.width(), int(h) - 1)
             return
 
-        grad = QLinearGradient(0, 0, 0, h)
-        grad.setColorAt(0.0, QColor(36, 132, 144, 248))
-        grad.setColorAt(0.52, QColor(20, 88, 97, 248))
-        grad.setColorAt(1.0, QColor(13, 58, 66, 250))
+        grad = QLinearGradient(0, 0, w, h)
+        grad.setColorAt(0.0, QColor(24, 96, 108, 250))
+        grad.setColorAt(0.35, QColor(18, 66, 78, 250))
+        grad.setColorAt(0.72, QColor(22, 34, 48, 250))
+        grad.setColorAt(1.0, QColor(16, 22, 31, 252))
         p.fillPath(path, grad)
 
         tex = load_texture_qpixmap("header_medium" if self.width() > 420 else "header_small")
         if tex is not None and not tex.isNull():
-            p.setOpacity(0.76)
+            p.setOpacity(0.45)
             scaled = tex.scaled(
                 max(1, self.width()),
                 max(1, self.height()),
@@ -2287,16 +2762,35 @@ class _WakfuHeaderBar(QFrame):
             p.drawPixmap(0, 0, scaled)
             p.setOpacity(1.0)
 
-        # Top specular sheen
-        p.setPen(QPen(QColor(206, 248, 252, 65), 1.0))
-        p.drawLine(6, 1, max(6, self.width() - 7), 1)
+        # Signature Smash Ultimate diagonal teal & champagne-gold speed-slashes
+        p.setPen(Qt.NoPen)
+        for x_frac, width_px, col_s in (
+            (0.0, 12.0, QColor(246, 220, 126, 235)),
+            (0.28, 64.0, QColor(72, 206, 218, 34)),
+            (0.36, 16.0, QColor(246, 220, 126, 42)),
+            (0.70, 88.0, QColor(72, 206, 218, 22)),
+            (0.78, 12.0, QColor(246, 220, 126, 36)),
+        ):
+            sl = QPainterPath()
+            x0 = w * x_frac
+            sl.moveTo(x0, 0.0)
+            sl.lineTo(x0 + width_px, 0.0)
+            sl.lineTo(x0 + width_px - h * 0.55, h)
+            sl.lineTo(x0 - h * 0.55, h)
+            sl.closeSubpath()
+            p.fillPath(sl, col_s)
 
-        # Bottom golden-teal ornamental hairline with center pip
+        # Top specular sheen
+        p.setPen(QPen(QColor(216, 248, 252, 80), 1.0))
+        p.drawLine(8, 1, max(8, self.width() - 8), 1)
+
+        # Bottom golden-teal Smash metallic rim
         gold_line = QLinearGradient(0, h - 1, w, h - 1)
-        gold_line.setColorAt(0.0, QColor(58, 162, 174, 95))
-        gold_line.setColorAt(0.5, QColor(244, 212, 132, 220))
-        gold_line.setColorAt(1.0, QColor(58, 162, 174, 95))
-        p.setPen(QPen(gold_line, 1.4))
+        gold_line.setColorAt(0.0, QColor(246, 220, 126, 240))
+        gold_line.setColorAt(0.35, QColor(72, 206, 218, 200))
+        gold_line.setColorAt(0.75, QColor(246, 220, 126, 210))
+        gold_line.setColorAt(1.0, QColor(72, 206, 218, 130))
+        p.setPen(QPen(gold_line, 1.8))
         p.drawLine(0, int(h) - 1, self.width(), int(h) - 1)
 
 
@@ -2377,6 +2871,25 @@ class _WakfuShellFrame(QFrame):
             p.setOpacity(1.0)
 
         if self.height() > 140:
+            # Smash Bros. Ultimate diagonal geometric backdrop light-planes (Wakfu teal & gold)
+            w_f, h_f = rect.width(), rect.height()
+            p.setPen(Qt.NoPen)
+            band1 = QPainterPath()
+            band1.moveTo(w_f * 0.52, 0.0)
+            band1.lineTo(w_f * 0.76, 0.0)
+            band1.lineTo(w_f * 0.40, h_f)
+            band1.lineTo(w_f * 0.16, h_f)
+            band1.closeSubpath()
+            p.fillPath(band1, QColor(72, 206, 218, 14))
+
+            band2 = QPainterPath()
+            band2.moveTo(w_f * 0.78, 0.0)
+            band2.lineTo(w_f * 0.87, 0.0)
+            band2.lineTo(w_f * 0.51, h_f)
+            band2.lineTo(w_f * 0.42, h_f)
+            band2.closeSubpath()
+            p.fillPath(band2, QColor(246, 220, 126, 13))
+
             engraving = load_texture_qpixmap("endturn_engraving")
             if engraving is not None and not engraving.isNull():
                 p.setOpacity(0.05)
@@ -2388,16 +2901,20 @@ class _WakfuShellFrame(QFrame):
                 p.setOpacity(1.0)
 
         p.setClipping(False)
-        # Matte stone outer border + delicate warm bronze-gold inner bevel (authentic Wakfu Neo-UI)
-        p.setPen(QPen(QColor("#3d434e"), 1.0))
+        # Crisp metallic dual-tone Smash shell border + warm gold corner slashes
+        shell_rim = QLinearGradient(0, 0, rect.width(), rect.height())
+        shell_rim.setColorAt(0.0, QColor(232, 209, 137, 175))
+        shell_rim.setColorAt(0.5, QColor(68, 128, 142, 155))
+        shell_rim.setColorAt(1.0, QColor(232, 209, 137, 155))
+        p.setPen(QPen(shell_rim, 1.4))
         p.drawRoundedRect(rect, 6.0, 6.0)
-        p.setPen(QPen(QColor(218, 194, 132, 46), 1.0))
+        p.setPen(QPen(QColor(218, 194, 132, 52), 1.0))
         p.drawRoundedRect(rect.adjusted(1.5, 1.5, -1.5, -1.5), 5.0, 5.0)
 
-        # Subtle warm-gold Wakfu corner brackets
-        p.setPen(QPen(QColor(224, 198, 128, 145), 1.2))
+        # Bold Wakfu x Smash corner chevrons
+        p.setPen(QPen(QColor(246, 220, 126, 195), 1.6))
         x1, y1, x2, y2 = int(rect.left()) + 3, int(rect.top()) + 3, int(rect.right()) - 3, int(rect.bottom()) - 3
-        pin = 6
+        pin = 10
         for cx, cy, dx, dy in (
             (x1, y1, pin, pin),
             (x2, y1, -pin, pin),

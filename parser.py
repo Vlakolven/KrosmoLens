@@ -7,7 +7,7 @@ import json
 import os
 import re
 import time
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -348,6 +348,20 @@ class SpellStats:
 
 
 @dataclass
+class TurnCast:
+    """One individual spell cast (or DoT/proc tick) inside a turn."""
+
+    spell: str
+    damage: int = 0
+    hits: int = 0
+    is_crit: bool = False
+    by_element: dict[str, int] = field(default_factory=dict)
+
+    def dominant_element(self) -> str:
+        return _dominant_element(self.by_element)
+
+
+@dataclass
 class TurnStats:
     number: int = 1
     damage_dealt: int = 0
@@ -360,6 +374,7 @@ class TurnStats:
     best_hit: tuple[int, str, str] = (0, "", "")
     best_hit_element: str = ""
     spells: dict[str, SpellStats] = field(default_factory=dict)
+    cast_list: list[TurnCast] = field(default_factory=list)
     by_element: dict[str, int] = field(default_factory=dict)
     damage_taken_by: dict[str, int] = field(default_factory=dict)
 
@@ -463,6 +478,8 @@ class FightStats:
     damage_taken: int = 0
     healing: int = 0
     armor: int = 0
+    # shortcut: passive Wakfu logs do not emit timed shield expiry, so local_armor_pool tracks gained armor consumed by hits in this fight
+    local_armor_pool: int = 0
     hits: int = 0
     casts: int = 0
     crits: int = 0
@@ -554,6 +571,56 @@ class FightStats:
             "best_heal": self.ranking_best_heal,
             "best_armor": self.ranking_best_armor,
         }
+
+    def ally_podium(self, local_name: str = "") -> list[dict[str, Any]]:
+        """Return all participating allies sorted by damage dealt descending (with fallback for older history)."""
+        entries: list[dict[str, Any]] = []
+        if self.party_members:
+            for m in self.party_ranking():
+                entries.append(
+                    {
+                        "name": m.name,
+                        "damage": int(m.damage_dealt),
+                        "healing": int(m.healing_done),
+                        "armor": int(m.armor),
+                        "best_hit": int(m.best_hit[0]) if m.best_hit else 0,
+                        "is_local": bool(m.is_local_player or (local_name and m.name == local_name)),
+                        "breed_id": m.breed_id,
+                    }
+                )
+        elif self.ranking_damage:
+            for nm, (tot, is_en) in self.ranking_damage.items():
+                if not is_en and tot > 0:
+                    entries.append(
+                        {
+                            "name": nm,
+                            "damage": int(tot),
+                            "healing": 0,
+                            "armor": 0,
+                            "best_hit": 0,
+                            "is_local": bool(local_name and nm == local_name),
+                            "breed_id": self.ally_breeds.get(nm),
+                        }
+                    )
+            entries.sort(key=lambda e: (-e["damage"], e["name"].lower()))
+        elif self.damage_dealt > 0 or self.healing > 0 or self.armor > 0:
+            nm = local_name or (sorted(self.players)[0] if self.players else "")
+            if nm:
+                entries.append(
+                    {
+                        "name": nm,
+                        "damage": int(self.damage_dealt),
+                        "healing": int(self.healing),
+                        "armor": int(self.armor),
+                        "best_hit": int(self.best_hit[0]) if self.best_hit else 0,
+                        "is_local": True,
+                        "breed_id": self.ally_breeds.get(nm),
+                    }
+                )
+        total_dmg = sum(e["damage"] for e in entries)
+        for e in entries:
+            e["share_pct"] = (e["damage"] * 100.0 / total_dmg) if total_dmg > 0 else 0.0
+        return entries
 
     def recorded_date_str(self) -> str:
         """Return YYYY-MM-DD local date when recorded_at is set, else empty string."""
@@ -856,7 +923,28 @@ class WakfuState:
         self.last_expired_state: tuple[str, str, bool] | None = None
         self.combat_events: list[dict[str, Any]] = []
         self.combat_event_seq: int = 0
+        self.floating_deltas: deque[dict[str, Any]] = deque(maxlen=64)
+        self.floating_delta_seq: int = 0
+        self.xp_gain_seq: int = 0
+        self.last_xp_event: dict[str, Any] | None = None
         self.active_build_tag: str = ""
+
+    def _emit_floating_delta(
+        self, kind: str, amount: int, bootstrap: bool = False, **extra: Any
+    ) -> None:
+        """Record an ephemeral local-player hit/heal/armor event for the HUD & vignette overlays."""
+        if bootstrap or self.awaiting_character or amount <= 0:
+            return
+        self.floating_delta_seq += 1
+        ev: dict[str, Any] = {
+            "seq": self.floating_delta_seq,
+            "kind": kind,
+            "amount": int(amount),
+            "wall": time.monotonic(),
+        }
+        if extra:
+            ev.update(extra)
+        self.floating_deltas.append(ev)
 
     def _emit_combat_event(
         self, kind: str, bootstrap: bool = False, **payload: Any
@@ -1226,6 +1314,79 @@ class WakfuState:
             "progress_pct": progress_pct,
         }
 
+    def ranking_history_summary(self, only_groups: bool = False) -> dict[str, Any]:
+        """Aggregate combat winners (#1 MVPs), Top-3 podium counts, and per-fight podiums across history."""
+        local_name = str(self.player_name or "")
+        agg: dict[str, dict[str, Any]] = {}
+        fight_rows: list[dict[str, Any]] = []
+
+        for f in reversed(self.fight_history):
+            podium = f.ally_podium(local_name=local_name)
+            if not podium:
+                continue
+            group_size = max(len(podium), len(f.players))
+            if only_groups and group_size < 2:
+                continue
+            has_dmg = podium[0]["damage"] > 0
+            winner = podium[0] if has_dmg else None
+            for rank_idx, entry in enumerate(podium):
+                nm = entry["name"]
+                rec = agg.get(nm)
+                if rec is None:
+                    rec = {
+                        "name": nm,
+                        "wins": 0,
+                        "podiums": 0,
+                        "fights": 0,
+                        "total_damage": 0,
+                        "total_healing": 0,
+                        "best_hit": 0,
+                        "is_local": bool(entry["is_local"]),
+                        "breed_id": entry.get("breed_id"),
+                    }
+                    agg[nm] = rec
+                rec["fights"] += 1
+                rec["total_damage"] += int(entry["damage"])
+                rec["total_healing"] += int(entry["healing"])
+                if int(entry["best_hit"]) > rec["best_hit"]:
+                    rec["best_hit"] = int(entry["best_hit"])
+                if entry.get("is_local"):
+                    rec["is_local"] = True
+                if rec["breed_id"] is None and entry.get("breed_id") is not None:
+                    rec["breed_id"] = entry["breed_id"]
+                if has_dmg and entry["damage"] > 0:
+                    if rank_idx == 0:
+                        rec["wins"] += 1
+                    if rank_idx < 3:
+                        rec["podiums"] += 1
+
+            fight_rows.append(
+                {
+                    "fight": f,
+                    "number": f.number,
+                    "clock": f.start_clock,
+                    "recorded_at": f.recorded_at,
+                    "group_size": group_size,
+                    "winner": winner,
+                    "top3": podium[:3],
+                    "all_ranked": podium,
+                    "best_crit": f.ranking_best_crit,
+                    "best_hit": f.ranking_best_hit,
+                    "best_heal": f.ranking_best_heal,
+                    "best_armor": f.ranking_best_armor,
+                }
+            )
+
+        winners = sorted(
+            agg.values(),
+            key=lambda r: (-r["wins"], -r["podiums"], -r["total_damage"], r["name"].lower()),
+        )
+        return {
+            "winners": winners,
+            "fights": fight_rows,
+            "total_fights": len(fight_rows),
+        }
+
     @staticmethod
     def _normalize_date_bounds(
         start_date: str | None, end_date: str | None
@@ -1473,10 +1634,17 @@ class WakfuState:
                 return False
         return self._is_player(name, fight)
 
-    def _note_turn_actor(self, fight: FightStats, name: str) -> None:
+    def _note_turn_actor(
+        self, fight: FightStats, name: str, authoritative: bool = True
+    ) -> None:
         """Record which combatant currently owns the open turn segment."""
         clean = (name or "").strip()
-        if clean:
+        if not clean:
+            return
+        if authoritative:
+            fight.turn_actor = clean
+        elif fight.turn_actor is None and self._is_local_player(clean, fight):
+            # Resource aura ticks (e.g. Belaura marfil on summons/mobs) must never overwrite the turn owner.
             fight.turn_actor = clean
 
     def _ensure_party_member(
@@ -1932,10 +2100,11 @@ class WakfuState:
                 self.switch_character(who.strip(), keep_active_fight=True)
             elif self.player_name is None:
                 self.switch_character(who.strip(), keep_active_fight=True)
+            prev_this_lvl = int(self.session.xp_this_level or 0)
+            prev_rem = int(self.session.xp_to_next_level or 0)
             self.session.xp += xp_amt
             self.session.level_ups += lvls
             if lvls > 0:
-                prev_rem = self.session.xp_to_next_level or 0
                 self.session.xp_this_level = (
                     max(0, xp_amt - prev_rem) if lvls == 1 and prev_rem > 0 else 0
                 )
@@ -1946,6 +2115,28 @@ class WakfuState:
             if self.current_fight is not None:
                 self.current_fight.xp += xp_amt
                 self.current_fight.level_ups += lvls
+            if not bootstrap and not self.awaiting_character and xp_amt > 0:
+                new_rem = int(self.session.xp_to_next_level or 0)
+                new_this_lvl = int(self.session.xp_this_level or 0)
+                if lvls > 0:
+                    prev_tot = prev_this_lvl + prev_rem
+                    prev_pct = (prev_this_lvl / prev_tot) if prev_tot > 0 else 0.0
+                    new_pct = 1.0
+                else:
+                    new_tot = new_this_lvl + new_rem
+                    prev_tot = prev_this_lvl + (prev_rem if prev_rem > 0 else (new_rem + xp_amt))
+                    prev_pct = (prev_this_lvl / prev_tot) if prev_tot > 0 else 0.0
+                    new_pct = (new_this_lvl / new_tot) if new_tot > 0 else 0.0
+                self.xp_gain_seq += 1
+                self.last_xp_event = {
+                    "seq": self.xp_gain_seq,
+                    "xp": xp_amt,
+                    "levels": lvls,
+                    "xp_to_next": new_rem,
+                    "prev_pct": max(0.0, min(1.0, prev_pct)),
+                    "new_pct": max(0.0, min(1.0, new_pct)),
+                    "wall": time.monotonic(),
+                }
             if lvls > 0:
                 self._emit_combat_event("level_up", bootstrap=bootstrap, levels=lvls)
             return True
@@ -1955,11 +2146,18 @@ class WakfuState:
             if self.current_fight is not None:
                 fight = self.current_fight
                 fight.last_turn_carry_s = int(m_turn_end.group(1))
-                actor = (fight.turn_actor or "").strip() or (fight.last_caster or "").strip()
+                actor = (
+                    (fight.turn_actor or "").strip()
+                    or (self.player_name or "").strip()
+                    or (fight.last_caster or "").strip()
+                )
                 fight.last_turn_actor = actor or None
                 if actor and self._is_local_player(actor, fight):
                     fight.local_turn_ends += 1
                 fight.turn_actor = None
+                fight.last_spell = None
+                fight.last_caster = None
+                fight.last_cast_crit = False
                 closed_turn = fight.current_turn
                 fight.turn_history.append(closed_turn)
                 next_num = len(fight.turn_history) + 1
@@ -2017,6 +2215,7 @@ class WakfuState:
                     f_sp.uses += 1
                     t_sp.uses += 1
                     s_sp.uses += 1
+                    turn.cast_list.append(TurnCast(spell=spell, is_crit=is_crit))
                     if is_crit:
                         fight.crits += 1
                         turn.crits += 1
@@ -2084,6 +2283,16 @@ class WakfuState:
                         fight.damage_taken += amount
                         turn.damage_taken += amount
                         self.session.total_damage_taken += amount
+                        armor_hit = min(fight.local_armor_pool, amount)
+                        hp_hit = max(0, amount - armor_hit)
+                        fight.local_armor_pool = max(0, fight.local_armor_pool - armor_hit)
+                        self._emit_floating_delta(
+                            "damage_taken",
+                            amount,
+                            bootstrap=bootstrap,
+                            armor_dmg=armor_hit,
+                            hp_dmg=hp_hit,
+                        )
                         if is_parry:
                             fight.player_parries += 1
                             self.session.total_player_parries += 1
@@ -2224,6 +2433,25 @@ class WakfuState:
                         sp.by_element[elem_key] = sp.by_element.get(elem_key, 0) + amount
                         if amount > sp.max_hit:
                             sp.max_hit = amount
+                    if (
+                        turn.cast_list
+                        and turn.cast_list[-1].spell == spell_label
+                        and fight.last_spell == spell_label
+                    ):
+                        tc = turn.cast_list[-1]
+                        tc.damage += amount
+                        tc.hits += 1
+                        tc.by_element[elem_key] = tc.by_element.get(elem_key, 0) + amount
+                    else:
+                        turn.cast_list.append(
+                            TurnCast(
+                                spell=spell_label,
+                                damage=amount,
+                                hits=1,
+                                is_crit=bool(fight.last_cast_crit and fight.last_spell == spell_label),
+                                by_element={elem_key: amount},
+                            )
+                        )
 
                     prev_fight_best = fight.best_hit[0]
                     is_new_best = amount > prev_fight_best and prev_fight_best > 0
@@ -2278,6 +2506,7 @@ class WakfuState:
                     fight.healing += amount
                     turn.healing += amount
                     self.session.total_healing += amount
+                    self._emit_floating_delta("heal", amount, bootstrap=bootstrap)
                     if not (fight.last_caster and self._is_player(fight.last_caster, fight)):
                         pm_t.healing_done += amount
                         self.session.party_healing[pm_t.name] = (
@@ -2325,8 +2554,10 @@ class WakfuState:
                 is_loc = self._is_local_player(target, fight)
                 if is_loc:
                     fight.armor += amt
+                    fight.local_armor_pool += amt
                     fight.current_turn.armor += amt
                     self.session.total_armor += amt
+                    self._emit_floating_delta("armor", amt, bootstrap=bootstrap)
                 caster_nm = (
                     fight.last_caster
                     if fight.last_caster and self._is_player(fight.last_caster, fight)
@@ -2523,7 +2754,7 @@ class WakfuState:
             fight.mark_combat_started(ts)
             target, raw_val, kind = m_res.groups()
             target = target.strip()
-            self._note_turn_actor(fight, target)
+            self._note_turn_actor(fight, target, authoritative=False)
             val = int(raw_val)
             if val == 0:
                 return False
@@ -2764,6 +2995,16 @@ def fight_to_dict(fight: FightStats) -> dict[str, Any]:
                 "best_hit_element": t.best_hit_element,
                 "by_element": dict(t.by_element),
                 "spells": {sn: _spell_to_dict(sp) for sn, sp in t.spells.items()},
+                "cast_list": [
+                    {
+                        "s": c.spell,
+                        "d": c.damage,
+                        "h": c.hits,
+                        "c": c.is_crit,
+                        "e": dict(c.by_element),
+                    }
+                    for c in t.cast_list
+                ],
             }
             for t in fight.turn_history
         ],
@@ -2807,6 +3048,31 @@ def fight_to_dict(fight: FightStats) -> dict[str, Any]:
         "stat_mods_player": dict(fight.stat_mods_player),
         "stat_mods_enemies": dict(fight.stat_mods_enemies),
         "build_tag": fight.build_tag,
+        "ranking_damage": {
+            str(k): [int(v[0]), bool(v[1])] for k, v in fight.ranking_damage.items()
+        },
+        "ranking_best_crit": [
+            int(fight.ranking_best_crit[0]),
+            str(fight.ranking_best_crit[1]),
+            str(fight.ranking_best_crit[2]),
+            bool(fight.ranking_best_crit[3]),
+        ],
+        "ranking_best_hit": [
+            int(fight.ranking_best_hit[0]),
+            str(fight.ranking_best_hit[1]),
+            str(fight.ranking_best_hit[2]),
+            bool(fight.ranking_best_hit[3]),
+        ],
+        "ranking_best_heal": [
+            int(fight.ranking_best_heal[0]),
+            str(fight.ranking_best_heal[1]),
+            bool(fight.ranking_best_heal[2]),
+        ],
+        "ranking_best_armor": [
+            int(fight.ranking_best_armor[0]),
+            str(fight.ranking_best_armor[1]),
+            bool(fight.ranking_best_armor[2]),
+        ],
     }
 
 
@@ -2838,6 +3104,19 @@ def fight_from_dict(data: dict[str, Any]) -> FightStats:
                     str(sn): _spell_from_dict(sp)
                     for sn, sp in (td.get("spells") or {}).items()
                 },
+                cast_list=[
+                    TurnCast(
+                        spell=str(cd.get("s", "")),
+                        damage=int(cd.get("d", 0) or 0),
+                        hits=int(cd.get("h", 0) or 0),
+                        is_crit=bool(cd.get("c", False)),
+                        by_element={
+                            str(k): int(v) for k, v in (cd.get("e") or {}).items()
+                        },
+                    )
+                    for cd in (td.get("cast_list") or [])
+                    if isinstance(cd, dict) and cd.get("s")
+                ],
                 by_element={
                     str(k): int(v) for k, v in (td.get("by_element") or {}).items()
                 },
@@ -2959,6 +3238,23 @@ def fight_from_dict(data: dict[str, Any]) -> FightStats:
         },
         build_tag=str(data.get("build_tag", "") or ""),
     )
+    raw_rd = data.get("ranking_damage")
+    if isinstance(raw_rd, dict):
+        for k, v in raw_rd.items():
+            if isinstance(v, (list, tuple)) and len(v) >= 2:
+                fight.ranking_damage[str(k)] = (int(v[0]), bool(v[1]))
+    rbc = data.get("ranking_best_crit")
+    if isinstance(rbc, (list, tuple)) and len(rbc) >= 4:
+        fight.ranking_best_crit = (int(rbc[0]), str(rbc[1]), str(rbc[2]), bool(rbc[3]))
+    rbh = data.get("ranking_best_hit")
+    if isinstance(rbh, (list, tuple)) and len(rbh) >= 4:
+        fight.ranking_best_hit = (int(rbh[0]), str(rbh[1]), str(rbh[2]), bool(rbh[3]))
+    rbhl = data.get("ranking_best_heal")
+    if isinstance(rbhl, (list, tuple)) and len(rbhl) >= 3:
+        fight.ranking_best_heal = (int(rbhl[0]), str(rbhl[1]), bool(rbhl[2]))
+    rba = data.get("ranking_best_armor")
+    if isinstance(rba, (list, tuple)) and len(rba) >= 3:
+        fight.ranking_best_armor = (int(rba[0]), str(rba[1]), bool(rba[2]))
     if turns:
         fight.current_turn = turns[-1]
     return fight

@@ -46,6 +46,7 @@ from art import (
     pil_to_qpixmap,
 )
 from i18n import get_language, tr
+from ui_common import paint_smash_hero_backdrop
 from wakfu_builder_data import (
     ALL_SLOTS,
     APTITUDE_DEFS,
@@ -369,9 +370,11 @@ class _EquipSlotButton(QPushButton):
             self._lvl_lbl.hide()
             self.setToolTip(f"<b>{html.escape(slot_lbl)}</b><br>{html.escape(tr('bld_slot_empty_tip'))}")
             self.setStyleSheet(
-                "QPushButton { background: rgba(19, 23, 30, 215); color: #7e8794; "
-                "border: 1px solid #3c4350; border-radius: 6px; font-size: 9px; font-weight: bold; }"
-                "QPushButton:hover { background: rgba(44, 41, 34, 235); border: 1px solid #e8d189; color: #f5e6ba; }"
+                "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(30, 36, 48, 232), stop:1 rgba(16, 20, 28, 240)); "
+                "color: #95a4b4; border: 1px solid #445062; border-left: 3px solid #59677c; "
+                "border-radius: 6px; font-size: 9.5px; font-weight: bold; }"
+                "QPushButton:hover { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(74, 62, 38, 240), stop:1 rgba(32, 36, 46, 240)); "
+                "border: 1px solid #fae492; border-left: 3px solid #ffffff; color: #fff8e2; }"
             )
             self.update()
             return
@@ -439,15 +442,7 @@ class _DollBackdropWidget(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setRenderHint(QPainter.SmoothPixmapTransform, True)
         r = self.rect()
-        p.fillRect(r, QColor(15, 19, 25, 220))
-
-        if self._bg_pm is not None and not self._bg_pm.isNull():
-            scaled_bg = self._bg_pm.scaled(r.size(), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            bx = (r.width() - scaled_bg.width()) // 2
-            by = (r.height() - scaled_bg.height()) // 2
-            p.setOpacity(0.32)
-            p.drawPixmap(bx, by, scaled_bg)
-            p.setOpacity(1.0)
+        paint_smash_hero_backdrop(p, QRectF(r), "#45c9d8")
 
         if self._char_pm is not None and not self._char_pm.isNull():
             max_w = max(80, r.width() - 8)
@@ -1406,15 +1401,17 @@ class BuilderView(QWidget):
             "selection-background-color: #4c4435; border: 1px solid #756950; }"
         )
         btn_css = (
-            "QPushButton { background: #232832; color: #ece5d5; border: 1px solid #524c3e; "
-            "border-radius: 4px; font-size: 10px; font-weight: bold; padding: 3px 8px; }"
-            "QPushButton:hover { background: #463f31; border-color: #e8d189; color: #ffffff; }"
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2c3340, stop:1 #1b2029); "
+            "color: #f0eadc; border: 1px solid #485364; border-left: 3px solid #6b7a8e; border-radius: 5px; "
+            "font-size: 10px; font-weight: bold; padding: 3px 10px; }"
+            "QPushButton:hover { background: #463f31; border-color: #fae492; border-left-color: #ffffff; color: #ffffff; }"
         )
 
         # --- Top Bar: Level + Build Preset Manager + Catalog Status ---
         bar = QFrame()
         bar.setStyleSheet(
-            "QFrame { background: rgba(21, 25, 32, 232); border: 1px solid #39404c; border-radius: 5px; }"
+            "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(26, 32, 42, 240), stop:1 rgba(18, 22, 30, 245)); "
+            "border: 1px solid #445062; border-left: 3px solid #48b9c7; border-radius: 6px; }"
         )
         bl = QHBoxLayout(bar)
         bl.setContentsMargins(8, 5, 8, 5)
@@ -1551,25 +1548,27 @@ class BuilderView(QWidget):
 
         # Paso 2 quick buttons: Engarces/Sublimaciones & Aptitudes
         p2_row = QHBoxLayout()
-        p2_row.setSpacing(5)
+        p2_row.setSpacing(6)
         self.enchant_btn = QPushButton(tr("bld_ench_btn", n=0))
-        self.enchant_btn.setFixedHeight(25)
+        self.enchant_btn.setFixedHeight(28)
         self.enchant_btn.setCursor(Qt.PointingHandCursor)
         self.enchant_btn.setStyleSheet(
-            "QPushButton { background: rgba(74, 52, 92, 225); color: #f4e6ff; "
-            "border: 1px solid #b882e8; border-radius: 4px; font-size: 9px; font-weight: bold; padding: 2px 6px; }"
-            "QPushButton:hover { background: rgba(96, 68, 120, 240); border-color: #e6c4ff; }"
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(96, 62, 128, 235), stop:1 rgba(52, 34, 72, 240)); "
+            "color: #f8edff; border: 1px solid #c690f2; border-left: 3px solid #e8c4ff; "
+            "border-radius: 5px; font-size: 9.5px; font-weight: bold; padding: 2px 8px; }"
+            "QPushButton:hover { background: rgba(118, 76, 154, 245); border-color: #f2dc7e; }"
         )
         self.enchant_btn.clicked.connect(lambda: self._open_enchant_dialog(""))
         p2_row.addWidget(self.enchant_btn, 1)
 
         self.aptitudes_btn = QPushButton(tr("bld_apt_btn", used=0, total=232))
-        self.aptitudes_btn.setFixedHeight(25)
+        self.aptitudes_btn.setFixedHeight(28)
         self.aptitudes_btn.setCursor(Qt.PointingHandCursor)
         self.aptitudes_btn.setStyleSheet(
-            "QPushButton { background: rgba(34, 72, 68, 225); color: #e4fbf6; "
-            "border: 1px solid #5cc4b4; border-radius: 4px; font-size: 9px; font-weight: bold; padding: 2px 6px; }"
-            "QPushButton:hover { background: rgba(46, 94, 88, 240); border-color: #9bf0e2; }"
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(38, 102, 96, 235), stop:1 rgba(20, 56, 54, 240)); "
+            "color: #ebfffb; border: 1px solid #66d4c4; border-left: 3px solid #a8fff0; "
+            "border-radius: 5px; font-size: 9.5px; font-weight: bold; padding: 2px 8px; }"
+            "QPushButton:hover { background: rgba(48, 126, 118, 245); border-color: #f2dc7e; }"
         )
         self.aptitudes_btn.clicked.connect(self._open_aptitudes_dialog)
         p2_row.addWidget(self.aptitudes_btn, 1)
@@ -1628,11 +1627,12 @@ class BuilderView(QWidget):
         def _make_stat_tile(key: str, ico: str, lbl_txt: str, color: str) -> QFrame:
             box = QFrame()
             box.setStyleSheet(
-                "QFrame { background: rgba(29, 34, 43, 215); border: 1px solid #3c4452; border-radius: 4px; }"
+                f"QFrame {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(32, 38, 49, 232), stop:1 rgba(18, 22, 30, 238)); "
+                f"border: 1px solid #3f495a; border-left: 3px solid {color}; border-radius: 5px; }}"
             )
             hl = QHBoxLayout(box)
-            hl.setContentsMargins(6, 4, 7, 4)
-            hl.setSpacing(5)
+            hl.setContentsMargins(7, 5, 8, 5)
+            hl.setSpacing(6)
             il = QLabel()
             il.setFixedSize(16, 16)
             il.setStyleSheet("background: transparent; border: none;")
@@ -1641,10 +1641,10 @@ class BuilderView(QWidget):
                 il.setPixmap(pm)
             hl.addWidget(il)
             nl = self._bind_i18n(QLabel(tr(lbl_txt)), lbl_txt)
-            nl.setStyleSheet("color: #9ea6b2; font-size: 9px; font-weight: bold; background: transparent; border: none;")
+            nl.setStyleSheet("color: #b4c2ce; font-size: 9.5px; font-weight: bold; background: transparent; border: none;")
             hl.addWidget(nl, 1)
             vl = QLabel("0")
-            vl.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: bold; background: transparent; border: none;")
+            vl.setStyleSheet(f"color: {color}; font-size: 12.5px; font-weight: bold; background: transparent; border: none;")
             hl.addWidget(vl)
             self._stat_val_lbls[key] = vl
             return box
@@ -1680,31 +1680,31 @@ class BuilderView(QWidget):
             card = QFrame()
             ec = QColor(ecol)
             card.setStyleSheet(
-                f"QFrame {{ background: rgba(25, 30, 39, 220); "
-                f"border: 1px solid rgba({ec.red()}, {ec.green()}, {ec.blue()}, 115); border-radius: 5px; }}"
+                f"QFrame {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba({ec.red()}, {ec.green()}, {ec.blue()}, 44), stop:0.65 rgba(22, 26, 35, 236), stop:1 rgba(15, 19, 26, 242)); "
+                f"border: 1px solid rgba({ec.red()}, {ec.green()}, {ec.blue()}, 145); border-left: 3px solid {ecol}; border-radius: 6px; }}"
             )
             cl = QVBoxLayout(card)
-            cl.setContentsMargins(6, 4, 6, 5)
+            cl.setContentsMargins(8, 5, 7, 6)
             cl.setSpacing(2)
 
             top_r = QHBoxLayout()
-            top_r.setSpacing(4)
+            top_r.setSpacing(5)
             ic = QLabel()
-            ic.setFixedSize(14, 14)
+            ic.setFixedSize(15, 15)
             ic.setStyleSheet("background: transparent; border: none;")
-            pm = load_game_qpixmap(m_ico, 14)
+            pm = load_game_qpixmap(m_ico, 15)
             if pm is not None and not pm.isNull():
                 ic.setPixmap(pm)
             top_r.addWidget(ic)
-            nm = self._bind_i18n(QLabel(tr(el_name)), el_name)
-            nm.setStyleSheet(f"color: {ecol}; font-size: 9px; font-weight: bold; background: transparent; border: none;")
+            nm = self._bind_i18n(QLabel(tr(el_name).upper()), el_name)
+            nm.setStyleSheet(f"color: {ecol}; font-size: 9.5px; font-weight: bold; letter-spacing: 0.4px; background: transparent; border: none;")
             top_r.addWidget(nm, 1)
             cl.addLayout(top_r)
 
             mv = QLabel("0")
-            mv.setStyleSheet("color: #fbf5e6; font-size: 12px; font-weight: bold; background: transparent; border: none;")
+            mv.setStyleSheet("color: #fff8e6; font-size: 14.5px; font-weight: bold; background: transparent; border: none;")
             rv = QLabel("0% (0)")
-            rv.setStyleSheet("color: #9eb4c2; font-size: 9px; font-weight: bold; background: transparent; border: none;")
+            rv.setStyleSheet("color: #aec4d2; font-size: 9.5px; font-weight: bold; background: transparent; border: none;")
             cl.addWidget(mv)
             cl.addWidget(rv)
             self._stat_val_lbls[f"eff_m_{ek}"] = mv
@@ -1762,25 +1762,27 @@ class BuilderView(QWidget):
         sfl.addWidget(sc, 1)
 
         act_row = QHBoxLayout()
-        act_row.setSpacing(6)
+        act_row.setSpacing(7)
         self.send_a_btn = self._bind_i18n(QPushButton(tr("bld_send_a")), "bld_send_a")
-        self.send_a_btn.setFixedHeight(27)
+        self.send_a_btn.setFixedHeight(30)
         self.send_a_btn.setCursor(Qt.PointingHandCursor)
         self.send_a_btn.setStyleSheet(
-            "QPushButton { background: rgba(32, 74, 96, 225); color: #e8f8ff; "
-            "border: 1px solid #6fc2e8; border-radius: 4px; font-size: 10px; font-weight: bold; padding: 3px 10px; }"
-            "QPushButton:hover { background: rgba(44, 98, 126, 240); }"
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(42, 108, 136, 238), stop:1 rgba(22, 56, 76, 240)); "
+            "color: #eefaff; border: 1px solid #6fc2e8; border-left: 3px solid #a8e4ff; "
+            "border-radius: 5px; font-size: 10.5px; font-weight: bold; padding: 3px 12px; }"
+            "QPushButton:hover { background: rgba(54, 132, 164, 245); border-color: #fae492; }"
         )
         self.send_a_btn.clicked.connect(lambda: self._send_to_calc("a"))
         act_row.addWidget(self.send_a_btn, 1)
 
         self.send_b_btn = self._bind_i18n(QPushButton(tr("bld_send_b")), "bld_send_b")
-        self.send_b_btn.setFixedHeight(27)
+        self.send_b_btn.setFixedHeight(30)
         self.send_b_btn.setCursor(Qt.PointingHandCursor)
         self.send_b_btn.setStyleSheet(
-            "QPushButton { background: rgba(98, 82, 42, 225); color: #fff6dc; "
-            "border: 1px solid #f0c869; border-radius: 4px; font-size: 10px; font-weight: bold; padding: 3px 10px; }"
-            "QPushButton:hover { background: rgba(124, 104, 54, 240); }"
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(132, 108, 52, 238), stop:1 rgba(72, 58, 28, 240)); "
+            "color: #fff8e2; border: 1px solid #f0c869; border-left: 3px solid #fff2b2; "
+            "border-radius: 5px; font-size: 10.5px; font-weight: bold; padding: 3px 12px; }"
+            "QPushButton:hover { background: rgba(158, 130, 64, 245); border-color: #ffffff; }"
         )
         self.send_b_btn.clicked.connect(lambda: self._send_to_calc("b"))
         act_row.addWidget(self.send_b_btn, 1)
@@ -1792,12 +1794,13 @@ class BuilderView(QWidget):
         self.export_png_btn = self._bind_i18n(
             QPushButton(tr("bld_export_png")), "bld_export_png", tip_key="bld_export_png_tip"
         )
-        self.export_png_btn.setFixedHeight(26)
+        self.export_png_btn.setFixedHeight(28)
         self.export_png_btn.setCursor(Qt.PointingHandCursor)
         self.export_png_btn.setStyleSheet(
-            "QPushButton { background: rgba(34, 86, 78, 230); color: #e4fff8; "
-            "border: 1px solid #5cc4b4; border-radius: 4px; font-size: 10px; font-weight: bold; padding: 3px 9px; }"
-            "QPushButton:hover { background: rgba(46, 112, 102, 245); border-color: #9bf5e6; }"
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(38, 108, 96, 238), stop:1 rgba(20, 60, 56, 240)); "
+            "color: #e8fff9; border: 1px solid #5cc4b4; border-left: 3px solid #a2fff0; "
+            "border-radius: 5px; font-size: 10px; font-weight: bold; padding: 3px 10px; }"
+            "QPushButton:hover { background: rgba(50, 134, 120, 245); border-color: #fae492; }"
         )
         self.export_png_btn.clicked.connect(lambda: self.export_build_png())
         share_row.addWidget(self.export_png_btn, 1)
@@ -1805,7 +1808,7 @@ class BuilderView(QWidget):
         self.export_code_btn = self._bind_i18n(
             QPushButton(tr("bld_copy_code")), "bld_copy_code", tip_key="bld_copy_code_tip"
         )
-        self.export_code_btn.setFixedHeight(26)
+        self.export_code_btn.setFixedHeight(28)
         self.export_code_btn.setCursor(Qt.PointingHandCursor)
         self.export_code_btn.setStyleSheet(btn_css)
         self.export_code_btn.clicked.connect(lambda: self.export_build_code())
@@ -1814,14 +1817,14 @@ class BuilderView(QWidget):
         self.import_code_btn = self._bind_i18n(
             QPushButton(tr("bld_import_code")), "bld_import_code", tip_key="bld_import_code_tip"
         )
-        self.import_code_btn.setFixedHeight(26)
+        self.import_code_btn.setFixedHeight(28)
         self.import_code_btn.setCursor(Qt.PointingHandCursor)
         self.import_code_btn.setStyleSheet(btn_css)
         self.import_code_btn.clicked.connect(lambda: self.import_build_code())
         share_row.addWidget(self.import_code_btn, 1)
 
         self.clear_all_btn = self._bind_i18n(QPushButton(tr("bld_clear_all")), "bld_clear_all")
-        self.clear_all_btn.setFixedHeight(26)
+        self.clear_all_btn.setFixedHeight(28)
         self.clear_all_btn.setCursor(Qt.PointingHandCursor)
         self.clear_all_btn.setStyleSheet(btn_css)
         self.clear_all_btn.clicked.connect(self._clear_all_slots)
@@ -2469,50 +2472,67 @@ def render_build_card_png(
     accent = dofus_accent(dofus_key)
     acc_c = QColor(accent)
 
-    # Outer obsidian chamfered card
+    # Outer Smash Ultimate x Wakfu chamfered card
     outer = QPainterPath()
-    cut = 14.0
-    outer.moveTo(cut, 1.0)
+    cut = 18.0
+    outer.moveTo(1.0, 1.0)
     outer.lineTo(W - cut, 1.0)
     outer.lineTo(W - 1.0, cut)
-    outer.lineTo(W - 1.0, H - cut)
-    outer.lineTo(W - cut, H - 1.0)
+    outer.lineTo(W - 1.0, H - 1.0)
     outer.lineTo(cut, H - 1.0)
     outer.lineTo(1.0, H - cut)
-    outer.lineTo(1.0, cut)
     outer.closeSubpath()
 
     p.save()
     p.setClipPath(outer)
     bg = QLinearGradient(0, 0, W, H)
-    bg.setColorAt(0.0, QColor(24, 29, 38, 255))
-    bg.setColorAt(0.55, QColor(17, 20, 27, 255))
-    bg.setColorAt(1.0, QColor(11, 14, 20, 255))
+    bg.setColorAt(0.0, QColor(28, 34, 46, 255))
+    bg.setColorAt(0.55, QColor(17, 21, 30, 255))
+    bg.setColorAt(1.0, QColor(11, 14, 21, 255))
     p.fillPath(outer, bg)
 
-    win_tex = load_texture_qpixmap("np_window")
-    if win_tex is not None and not win_tex.isNull():
-        p.setOpacity(0.24)
-        p.drawPixmap(0, 0, win_tex.scaled(W, H, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
-        p.setOpacity(1.0)
+    # Signature Smash diagonal teal & champagne-gold geometric backdrop planes
+    p.setPen(Qt.NoPen)
+    for x_frac, width_px, alpha_s, col_s in (
+        (0.46, 180.0, 16, QColor("#45c9d8")),
+        (0.68, 42.0, 20, QColor("#fae492")),
+        (0.84, 130.0, 12, acc_c),
+    ):
+        sl = QPainterPath()
+        x0 = W * x_frac
+        sl.moveTo(x0, 0.0)
+        sl.lineTo(x0 + width_px, 0.0)
+        sl.lineTo(x0 + width_px - H * 0.44, H)
+        sl.lineTo(x0 - H * 0.44, H)
+        sl.closeSubpath()
+        p.fillPath(sl, QColor(col_s.red(), col_s.green(), col_s.blue(), alpha_s))
 
-    # Top Wakfu teal-emerald header banner
-    hdr_h = 52
+    # Top Smash Ultimate header banner with diagonal energy slashes
+    hdr_h = 54
     hdr_grad = QLinearGradient(0, 0, W, 0)
-    hdr_grad.setColorAt(0.0, QColor(26, 108, 120, 245))
-    hdr_grad.setColorAt(0.45, QColor(18, 76, 86, 245))
-    hdr_grad.setColorAt(1.0, QColor(20, 32, 42, 245))
+    hdr_grad.setColorAt(0.0, QColor(24, 96, 108, 250))
+    hdr_grad.setColorAt(0.42, QColor(18, 56, 68, 248))
+    hdr_grad.setColorAt(1.0, QColor(16, 22, 32, 250))
     p.fillRect(QRectF(0, 0, W, hdr_h), hdr_grad)
-    hdr_tex = load_texture_qpixmap("header_medium")
-    if hdr_tex is not None and not hdr_tex.isNull():
-        p.setOpacity(0.52)
-        p.drawPixmap(0, 0, hdr_tex.scaled(W, hdr_h, Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
-        p.setOpacity(1.0)
+    for x_frac, w_px, col_s in (
+        (0.0, 14.0, QColor("#fae492")),
+        (0.30, 68.0, QColor(72, 206, 218, 36)),
+        (0.39, 16.0, QColor(246, 220, 126, 48)),
+        (0.72, 86.0, QColor(72, 206, 218, 24)),
+    ):
+        sl = QPainterPath()
+        x0 = W * x_frac
+        sl.moveTo(x0, 0.0)
+        sl.lineTo(x0 + w_px, 0.0)
+        sl.lineTo(x0 + w_px - 28.0, float(hdr_h))
+        sl.lineTo(x0 - 28.0, float(hdr_h))
+        sl.closeSubpath()
+        p.fillPath(sl, col_s)
     gold_hl = QLinearGradient(0, hdr_h, W, hdr_h)
-    gold_hl.setColorAt(0.0, QColor(64, 170, 184, 140))
-    gold_hl.setColorAt(0.5, QColor(244, 212, 132, 235))
-    gold_hl.setColorAt(1.0, QColor(64, 170, 184, 140))
-    p.setPen(QPen(gold_hl, 1.6))
+    gold_hl.setColorAt(0.0, QColor("#fae492"))
+    gold_hl.setColorAt(0.45, QColor("#45c9d8"))
+    gold_hl.setColorAt(1.0, QColor("#fae492"))
+    p.setPen(QPen(gold_hl, 2.0))
     p.drawLine(0, hdr_h, W, hdr_h)
 
     # Header left: Dofus icon + Build Name + Class & Level
@@ -2542,11 +2562,38 @@ def render_build_card_png(
     p.setPen(QColor("#f4e2b0"))
     p.drawText(QRect(540, 12, W - 558, 28), Qt.AlignRight | Qt.AlignVCenter, meta_txt)
 
+    def _draw_build_panel(rect: QRectF, accent_hex: str, cut_px: float = 10.0, slash_w: float = 6.0) -> None:
+        ac = QColor(accent_hex)
+        pp = QPainterPath()
+        pp.moveTo(rect.left(), rect.top())
+        pp.lineTo(rect.right() - cut_px, rect.top())
+        pp.lineTo(rect.right(), rect.top() + cut_px)
+        pp.lineTo(rect.right(), rect.bottom())
+        pp.lineTo(rect.left() + cut_px, rect.bottom())
+        pp.lineTo(rect.left(), rect.bottom() - cut_px)
+        pp.closeSubpath()
+        p.save()
+        p.setClipPath(pp)
+        pbg = QLinearGradient(rect.left(), rect.top(), rect.right(), rect.bottom())
+        pbg.setColorAt(0.0, QColor(28, 34, 46, 240))
+        pbg.setColorAt(1.0, QColor(15, 19, 27, 244))
+        p.fillPath(pp, pbg)
+        psl = QPainterPath()
+        psl.moveTo(rect.left(), rect.top())
+        psl.lineTo(rect.left() + slash_w, rect.top())
+        psl.lineTo(rect.left() + max(2.0, slash_w - 4.0), rect.bottom())
+        psl.lineTo(rect.left(), rect.bottom())
+        psl.closeSubpath()
+        p.setPen(Qt.NoPen)
+        p.fillPath(psl, ac)
+        p.restore()
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(ac.red(), ac.green(), ac.blue(), 155), 1.25))
+        p.drawPath(pp)
+
     # --- LEFT PAPERDOLL PANEL (x=14..424, y=64..628) ---
     doll_rect = QRectF(14, 64, 410, 562)
-    p.setPen(QPen(QColor(68, 76, 90, 220), 1.0))
-    p.setBrush(QColor(20, 24, 31, 232))
-    p.drawRoundedRect(doll_rect, 7.0, 7.0)
+    _draw_build_panel(doll_rect, accent, cut_px=12.0, slash_w=7.0)
 
     # Center Hero Art backdrop inside paperdoll (x=94..344, y=76..556)
     art_rect = QRectF(94, 76, 250, 476)
@@ -2554,17 +2601,7 @@ def render_build_card_png(
     ap_path = QPainterPath()
     ap_path.addRoundedRect(art_rect, 7.0, 7.0)
     p.setClipPath(ap_path)
-    p.fillRect(art_rect, QColor(14, 18, 25, 245))
-    bg_img = load_breed_background(breed_id)
-    if bg_img is not None:
-        bg_pm = pil_to_qpixmap(bg_img)
-        if not bg_pm.isNull():
-            sbg = bg_pm.scaled(int(art_rect.width()), int(art_rect.height()), Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-            bx = int(art_rect.left() + (art_rect.width() - sbg.width()) / 2)
-            by = int(art_rect.top() + (art_rect.height() - sbg.height()) / 2)
-            p.setOpacity(0.36)
-            p.drawPixmap(bx, by, sbg)
-            p.setOpacity(1.0)
+    paint_smash_hero_backdrop(p, art_rect, acc_c)
     hero_img = load_full_character_art(breed_id, sex, "", base_dir=base_dir)
     if hero_img is not None:
         hpm = pil_to_qpixmap(hero_img)
@@ -2655,19 +2692,27 @@ def render_build_card_png(
     eff_rp = summary.get("eff_res_pct") or {}
 
     def _draw_tile(x: int, y: int, w: int, h: int, ico: str, lbl: str, val: str, col: str) -> None:
-        p.setPen(QPen(QColor(60, 68, 82, 220), 1.0))
-        p.setBrush(QColor(26, 31, 40, 232))
-        p.drawRoundedRect(QRectF(x, y, w, h), 5.0, 5.0)
+        r = QRectF(x, y, w, h)
+        tc = QColor(col)
+        tbg = QLinearGradient(r.left(), r.top(), r.right(), r.bottom())
+        tbg.setColorAt(0.0, QColor(32, 38, 50, 238))
+        tbg.setColorAt(1.0, QColor(18, 22, 30, 242))
+        p.setPen(QPen(QColor(68, 78, 94, 225), 1.0))
+        p.setBrush(tbg)
+        p.drawRoundedRect(r, 5.0, 5.0)
+        p.setPen(Qt.NoPen)
+        p.setBrush(tc)
+        p.drawRect(QRectF(r.left() + 0.5, r.top() + 2.0, 3.2, max(2.0, h - 4.0)))
         ipm = load_game_qpixmap(ico, 15)
-        tx = x + 7
+        tx = x + 9
         if ipm is not None and not ipm.isNull():
             p.drawPixmap(tx, y + (h - ipm.height()) // 2, ipm)
             tx += 20
         p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-        p.setPen(QColor("#9ea6b2"))
+        p.setPen(QColor("#b6c4d0"))
         p.drawText(QRect(tx, y, w - (tx - x) - 56, h), Qt.AlignLeft | Qt.AlignVCenter, lbl)
-        p.setFont(QFont("Segoe UI", 10, QFont.Bold))
-        p.setPen(QColor(col))
+        p.setFont(QFont("Segoe UI", 11, QFont.Bold))
+        p.setPen(tc)
         p.drawText(QRect(x + 6, y, w - 13, h), Qt.AlignRight | Qt.AlignVCenter, val)
 
     # 1. Primary Stats (2x4 grid, y=64..136)
@@ -2704,23 +2749,49 @@ def render_build_card_png(
         ex = rx + i * (ew + 6)
         ey = 163
         ec = QColor(ecol)
-        p.setPen(QPen(QColor(ec.red(), ec.green(), ec.blue(), 145), 1.1))
-        p.setBrush(QColor(23, 28, 37, 232))
-        p.drawRoundedRect(QRectF(ex, ey, ew, 66), 6.0, 6.0)
-        epm = load_game_qpixmap(m_ico, 14)
+        er = QRectF(ex, ey, ew, 66)
+        ep = QPainterPath()
+        ecut = 8.0
+        ep.moveTo(er.left(), er.top())
+        ep.lineTo(er.right() - ecut, er.top())
+        ep.lineTo(er.right(), er.top() + ecut)
+        ep.lineTo(er.right(), er.bottom())
+        ep.lineTo(er.left() + ecut, er.bottom())
+        ep.lineTo(er.left(), er.bottom() - ecut)
+        ep.closeSubpath()
+        p.save()
+        p.setClipPath(ep)
+        ebg = QLinearGradient(er.left(), er.top(), er.right(), er.bottom())
+        ebg.setColorAt(0.0, QColor(ec.red(), ec.green(), ec.blue(), 46))
+        ebg.setColorAt(0.65, QColor(22, 26, 36, 240))
+        ebg.setColorAt(1.0, QColor(14, 18, 25, 246))
+        p.fillPath(ep, ebg)
+        esl = QPainterPath()
+        esl.moveTo(er.left(), er.top())
+        esl.lineTo(er.left() + 8.0, er.top())
+        esl.lineTo(er.left() + 3.0, er.bottom())
+        esl.lineTo(er.left(), er.bottom())
+        esl.closeSubpath()
+        p.setPen(Qt.NoPen)
+        p.fillPath(esl, ec)
+        p.restore()
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(QColor(ec.red(), ec.green(), ec.blue(), 175), 1.3))
+        p.drawPath(ep)
+        epm = load_game_qpixmap(m_ico, 15)
         if epm is not None and not epm.isNull():
-            p.drawPixmap(ex + 8, ey + 7, epm)
+            p.drawPixmap(ex + 12, ey + 6, epm)
         p.setFont(QFont("Segoe UI", 8, QFont.Bold))
         p.setPen(ec)
-        p.drawText(QRect(ex + 26, ey + 5, ew - 32, 17), Qt.AlignLeft | Qt.AlignVCenter, el_name)
-        p.setFont(QFont("Segoe UI", 12, QFont.Bold))
-        p.setPen(QColor("#fbf5e6"))
+        p.drawText(QRect(ex + 30, ey + 5, ew - 36, 17), Qt.AlignLeft | Qt.AlignVCenter, el_name.upper())
+        p.setFont(QFont("Segoe UI", 14, QFont.Bold))
+        p.setPen(QColor("#fff8e6"))
         mv = int(eff_m.get(ek, 0))
-        p.drawText(QRect(ex + 8, ey + 24, ew - 16, 20), Qt.AlignLeft | Qt.AlignVCenter, f"{mv:,}".replace(",", "."))
+        p.drawText(QRect(ex + 12, ey + 24, ew - 20, 21), Qt.AlignLeft | Qt.AlignVCenter, f"{mv:,}".replace(",", "."))
         p.setFont(QFont("Segoe UI", 8, QFont.Bold))
-        p.setPen(QColor("#9eb4c2"))
+        p.setPen(QColor("#aec4d2"))
         p.drawText(
-            QRect(ex + 8, ey + 45, ew - 16, 16),
+            QRect(ex + 12, ey + 45, ew - 20, 16),
             Qt.AlignLeft | Qt.AlignVCenter,
             f"{int(eff_rp.get(ek, 0))}% ({int(eff_rr.get(ek, 0))})",
         )
@@ -2757,12 +2828,10 @@ def render_build_card_png(
     apt_w = rw - sub_w - 8
 
     # Sublimations card
-    p.setPen(QPen(QColor(78, 70, 56, 225), 1.1))
-    p.setBrush(QColor(21, 25, 33, 236))
-    p.drawRoundedRect(QRectF(rx, box_y, sub_w, box_h), 6.0, 6.0)
+    _draw_build_panel(QRectF(rx, box_y, sub_w, box_h), "#f0c869", cut_px=9.0, slash_w=5.0)
     p.setFont(QFont("Segoe UI", 8, QFont.Bold))
     p.setPen(QColor("#f0c869"))
-    p.drawText(QRect(rx + 10, box_y + 7, sub_w - 20, 16), Qt.AlignLeft | Qt.AlignVCenter, tr("bld_png_subs_hdr"))
+    p.drawText(QRect(rx + 12, box_y + 7, sub_w - 22, 16), Qt.AlignLeft | Qt.AlignVCenter, tr("bld_png_subs_hdr"))
 
     sy = box_y + 27
     shown_any = False
@@ -2824,13 +2893,11 @@ def render_build_card_png(
 
     # Aptitudes card
     ax = rx + sub_w + 8
-    p.setPen(QPen(QColor(60, 88, 86, 225), 1.1))
-    p.setBrush(QColor(21, 25, 33, 236))
-    p.drawRoundedRect(QRectF(ax, box_y, apt_w, box_h), 6.0, 6.0)
+    _draw_build_panel(QRectF(ax, box_y, apt_w, box_h), "#56d4c8", cut_px=9.0, slash_w=5.0)
     p.setFont(QFont("Segoe UI", 8, QFont.Bold))
     p.setPen(QColor("#7de0cf"))
     p.drawText(
-        QRect(ax + 10, box_y + 7, apt_w - 20, 16),
+        QRect(ax + 12, box_y + 7, apt_w - 22, 16),
         Qt.AlignLeft | Qt.AlignVCenter,
         f"{tr('bld_png_apts_hdr')} ({ap_sp}/{ap_tot})",
     )
@@ -2860,7 +2927,12 @@ def render_build_card_png(
     )
 
     p.restore()
-    p.setPen(QPen(QColor(acc_c.red(), acc_c.green(), acc_c.blue(), 175), 1.6))
+    outer_rim = QLinearGradient(0, 0, W, H)
+    outer_rim.setColorAt(0.0, QColor("#fae492"))
+    outer_rim.setColorAt(0.5, QColor("#45c9d8"))
+    outer_rim.setColorAt(1.0, QColor("#fae492"))
+    p.setBrush(Qt.NoBrush)
+    p.setPen(QPen(outer_rim, 2.0))
     p.drawPath(outer)
     p.end()
     return pm

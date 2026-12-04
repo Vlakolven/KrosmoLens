@@ -101,6 +101,7 @@ from art import (
     dofus_label,
     format_item_rarity,
     game_icon_data_uri,
+    is_windows_startup_enabled,
     item_display_name,
     load_bellaphone_border_qpixmap,
     load_breed_background,
@@ -122,6 +123,7 @@ from art import (
     resolve_launch_target,
     save_dofus_ico,
     set_wakfu_dir,
+    set_windows_startup_enabled,
     spell_description,
     spell_display_name,
     state_description,
@@ -235,7 +237,13 @@ from ui_common import (
     _element_badge_html,
     _format_damage_html,
     _make_kpi_tile,
+    _SmashKpiTile,
+    _animations_enabled,
     _make_stat_pair,
+    _single_element_or_empty,
+    _render_elements_compact_html,
+    _turn_casts_by_spell,
+    _format_turn_casts_html,
     _render_elements_html,
     _SpellTipPopup,
     _SpellTipRow,
@@ -248,6 +256,7 @@ from ui_common import (
     snap_widget_position,
     _WakfuHeaderBar,
     _WakfuShellFrame,
+    paint_smash_hero_backdrop,
     DungeonStopwatch,
 )
 from pills_hud import (
@@ -263,6 +272,9 @@ from pills_hud import (
     _WakfuLootBundleCard,
     _WakfuRankingPillCard,
     PillHudWindow,
+    FloatingDeltaOverlayWindow,
+    ScreenVignetteOverlayWindow,
+    XpProgressBannerWindow,
 )
 from dialogs import (
     NoticeDialog,
@@ -1283,60 +1295,60 @@ class TurnCardWidget(QFrame):
         )
         self.setObjectName("turnCardRoot")
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(9, 6, 9, 7)
-        outer.setSpacing(5)
+        outer.setContentsMargins(10, 8, 10, 8)
+        outer.setSpacing(8)
 
         # 1. Tactical Header: hourglass crest, turn badge, EN VIVO pill, and < > Live nav
         hdr = QHBoxLayout()
-        hdr.setSpacing(5)
+        hdr.setSpacing(6)
 
         self.turn_icon_lbl = QLabel()
-        self.turn_icon_lbl.setFixedSize(15, 15)
+        self.turn_icon_lbl.setFixedSize(16, 16)
         self.turn_icon_lbl.setStyleSheet("background: transparent; border: none;")
-        t_pm = load_game_qpixmap("hourglass", 14, "#e8d189")
+        t_pm = load_game_qpixmap("hourglass", 15, "#e8d189")
         if t_pm is not None and not t_pm.isNull():
             self.turn_icon_lbl.setPixmap(t_pm)
         hdr.addWidget(self.turn_icon_lbl)
 
         self.turn_title = QLabel(tr("turn_lbl", idx=1, total=1))
         self.turn_title.setStyleSheet(
-            "color: #f6efde; font-size: 11px; font-weight: bold; "
-            "background: rgba(74, 66, 51, 180); border: 1px solid #8c7d5e; "
-            "border-radius: 4px; padding: 1px 7px;"
+            "color: #fff6dc; font-size: 12px; font-weight: bold; "
+            "background: rgba(84, 72, 46, 210); border: 1px solid #c9b06d; "
+            "border-radius: 5px; padding: 2px 9px;"
         )
         hdr.addWidget(self.turn_title)
 
         self.live_badge = QLabel(f"● {tr('turn_live_pill')}")
         self.live_badge.setStyleSheet(
-            "color: #9ef0be; font-size: 9px; font-weight: bold; "
-            "background: rgba(26, 74, 48, 200); border: 1px solid #59be7a; "
-            "border-radius: 4px; padding: 1px 6px;"
+            "color: #9ef0be; font-size: 9.5px; font-weight: bold; "
+            "background: rgba(26, 74, 48, 215); border: 1px solid #59be7a; "
+            "border-radius: 4px; padding: 2px 7px;"
         )
         self.live_badge.setVisible(False)
         hdr.addWidget(self.live_badge)
         hdr.addStretch()
 
         nav_css = (
-            "QPushButton { background: #262a32; color: #ddd9ce; "
-            "border: 1px solid #484e59; border-radius: 4px; "
-            "font-size: 10px; font-weight: bold; padding: 0px 6px; }"
-            "QPushButton:hover { background: #3c372d; border-color: #e8d189; color: #ffffff; }"
+            "QPushButton { background: #262c35; color: #ece5d5; "
+            "border: 1px solid #4d5563; border-radius: 4px; "
+            "font-size: 10.5px; font-weight: bold; padding: 0px 8px; }"
+            "QPushButton:hover { background: #463f31; border-color: #f2dc7e; color: #ffffff; }"
             "QPushButton:disabled { color: #545a63; border-color: #292d35; }"
         )
         self.prev_btn = QPushButton("<")
-        self.prev_btn.setFixedSize(22, 20)
+        self.prev_btn.setFixedSize(26, 24)
         self.prev_btn.setCursor(Qt.PointingHandCursor)
         self.prev_btn.setStyleSheet(nav_css)
         self.prev_btn.clicked.connect(lambda: self._step(-1))
 
         self.next_btn = QPushButton(">")
-        self.next_btn.setFixedSize(22, 20)
+        self.next_btn.setFixedSize(26, 24)
         self.next_btn.setCursor(Qt.PointingHandCursor)
         self.next_btn.setStyleSheet(nav_css)
         self.next_btn.clicked.connect(lambda: self._step(1))
 
         self.live_btn = _bind_i18n(QPushButton(tr("btn_current")), "btn_current")
-        self.live_btn.setFixedHeight(20)
+        self.live_btn.setFixedHeight(24)
         self.live_btn.setCursor(Qt.PointingHandCursor)
         self.live_btn.setStyleSheet(nav_css)
         self.live_btn.clicked.connect(self._jump_live)
@@ -1351,16 +1363,16 @@ class TurnCardWidget(QFrame):
         self.pips_widget.setStyleSheet("background: transparent; border: none;")
         self.pips_layout = QHBoxLayout(self.pips_widget)
         self.pips_layout.setContentsMargins(0, 0, 0, 0)
-        self.pips_layout.setSpacing(3)
+        self.pips_layout.setSpacing(4)
         self.pips_widget.setVisible(False)
         outer.addWidget(self.pips_widget)
 
-        # 3. 4-Tile Compact Metric Grid (with fight-peak comparison bar)
+        # 3. 2x2 Smash Turn Metric Grid (generous width in both Combat Inspector & History Detail)
         self.kpi_container = QWidget()
         self.kpi_container.setStyleSheet("background: transparent; border: none;")
         kpi_grid = QGridLayout(self.kpi_container)
         kpi_grid.setContentsMargins(0, 0, 0, 0)
-        kpi_grid.setSpacing(5)
+        kpi_grid.setSpacing(7)
 
         def _make_tile(
             icon_name: str,
@@ -1368,28 +1380,23 @@ class TurnCardWidget(QFrame):
             accent: str,
             with_bar: bool = False,
         ) -> tuple[QFrame, QLabel, QLabel, QLabel, QProgressBar | None]:
-            tile = QFrame()
-            tile.setProperty("hud_role", "kpi")
-            tile.setProperty("kpi_accent", accent)
-            tile.setStyleSheet(
-                f"QFrame {{ background: rgba(21, 24, 30, 228); border: 1px solid #333944; "
-                f"border-top: 2px solid {accent}; border-radius: 5px; }}"
-            )
+            tile = _SmashKpiTile(accent)
+            tile.setMinimumHeight(54)
             tv = QVBoxLayout(tile)
-            tv.setContentsMargins(6, 4, 6, 4)
-            tv.setSpacing(1)
+            tv.setContentsMargins(13, 6, 9, 6)
+            tv.setSpacing(2)
             top = QHBoxLayout()
-            top.setSpacing(4)
+            top.setSpacing(5)
             ico_lbl = QLabel()
-            ico_lbl.setFixedSize(12, 12)
+            ico_lbl.setFixedSize(13, 13)
             ico_lbl.setStyleSheet("background: transparent; border: none;")
-            pm = load_game_qpixmap(icon_name, 12, accent)
+            pm = load_game_qpixmap(icon_name, 13, accent)
             if pm is not None and not pm.isNull():
                 ico_lbl.setPixmap(pm)
             top.addWidget(ico_lbl)
-            cap = _bind_i18n(QLabel(tr(caption_key)), caption_key)
+            cap = _bind_i18n(QLabel(tr(caption_key).upper()), caption_key, upper=True)
             cap.setStyleSheet(
-                "color: #8ca5ad; font-size: 9px; font-weight: bold; "
+                "color: #a6b8c2; font-size: 9px; font-weight: bold; letter-spacing: 0.5px; "
                 "background: transparent; border: none;"
             )
             top.addWidget(cap, 1)
@@ -1397,7 +1404,7 @@ class TurnCardWidget(QFrame):
             val = QLabel("0")
             val.setTextFormat(Qt.RichText)
             val.setStyleSheet(
-                "color: #f3ede0; font-size: 12px; font-weight: bold; "
+                "color: #fbf5e6; font-size: 14px; font-weight: bold; "
                 "background: transparent; border: none;"
             )
             tv.addWidget(val)
@@ -1405,12 +1412,12 @@ class TurnCardWidget(QFrame):
             if with_bar:
                 bar = QProgressBar()
                 bar.setTextVisible(False)
-                bar.setFixedHeight(3)
+                bar.setFixedHeight(4)
                 bar.setRange(0, 100)
                 bar.setValue(0)
                 bar.setStyleSheet(
-                    "QProgressBar { background: rgba(25, 36, 42, 200); border: none; border-radius: 1px; }"
-                    f"QProgressBar::chunk {{ background: {accent}; border-radius: 1px; }}"
+                    "QProgressBar { background: rgba(20, 28, 34, 210); border: none; border-radius: 2px; }"
+                    f"QProgressBar::chunk {{ background: {accent}; border-radius: 2px; }}"
                 )
                 tv.addWidget(bar)
             return tile, ico_lbl, cap, val, bar
@@ -1418,17 +1425,15 @@ class TurnCardWidget(QFrame):
         self._tile_dmg, self._dmg_ico, _, self._dmg_val, self._dmg_bar = _make_tile(
             "damage", "dmg_word", "#f2dc7e", with_bar=True
         )
-        self._tile_rec, _, _, self._rec_val, _ = _make_tile("hp", "rec_word", "#d95d67")
-        self._tile_heal, _, _, self._heal_val, _ = _make_tile("heal", "stat_heals", "#7ab839")
-        self._tile_crit, _, _, self._crit_val, _ = _make_tile("crit", "col_crit", "#e5b55c")
+        self._tile_rec, _, _, self._rec_val, _ = _make_tile("hp", "rec_word", "#e0727a")
+        self._tile_heal, _, _, self._heal_val, _ = _make_tile("heal", "stat_heals", "#82d95e")
+        self._tile_crit, _, _, self._crit_val, _ = _make_tile("crit", "col_crit", "#f0c869")
 
         tiles = (self._tile_dmg, self._tile_rec, self._tile_heal, self._tile_crit)
         for i, t_w in enumerate(tiles):
-            if compact_standalone:
-                kpi_grid.addWidget(t_w, i // 2, i % 2)
-            else:
-                kpi_grid.addWidget(t_w, 0, i)
-                kpi_grid.setColumnStretch(i, 1)
+            kpi_grid.addWidget(t_w, i // 2, i % 2)
+        kpi_grid.setColumnStretch(0, 1)
+        kpi_grid.setColumnStretch(1, 1)
         self.kpi_container.setVisible(False)
         outer.addWidget(self.kpi_container)
 
@@ -1437,29 +1442,29 @@ class TurnCardWidget(QFrame):
         self.stats_lbl.setWordWrap(True)
         self.stats_lbl.setTextFormat(Qt.RichText)
         self.stats_lbl.setStyleSheet(
-            "color: #889aa2; font-size: 10px; background: transparent; border: none; padding: 3px 2px;"
+            "color: #889aa2; font-size: 10.5px; background: transparent; border: none; padding: 4px 2px;"
         )
         outer.addWidget(self.stats_lbl)
 
         # 4. Structured Spell Sequence Tray with official Wakfu spell icons
         self.spells_box = QFrame()
         self.spells_box.setStyleSheet(
-            "QFrame { background: rgba(17, 20, 25, 215); border: 1px solid #2e343e; border-radius: 5px; }"
+            "QFrame { background: rgba(16, 20, 26, 220); border: 1px solid #303743; border-radius: 6px; }"
         )
         sb_l = QVBoxLayout(self.spells_box)
-        sb_l.setContentsMargins(7, 5, 7, 5)
-        sb_l.setSpacing(3)
+        sb_l.setContentsMargins(9, 7, 9, 7)
+        sb_l.setSpacing(6)
         self._spells_hdr_lbl = _bind_i18n(
             QLabel(tr("turn_spells_hdr").upper()), "turn_spells_hdr"
         )
         self._spells_hdr_lbl.setStyleSheet(
-            "color: #7d9aa3; font-size: 8px; font-weight: bold; letter-spacing: 0.5px; "
+            "color: #8fa6b2; font-size: 9px; font-weight: bold; letter-spacing: 0.7px; "
             "background: transparent; border: none;"
         )
         sb_l.addWidget(self._spells_hdr_lbl)
         self.spells_rows_layout = QVBoxLayout()
         self.spells_rows_layout.setContentsMargins(0, 0, 0, 0)
-        self.spells_rows_layout.setSpacing(3)
+        self.spells_rows_layout.setSpacing(5)
         sb_l.addLayout(self.spells_rows_layout)
         self.spells_box.setVisible(False)
         outer.addWidget(self.spells_box)
@@ -1526,7 +1531,7 @@ class TurnCardWidget(QFrame):
             sel = i == active_idx
             pip = QPushButton(f"T{t_item.number}")
             pip.setCursor(Qt.PointingHandCursor)
-            pip.setFixedHeight(17)
+            pip.setFixedHeight(21)
             pip.setToolTip(
                 f"T{t_item.number}: {fmt_int(t_item.damage_dealt)} {tr('dmg_lower')} · "
                 f"{fmt_int(t_item.damage_taken)} {tr('rec_word')} · "
@@ -1536,13 +1541,13 @@ class TurnCardWidget(QFrame):
                 pip.setStyleSheet(
                     f"QPushButton {{ background: rgba(34, 88, 98, 225); color: #fff6dc; "
                     f"border: 1px solid #f2dc7e; border-bottom: 2px solid {t_col}; "
-                    "border-radius: 3px; font-size: 9px; font-weight: bold; padding: 0px 5px; }"
+                    "border-radius: 4px; font-size: 9.5px; font-weight: bold; padding: 0px 7px; }"
                 )
             else:
                 pip.setStyleSheet(
                     f"QPushButton {{ background: rgba(16, 24, 30, 200); color: #9db1b8; "
                     f"border: 1px solid #283c44; border-bottom: 2px solid {t_col}; "
-                    "border-radius: 3px; font-size: 9px; padding: 0px 5px; }"
+                    "border-radius: 4px; font-size: 9.5px; padding: 0px 7px; }"
                     "QPushButton:hover { background: #22353f; color: #f2ead9; border-color: #48b9c7; }"
                 )
             pip.clicked.connect(lambda _c=False, idx_i=i: self._select_turn(idx_i))
@@ -1567,15 +1572,23 @@ class TurnCardWidget(QFrame):
             reverse=True,
         )
         max_sp_dmg = max((sp.damage for _, sp in ordered), default=1) or 1
+        casts_map = _turn_casts_by_spell(turn)
         sp_chunks: list[str] = []
         for sname, sp in ordered[:6]:
             sp_dom = sp.dominant_element()
             sp_col = _element_color(sp_dom)
             _disp_sname = spell_display_name(sname, lang=get_language())
+            sp_casts = casts_map.get(sname, [])
+            casts_html = _format_turn_casts_html(sp_casts, sp_dom)
             if sp.damage > 0:
+                dmg_part = (
+                    casts_html
+                    if casts_html
+                    else _format_damage_html(fmt_int(sp.damage), sp_dom, show_light_badge=False)
+                )
                 sp_chunks.append(
                     f'<span style="color:#eae4d5;">{html.escape(_disp_sname)}</span> '
-                    f'({_format_damage_html(fmt_int(sp.damage), sp_dom, show_light_badge=False)})'
+                    f"({dmg_part})"
                 )
             else:
                 sp_chunks.append(
@@ -1587,36 +1600,49 @@ class TurnCardWidget(QFrame):
                 lang=get_language(),
                 breed_id=self._fight.local_player_breed_id() if self._fight else None,
             )
+            cast_detail_txt = (
+                "  ·  ("
+                + " / ".join(
+                    f"{'★' if c.is_crit else ''}{fmt_int(c.damage) if c.damage > 0 else '—'}"
+                    for c in sp_casts
+                )
+                + ")"
+                if len(sp_casts) > 1
+                else ""
+            )
             row_w = _SpellTipRow(
                 {
                     "name": _disp_sname,
                     "desc": _sp_desc,
                     "stats_html": html.escape(
                         f"{tr('col_uses')}: {sp.uses}  ·  {tr('col_crit')}: {sp.crits}"
-                        f"  ·  {tr('col_dmg')}: {fmt_int(sp.damage)}"
+                        f"  ·  {tr('col_dmg')}: {fmt_int(sp.damage)}{cast_detail_txt}"
                     ),
                     "elem_col": sp_col,
                 }
             )
-            row_w.setStyleSheet("background: transparent; border: none;")
+            row_w.setStyleSheet(
+                f"QWidget {{ background: rgba(23, 28, 36, 200); border: 1px solid rgba(58, 68, 82, 120); "
+                f"border-left: 3px solid {sp_col}; border-radius: 4px; }}"
+            )
             rv = QVBoxLayout(row_w)
-            rv.setContentsMargins(0, 0, 0, 0)
-            rv.setSpacing(2)
+            rv.setContentsMargins(7, 4, 7, 4)
+            rv.setSpacing(3)
             top = QHBoxLayout()
             top.setContentsMargins(0, 0, 0, 0)
-            top.setSpacing(5)
+            top.setSpacing(6)
 
-            sp_pm = load_spell_qpixmap(_disp_sname, 15)
+            sp_pm = load_spell_qpixmap(_disp_sname, 18)
             if sp_pm is not None and not sp_pm.isNull():
                 il = QLabel()
                 il.setPixmap(sp_pm)
-                il.setFixedSize(15, 15)
+                il.setFixedSize(18, 18)
                 il.setStyleSheet("background: transparent; border: none;")
                 top.addWidget(il)
 
             nl = QLabel(_disp_sname)
             nl.setStyleSheet(
-                "color: #ede6d4; font-size: 10px; font-weight: bold; "
+                "color: #f6efe0; font-size: 11px; font-weight: bold; "
                 "background: transparent; border: none;"
             )
             top.addWidget(nl, 1)
@@ -1624,8 +1650,8 @@ class TurnCardWidget(QFrame):
             crit_tag = f" · ★{sp.crits}" if sp.crits > 0 else ""
             uses_lbl = QLabel(f"x{sp.uses}{crit_tag}")
             uses_lbl.setStyleSheet(
-                "color: #9cb2ba; font-size: 9px; background: rgba(20, 32, 39, 190); "
-                "border: 1px solid #2b454f; border-radius: 3px; padding: 0px 4px;"
+                "color: #b4c8d0; font-size: 9.5px; font-weight: bold; background: rgba(20, 32, 39, 200); "
+                "border: 1px solid #35525e; border-radius: 3px; padding: 1px 5px;"
             )
             top.addWidget(uses_lbl)
 
@@ -1635,19 +1661,30 @@ class TurnCardWidget(QFrame):
                 else '<span style="color:#788c94;">—</span>'
             )
             dmg_lbl.setTextFormat(Qt.RichText)
-            dmg_lbl.setStyleSheet("font-size: 10px; background: transparent; border: none;")
+            dmg_lbl.setStyleSheet("font-size: 11.5px; font-weight: bold; background: transparent; border: none;")
             top.addWidget(dmg_lbl)
             rv.addLayout(top)
+
+            if casts_html:
+                clbl = QLabel(casts_html)
+                clbl.setTextFormat(Qt.RichText)
+                clbl.setWordWrap(True)
+                clbl.setStyleSheet(
+                    "font-size: 10px; background: rgba(14, 19, 26, 175); "
+                    "border: 1px solid rgba(58, 74, 88, 120); border-radius: 3px; "
+                    "padding: 2px 6px;"
+                )
+                rv.addWidget(clbl)
 
             if sp.damage > 0:
                 bar = QProgressBar()
                 bar.setTextVisible(False)
-                bar.setFixedHeight(2)
+                bar.setFixedHeight(4)
                 bar.setRange(0, 100)
                 bar.setValue(max(4, int(round(sp.damage * 100.0 / max_sp_dmg))))
                 bar.setStyleSheet(
-                    "QProgressBar { background: rgba(22, 32, 38, 175); border: none; }"
-                    f"QProgressBar::chunk {{ background: {sp_col}; }}"
+                    "QProgressBar { background: rgba(16, 22, 28, 195); border: none; border-radius: 2px; }"
+                    f"QProgressBar::chunk {{ background: {sp_col}; border-radius: 2px; }}"
                 )
                 rv.addWidget(bar)
             _seal_spell_row(row_w)
@@ -1701,6 +1738,9 @@ class TurnCardWidget(QFrame):
             (sn, sp.uses, sp.crits, sp.damage, sp.dominant_element())
             for sn, sp in sorted(turn.spells.items())
         )
+        casts_sig = tuple(
+            (c.spell, c.damage, c.is_crit, c.dominant_element()) for c in turn.cast_list
+        )
         sig = (
             fid,
             idx,
@@ -1716,6 +1756,7 @@ class TurnCardWidget(QFrame):
             turn.best_hit,
             peak_dmg,
             spells_sig,
+            casts_sig,
             get_language(),
         )
         if sig == self._render_sig:
@@ -1733,14 +1774,14 @@ class TurnCardWidget(QFrame):
         self.live_btn.setEnabled(not is_latest)
         self._rebuild_pips(turns, idx)
 
-        dom = turn.dominant_element()
-        dom_col = _element_color(dom)
-        dmg_ico_name = ELEM_ICON_NAMES.get(dom, "damage")
+        single_el = _single_element_or_empty(turn.by_element)
+        dom_col = _element_color(single_el) if single_el else "#fae492"
+        dmg_ico_name = ELEM_ICON_NAMES.get(single_el, "damage")
         d_pm = load_game_qpixmap(dmg_ico_name, 12, dom_col)
         if d_pm is not None and not d_pm.isNull():
             self._dmg_ico.setPixmap(d_pm)
         self._dmg_val.setText(
-            _format_damage_html(fmt_int(turn.damage_dealt), dom, show_light_badge=False)
+            _format_damage_html(fmt_int(turn.damage_dealt), single_el, show_light_badge=False)
         )
         if self._dmg_bar is not None:
             pct_peak = int(round((turn.damage_dealt * 100.0) / peak_dmg)) if peak_dmg > 0 else 0
@@ -1785,7 +1826,7 @@ class TurnCardWidget(QFrame):
 
         self.stats_lbl.setVisible(False)
         self.kpi_container.setVisible(True)
-        dmg_html = _format_damage_html(fmt_int(turn.damage_dealt), dom)
+        dmg_html = _format_damage_html(fmt_int(turn.damage_dealt), single_el)
         parts = [
             f'<span style="color:#8fa0a8;">{html.escape(tr("dmg_word"))}</span> {dmg_html}',
             _mini_pill(tr("rec_word"), fmt_int(turn.damage_taken), "#c94f59"),
@@ -1851,8 +1892,141 @@ class _ElementBarWidget(QWidget):
         p.end()
 
 
+class _SmashStageBanner(QFrame):
+    """Smash Bros. Ultimate x Wakfu slanted battle/results hero banner with animated diagonal glint."""
+
+    _THEMES: dict[str, tuple[str, str, str]] = {
+        # mode -> (primary_accent, secondary_accent, wash_tint)
+        "live": ("#45c9d8", "#f6dc7e", "#2b8ea0"),
+        "victory": ("#6ee888", "#f6dc7e", "#3a9e66"),
+        "defeat": ("#ea6670", "#f0a462", "#9c343e"),
+        "idle": ("#d8be74", "#5fc9b2", "#4c4838"),
+    }
+
+    def __init__(self, mode: str = "idle") -> None:
+        super().__init__()
+        self._mode = mode if mode in self._THEMES else "idle"
+        self._glint_t: float = -1.0
+        self.setStyleSheet("background: transparent; border: none;")
+
+        self._glint_anim = QVariantAnimation(self)
+        self._glint_anim.setDuration(580)
+        self._glint_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._glint_anim.valueChanged.connect(self._on_glint)
+
+    def _on_glint(self, val: Any) -> None:
+        self._glint_t = float(val)
+        self.update()
+
+    def set_mode(self, mode: str, trigger_glint: bool = False) -> None:
+        m = mode if mode in self._THEMES else "idle"
+        changed = m != self._mode
+        self._mode = m
+        if (changed or trigger_glint) and _animations_enabled() and self.isVisible():
+            self._glint_anim.stop()
+            self._glint_anim.setStartValue(0.0)
+            self._glint_anim.setEndValue(1.0)
+            self._glint_anim.start()
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        if w < 16 or h < 16:
+            return
+        cut = 12.0
+        r = QRectF(1.0, 1.0, w - 2.0, h - 2.0)
+
+        path = QPainterPath()
+        path.moveTo(r.left(), r.top())
+        path.lineTo(r.right() - cut, r.top())
+        path.lineTo(r.right(), r.top() + cut)
+        path.lineTo(r.right(), r.bottom())
+        path.lineTo(r.left() + cut, r.bottom())
+        path.lineTo(r.left(), r.bottom() - cut)
+        path.closeSubpath()
+
+        c1_hex, c2_hex, wash_hex = self._THEMES[self._mode]
+        c1, c2, cw = QColor(c1_hex), QColor(c2_hex), QColor(wash_hex)
+
+        p.save()
+        p.setClipPath(path)
+
+        # Deep obsidian Smash backdrop with energetic angled tint wash
+        bg = QLinearGradient(0.0, 0.0, w, h)
+        bg.setColorAt(0.0, QColor(28, 34, 45, 246))
+        bg.setColorAt(0.55, QColor(18, 22, 30, 248))
+        bg.setColorAt(1.0, QColor(13, 16, 22, 250))
+        p.fillPath(path, bg)
+
+        wash = QLinearGradient(0.0, 0.0, w * 0.55, h * 0.35)
+        wash.setColorAt(0.0, QColor(cw.red(), cw.green(), cw.blue(), 82))
+        wash.setColorAt(1.0, QColor(cw.red(), cw.green(), cw.blue(), 0))
+        p.fillPath(path, wash)
+
+        # Signature Smash Ultimate diagonal speed-slash bands
+        p.setPen(Qt.NoPen)
+        for x_frac, width_px, alpha_s, col_s in (
+            (0.32, 38.0, 18, c1),
+            (0.41, 14.0, 24, c2),
+            (0.76, 48.0, 12, c2),
+        ):
+            sl = QPainterPath()
+            x0 = w * x_frac
+            sl.moveTo(x0, 0.0)
+            sl.lineTo(x0 + width_px, 0.0)
+            sl.lineTo(x0 + width_px - h * 0.65, h)
+            sl.lineTo(x0 - h * 0.65, h)
+            sl.closeSubpath()
+            p.fillPath(sl, QColor(col_s.red(), col_s.green(), col_s.blue(), alpha_s))
+
+        # Bold slanted left Smash emblem slash
+        left_slash = QPainterPath()
+        left_slash.moveTo(r.left(), r.top())
+        left_slash.lineTo(r.left() + 13.0, r.top())
+        left_slash.lineTo(r.left() + 5.0, r.bottom())
+        left_slash.lineTo(r.left(), r.bottom())
+        left_slash.closeSubpath()
+        lg = QLinearGradient(0.0, 0.0, 0.0, h)
+        lg.setColorAt(0.0, c2)
+        lg.setColorAt(1.0, c1)
+        p.fillPath(left_slash, lg)
+
+        # Animated diagonal entrance / update glint sweep
+        if 0.0 <= self._glint_t < 1.0:
+            sx = -60.0 + (w + 120.0) * self._glint_t
+            gl = QLinearGradient(sx - 44.0, 0.0, sx + 44.0, h)
+            gl.setColorAt(0.0, QColor(255, 255, 255, 0))
+            gl.setColorAt(0.5, QColor(255, 248, 220, 62))
+            gl.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.fillRect(r, gl)
+        p.restore()
+
+        # Metallic dual-tone outer trim
+        trim = QLinearGradient(r.left(), r.top(), r.right(), r.bottom())
+        trim.setColorAt(0.0, c2)
+        trim.setColorAt(0.5, c1)
+        trim.setColorAt(1.0, QColor(c1.red(), c1.green(), c1.blue(), 130))
+        p.setPen(QPen(trim, 1.5))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+
+
+class _ActivePageStack(QStackedWidget):
+    """QStackedWidget whose sizeHint tracks only the active page so Live Combat never scrolls."""
+
+    def sizeHint(self) -> QSize:
+        cur = self.currentWidget()
+        return cur.sizeHint() if cur is not None else super().sizeHint()
+
+    def minimumSizeHint(self) -> QSize:
+        cur = self.currentWidget()
+        return cur.minimumSizeHint() if cur is not None else super().minimumSizeHint()
+
+
 class _LiveTacticalStage(QWidget):
-    """Glanceable second-screen tactical cockpit shown automatically during active combat."""
+    """Glanceable Smash x Wakfu live battle cockpit sized to fit the viewport with zero outer scroll."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -1860,24 +2034,20 @@ class _LiveTacticalStage(QWidget):
         self._spells_sig: Any = None
         self._party_sig: Any = None
         self._danger_sig: Any = None
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.setStyleSheet("background: transparent;")
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(10)
+        outer.setSpacing(7)
 
-        # --- TOP TACTICAL PULSE CARD: Live Status + Timer/PB Delta + Fight DPS + Enemy Roster ---
-        pulse_card = QFrame()
+        # --- TIER 1: TOP SMASH BATTLE BANNER (Status + Timer/PB + Fight Totals + 1-Row Enemies) ---
+        pulse_card = _SmashStageBanner("live")
         pulse_card.setObjectName("livePulseCard")
-        pulse_card.setStyleSheet(
-            "QFrame#livePulseCard { "
-            "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
-            "stop:0 rgba(26, 36, 44, 236), stop:1 rgba(17, 22, 29, 242)); "
-            "border: 1px solid rgba(98, 178, 176, 130); border-radius: 8px; }"
-        )
+        self._pulse_banner = pulse_card
         pl = QVBoxLayout(pulse_card)
-        pl.setContentsMargins(12, 10, 12, 10)
-        pl.setSpacing(8)
+        pl.setContentsMargins(18, 7, 14, 7)
+        pl.setSpacing(6)
 
         top_row = QHBoxLayout()
         top_row.setContentsMargins(0, 0, 0, 0)
@@ -1885,16 +2055,17 @@ class _LiveTacticalStage(QWidget):
 
         self._status_pill = QLabel("")
         self._status_pill.setStyleSheet(
-            "color: #f6e296; background: rgba(62, 48, 22, 225); "
-            "border: 1px solid #e5b55c; border-radius: 4px; "
-            "padding: 2px 9px; font-size: 11px; font-weight: bold;"
+            "color: #fff6dc; background: qlineargradient(x1:0,y1:0,x2:1,y2:0, "
+            "stop:0 rgba(48, 128, 138, 235), stop:1 rgba(114, 96, 48, 235)); "
+            "border: 1px solid #f6dc7e; border-radius: 5px; "
+            "padding: 3px 12px; font-size: 12px; font-weight: bold; letter-spacing: 0.7px;"
         )
         top_row.addWidget(self._status_pill, 0)
 
         self._timer_pb_lbl = QLabel("")
         self._timer_pb_lbl.setTextFormat(Qt.RichText)
         self._timer_pb_lbl.setStyleSheet(
-            "color: #e6eef2; font-size: 12px; font-weight: bold; background: transparent; border: none;"
+            "color: #f4f8fb; font-size: 13.5px; font-weight: bold; background: transparent; border: none;"
         )
         top_row.addWidget(self._timer_pb_lbl, 1)
 
@@ -1902,8 +2073,8 @@ class _LiveTacticalStage(QWidget):
         self._totals_lbl.setTextFormat(Qt.RichText)
         self._totals_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self._totals_lbl.setStyleSheet(
-            "color: #d6e2e8; font-size: 11px; background: rgba(13, 18, 24, 195); "
-            "border: 1px solid rgba(82, 96, 112, 115); border-radius: 5px; padding: 3px 10px;"
+            "color: #fff4d8; font-size: 12.5px; font-weight: bold; background: rgba(12, 16, 23, 222); "
+            "border: 1px solid rgba(232, 209, 137, 145); border-radius: 6px; padding: 4px 12px;"
         )
         top_row.addWidget(self._totals_lbl, 0)
         pl.addLayout(top_row)
@@ -1916,86 +2087,101 @@ class _LiveTacticalStage(QWidget):
         pl.addWidget(self._enemies_wrap)
         outer.addWidget(pulse_card, 0)
 
-        # --- MAIN 2-COLUMN LIVE STAGE: Current Turn Action | Live Party + Incoming Hits ---
-        cols = QHBoxLayout()
-        cols.setContentsMargins(0, 0, 0, 0)
-        cols.setSpacing(12)
-
-        # Left Column: Current Turn Action (big legible tiles + spells THIS turn + control)
-        turn_box = QFrame()
-        turn_box.setObjectName("liveTurnBox")
-        turn_box.setStyleSheet(
-            "QFrame#liveTurnBox { background: rgba(16, 20, 27, 215); "
-            "border: 1px solid rgba(74, 86, 102, 120); border-radius: 8px; }"
-        )
-        tl = QVBoxLayout(turn_box)
-        tl.setContentsMargins(12, 10, 12, 10)
-        tl.setSpacing(9)
-
+        # --- TIER 2: FULL-WIDTH TURN HEADER + 4 GIANT SMASH TURN KPI SLABS ---
         thdr = QHBoxLayout()
-        thdr.setContentsMargins(0, 0, 0, 0)
+        thdr.setContentsMargins(4, 0, 4, 0)
         thdr.setSpacing(7)
         t_ico = QLabel()
-        t_ico.setFixedSize(15, 15)
+        t_ico.setFixedSize(16, 16)
         t_ico.setStyleSheet("background: transparent; border: none;")
-        t_pm = load_game_qpixmap("hourglass", 14, "#e8d189")
+        t_pm = load_game_qpixmap("hourglass", 15, "#fae492")
         if t_pm is not None and not t_pm.isNull():
             t_ico.setPixmap(t_pm)
         thdr.addWidget(t_ico)
         self._turn_title = QLabel("")
         self._turn_title.setStyleSheet(
-            "color: #f6e296; font-size: 13px; font-weight: bold; background: transparent; border: none;"
+            "color: #fae492; font-size: 13.5px; font-weight: bold; letter-spacing: 0.5px; "
+            "background: transparent; border: none;"
         )
         thdr.addWidget(self._turn_title, 1)
         self._turn_carry_pill = QLabel("")
         self._turn_carry_pill.setVisible(False)
         self._turn_carry_pill.setStyleSheet(
-            "color: #8ee0be; background: rgba(18, 38, 34, 220); "
-            "border: 1px solid rgba(94, 184, 152, 130); border-radius: 4px; "
-            "padding: 1px 7px; font-size: 10px; font-weight: bold;"
+            "color: #8ee0be; background: rgba(18, 38, 34, 225); "
+            "border: 1px solid rgba(94, 184, 152, 145); border-radius: 4px; "
+            "padding: 1px 8px; font-size: 10px; font-weight: bold;"
         )
         thdr.addWidget(self._turn_carry_pill)
-        tl.addLayout(thdr)
+        outer.addLayout(thdr, 0)
 
-        # 4 Large Glanceable Turn KPI Tiles
         tk_row = QHBoxLayout()
         tk_row.setContentsMargins(0, 0, 0, 0)
-        tk_row.setSpacing(7)
+        tk_row.setSpacing(9)
         self._tk_dmg = self._make_live_tile("col_dmg", "#f29d52", "damage")
         self._tk_rec = self._make_live_tile("rec_word", "#e0767e", "hp")
         self._tk_sup = self._make_live_tile("stat_heals", "#7ee08f", "heal")
         self._tk_crit = self._make_live_tile("col_crit", "#f2dc7e", "crit")
         for tile_w, _tlbl, _vlbl in (self._tk_dmg, self._tk_rec, self._tk_sup, self._tk_crit):
             tk_row.addWidget(tile_w, 1)
-        tl.addLayout(tk_row)
+        outer.addLayout(tk_row, 0)
+
+        # --- TIER 3: VIEWPORT-FIT 2-COLUMN BODY (Turn Spells | Live Party + Incoming Hits) ---
+        cols = QHBoxLayout()
+        cols.setContentsMargins(0, 0, 0, 0)
+        cols.setSpacing(12)
+
+        # Left Column: Spells Cast THIS Turn (internal scroll only if >4 spells) + Control Status
+        turn_box = QFrame()
+        turn_box.setObjectName("liveTurnBox")
+        turn_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        turn_box.setStyleSheet(
+            "QFrame#liveTurnBox { background: rgba(17, 21, 29, 236); "
+            "border: 1px solid rgba(88, 102, 122, 145); border-left: 3px solid #e8d189; border-radius: 8px; }"
+        )
+        tl = QVBoxLayout(turn_box)
+        tl.setContentsMargins(12, 9, 12, 9)
+        tl.setSpacing(7)
 
         self._turn_sp_hdr = _bind_i18n(
             QLabel(tr("live_turn_spells").upper()), "live_turn_spells", upper=True
         )
         self._turn_sp_hdr.setStyleSheet(
-            "color: #8ca0aa; font-size: 9px; font-weight: bold; letter-spacing: 0.9px; "
-            "background: transparent; border: none; padding-top: 2px;"
+            "color: #a6b8c4; font-size: 9.5px; font-weight: bold; letter-spacing: 1px; "
+            "background: transparent; border: none;"
         )
         tl.addWidget(self._turn_sp_hdr)
 
         sp_wrap = QFrame()
         sp_wrap.setStyleSheet(
-            "QFrame { background: rgba(12, 15, 21, 185); "
-            "border: 1px solid rgba(64, 74, 88, 95); border-radius: 6px; }"
+            "QFrame { background: rgba(12, 15, 21, 190); "
+            "border: 1px solid rgba(64, 74, 88, 100); border-radius: 6px; }"
         )
         sp_outer = QVBoxLayout(sp_wrap)
-        sp_outer.setContentsMargins(9, 7, 9, 7)
-        sp_outer.setSpacing(5)
+        sp_outer.setContentsMargins(6, 6, 4, 6)
+        sp_outer.setSpacing(0)
+        sp_scroll = QScrollArea()
+        sp_scroll.setWidgetResizable(True)
+        sp_scroll.setFrameShape(QFrame.NoFrame)
+        sp_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        sp_scroll.setMinimumHeight(84)
+        sp_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }" + _SCROLLBAR_QSS)
+        sp_inner = QWidget()
+        sp_inner.setStyleSheet("background: transparent;")
+        sp_inner_lay = QVBoxLayout(sp_inner)
+        sp_inner_lay.setContentsMargins(2, 0, 4, 0)
+        sp_inner_lay.setSpacing(5)
         self._turn_spells_lay = QVBoxLayout()
         self._turn_spells_lay.setContentsMargins(0, 0, 0, 0)
         self._turn_spells_lay.setSpacing(5)
-        sp_outer.addLayout(self._turn_spells_lay)
-        sp_outer.addStretch(1)
+        sp_inner_lay.addLayout(self._turn_spells_lay)
+        sp_inner_lay.addStretch(1)
+        sp_scroll.setWidget(sp_inner)
+        sp_outer.addWidget(sp_scroll, 1)
         tl.addWidget(sp_wrap, 1)
 
         self._ctrl_frame = QFrame()
         self._ctrl_frame.setStyleSheet(
-            "QFrame { background: rgba(20, 28, 38, 210); border: 1px solid rgba(98, 126, 150, 120); "
+            "QFrame { background: rgba(20, 28, 38, 215); border: 1px solid rgba(98, 126, 150, 125); "
             "border-left: 3px solid #6ec7d8; border-radius: 5px; }"
         )
         cf_l = QHBoxLayout(self._ctrl_frame)
@@ -2008,28 +2194,29 @@ class _LiveTacticalStage(QWidget):
         self._ctrl_frame.setVisible(False)
         tl.addWidget(self._ctrl_frame, 0)
 
-        # Right Column: Live Party Tactical Status + Recent Incoming Hits
+        # Right Column: Live Party Tactical Status (internal scroll if 4-6 allies) + Always-Visible Incoming Hits
         right_col = QVBoxLayout()
         right_col.setContentsMargins(0, 0, 0, 0)
-        right_col.setSpacing(10)
+        right_col.setSpacing(9)
 
         party_box = QFrame()
         party_box.setObjectName("livePartyBox")
+        party_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         party_box.setStyleSheet(
-            "QFrame#livePartyBox { background: rgba(16, 20, 27, 215); "
-            "border: 1px solid rgba(74, 86, 102, 120); border-radius: 8px; }"
+            "QFrame#livePartyBox { background: rgba(16, 20, 27, 222); "
+            "border: 1px solid rgba(74, 86, 102, 130); border-left: 3px solid #45c9d8; border-radius: 8px; }"
         )
         ptl = QVBoxLayout(party_box)
-        ptl.setContentsMargins(11, 9, 11, 9)
-        ptl.setSpacing(7)
+        ptl.setContentsMargins(11, 8, 9, 8)
+        ptl.setSpacing(6)
 
         phdr = QHBoxLayout()
         phdr.setContentsMargins(0, 0, 0, 0)
         phdr.setSpacing(6)
         p_ico = QLabel()
-        p_ico.setFixedSize(13, 13)
+        p_ico.setFixedSize(14, 14)
         p_ico.setStyleSheet("background: transparent; border: none;")
-        p_pm = load_game_qpixmap("flag", 12, "#e8d189")
+        p_pm = load_game_qpixmap("flag", 14, "#e8d189")
         if p_pm is not None and not p_pm.isNull():
             p_ico.setPixmap(p_pm)
         phdr.addWidget(p_ico)
@@ -2037,24 +2224,38 @@ class _LiveTacticalStage(QWidget):
             QLabel(tr("live_party_title").upper()), "live_party_title", upper=True
         )
         self._party_hdr.setStyleSheet(
-            "color: #8ca0aa; font-size: 9px; font-weight: bold; letter-spacing: 0.9px; "
+            "color: #a6b8c4; font-size: 9.5px; font-weight: bold; letter-spacing: 1px; "
             "background: transparent; border: none;"
         )
         phdr.addWidget(self._party_hdr, 1)
         ptl.addLayout(phdr)
 
+        p_scroll = QScrollArea()
+        p_scroll.setWidgetResizable(True)
+        p_scroll.setFrameShape(QFrame.NoFrame)
+        p_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        p_scroll.setMinimumHeight(64)
+        p_scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }" + _SCROLLBAR_QSS)
+        p_inner = QWidget()
+        p_inner.setStyleSheet("background: transparent;")
+        p_inner_lay = QVBoxLayout(p_inner)
+        p_inner_lay.setContentsMargins(0, 0, 3, 0)
+        p_inner_lay.setSpacing(5)
         self._party_lay = QVBoxLayout()
         self._party_lay.setContentsMargins(0, 0, 0, 0)
-        self._party_lay.setSpacing(6)
-        ptl.addLayout(self._party_lay)
-        ptl.addStretch(1)
-        right_col.addWidget(party_box, 1)
+        self._party_lay.setSpacing(5)
+        p_inner_lay.addLayout(self._party_lay)
+        p_inner_lay.addStretch(1)
+        p_scroll.setWidget(p_inner)
+        ptl.addWidget(p_scroll, 1)
+        right_col.addWidget(party_box, 3)
 
         danger_box = QFrame()
         danger_box.setObjectName("liveDangerBox")
+        danger_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         danger_box.setStyleSheet(
-            "QFrame#liveDangerBox { background: rgba(22, 17, 21, 210); "
-            "border: 1px solid rgba(138, 72, 78, 115); border-radius: 8px; }"
+            "QFrame#liveDangerBox { background: rgba(24, 17, 21, 218); "
+            "border: 1px solid rgba(154, 78, 84, 135); border-left: 3px solid #e06c75; border-radius: 8px; }"
         )
         dl = QVBoxLayout(danger_box)
         dl.setContentsMargins(11, 8, 11, 8)
@@ -2064,9 +2265,9 @@ class _LiveTacticalStage(QWidget):
         dhdr.setContentsMargins(0, 0, 0, 0)
         dhdr.setSpacing(6)
         d_ico = QLabel()
-        d_ico.setFixedSize(13, 13)
+        d_ico.setFixedSize(14, 14)
         d_ico.setStyleSheet("background: transparent; border: none;")
-        d_pm = load_game_qpixmap("hp", 12, "#e0767e")
+        d_pm = load_game_qpixmap("hp", 14, "#e0767e")
         if d_pm is not None and not d_pm.isNull():
             d_ico.setPixmap(d_pm)
         dhdr.addWidget(d_ico)
@@ -2074,7 +2275,7 @@ class _LiveTacticalStage(QWidget):
             QLabel(tr("live_incoming_danger").upper()), "live_incoming_danger", upper=True
         )
         self._danger_hdr.setStyleSheet(
-            "color: #d8989e; font-size: 9px; font-weight: bold; letter-spacing: 0.9px; "
+            "color: #e4a0a6; font-size: 9.5px; font-weight: bold; letter-spacing: 1px; "
             "background: transparent; border: none;"
         )
         dhdr.addWidget(self._danger_hdr, 1)
@@ -2084,7 +2285,7 @@ class _LiveTacticalStage(QWidget):
         self._danger_lay.setContentsMargins(0, 0, 0, 0)
         self._danger_lay.setSpacing(4)
         dl.addLayout(self._danger_lay)
-        right_col.addWidget(danger_box, 0)
+        right_col.addWidget(danger_box, 2)
 
         cols.addWidget(turn_box, 12)
         cols.addLayout(right_col, 10)
@@ -2092,34 +2293,32 @@ class _LiveTacticalStage(QWidget):
 
     @staticmethod
     def _make_live_tile(title_key: str, accent: str, icon_key: str) -> tuple[QFrame, QLabel, QLabel]:
-        tile = QFrame()
-        tile.setStyleSheet(
-            f"QFrame {{ background: rgba(12, 16, 22, 210); border: 1px solid rgba(78, 90, 106, 105); "
-            f"border-top: 2px solid {accent}; border-radius: 6px; }}"
-        )
+        tile = _SmashKpiTile(accent)
+        tile.setMinimumHeight(68)
         lay = QVBoxLayout(tile)
-        lay.setContentsMargins(8, 6, 8, 7)
+        lay.setContentsMargins(14, 6, 10, 6)
         lay.setSpacing(3)
         hdr = QHBoxLayout()
         hdr.setContentsMargins(0, 0, 0, 0)
-        hdr.setSpacing(4)
+        hdr.setSpacing(6)
         ic = QLabel()
-        ic.setFixedSize(12, 12)
+        ic.setFixedSize(14, 14)
         ic.setStyleSheet("background: transparent; border: none;")
-        pm = load_game_qpixmap(icon_key, 11, accent)
+        pm = load_game_qpixmap(icon_key, 13, accent)
         if pm is not None and not pm.isNull():
             ic.setPixmap(pm)
         hdr.addWidget(ic)
         tlbl = _bind_i18n(QLabel(tr(title_key).upper()), title_key, upper=True)
         tlbl.setStyleSheet(
-            "color: #8ca0aa; font-size: 8px; font-weight: bold; background: transparent; border: none;"
+            "color: #b8c8d2; font-size: 9px; font-weight: bold; letter-spacing: 0.7px; "
+            "background: transparent; border: none;"
         )
         hdr.addWidget(tlbl, 1)
         lay.addLayout(hdr)
         vlbl = QLabel("0")
         vlbl.setTextFormat(Qt.RichText)
         vlbl.setStyleSheet(
-            f"color: {accent}; font-size: 16px; font-weight: bold; background: transparent; border: none;"
+            f"color: {accent}; font-size: 20px; font-weight: bold; background: transparent; border: none;"
         )
         lay.addWidget(vlbl)
         return tile, tlbl, vlbl
@@ -2200,8 +2399,8 @@ class _LiveTacticalStage(QWidget):
             f"{pb_html}"
         )
 
-        dom = fight.dominant_element()
-        dmg_h = _format_damage_html(fmt_int(fight.damage_dealt), dom, show_light_badge=False)
+        single_el = _single_element_or_empty(fight.by_element)
+        dmg_h = _format_damage_html(fmt_int(fight.damage_dealt), single_el, show_light_badge=False)
         self._totals_lbl.setText(
             f'<span style="color:#8ea0aa;">{html.escape(tr("col_dmg"))}</span> {dmg_h}'
             f'  <span style="color:#4d5966;">|</span>  '
@@ -2254,7 +2453,7 @@ class _LiveTacticalStage(QWidget):
                     tlbl.setTextFormat(Qt.RichText)
                     tlbl.setStyleSheet("font-size: 10px; background: transparent; border: none;")
                     cl.addWidget(tlbl, 0)
-                self._enemies_lay.addWidget(chip, idx // 2, idx % 2)
+                self._enemies_lay.addWidget(chip, 0, idx)
             self._enemies_wrap.setVisible(bool(roster))
 
         # Current Turn Action
@@ -2285,13 +2484,15 @@ class _LiveTacticalStage(QWidget):
             f'{t_crits}/{t_casts} <span style="color:#9eb0b8;font-size:11px;">({t_cpct}%)</span>'
         )
 
-        # Spells Cast THIS Turn Only
+        # Spells Cast THIS Turn Only (each repeat cast displayed separately)
         t_spells = list(turn.spells.items()) if turn else []
         t_spells.sort(key=lambda kv: (kv[1].damage, kv[1].uses), reverse=True)
+        casts_map = _turn_casts_by_spell(turn) if turn else {}
         ssig = (
             t_idx,
             get_language(),
             tuple((sn, sp.uses, sp.crits, sp.damage, sp.dominant_element()) for sn, sp in t_spells[:6]),
+            tuple((c.spell, c.damage, c.is_crit, c.dominant_element()) for c in (turn.cast_list if turn else ())),
         )
         if ssig != self._spells_sig:
             self._spells_sig = ssig
@@ -2307,32 +2508,38 @@ class _LiveTacticalStage(QWidget):
                 max_sd = max((sp.damage for _, sp in t_spells), default=0)
                 for sn, sp in t_spells[:6]:
                     disp = spell_display_name(sn, lang=get_language())
-                    ecol = _element_color(sp.dominant_element()) if sp.damage > 0 else "#a8b8c0"
-                    row_w = QWidget()
-                    row_w.setStyleSheet("background: transparent; border: none;")
+                    sp_dom = sp.dominant_element()
+                    ecol = _element_color(sp_dom) if sp.damage > 0 else "#a8b8c0"
+                    casts_html = _format_turn_casts_html(casts_map.get(sn, []), sp_dom)
+                    row_w = QFrame()
+                    row_w.setStyleSheet(
+                        f"QFrame {{ background: rgba(23, 28, 36, 224); "
+                        f"border: 1px solid rgba(64, 76, 92, 135); "
+                        f"border-left: 3px solid {ecol}; border-radius: 6px; }}"
+                    )
                     rl = QVBoxLayout(row_w)
-                    rl.setContentsMargins(0, 1, 0, 1)
-                    rl.setSpacing(2)
+                    rl.setContentsMargins(9, 4 if casts_html else 6, 9, 4 if casts_html else 6)
+                    rl.setSpacing(3)
                     top = QHBoxLayout()
                     top.setContentsMargins(0, 0, 0, 0)
-                    top.setSpacing(6)
-                    spm = load_spell_qpixmap(disp, 18)
+                    top.setSpacing(8)
+                    spm = load_spell_qpixmap(disp, 22)
                     if spm is not None and not spm.isNull():
                         il = QLabel()
-                        il.setFixedSize(18, 18)
+                        il.setFixedSize(22, 22)
                         il.setPixmap(spm)
                         il.setStyleSheet("background: transparent; border: none;")
                         top.addWidget(il)
-                    nl = QLabel(f'<b style="color:#f0eadb;">{html.escape(disp)}</b>')
+                    nl = QLabel(f'<b style="color:#faf4e6;">{html.escape(disp)}</b>')
                     nl.setTextFormat(Qt.RichText)
-                    nl.setStyleSheet("font-size: 11px; background: transparent; border: none;")
+                    nl.setStyleSheet("font-size: 11.5px; background: transparent; border: none;")
                     top.addWidget(nl, 1)
                     crit_tag = f' · <b style="color:#f5d378;">★{sp.crits}</b>' if sp.crits > 0 else ""
                     ul = QLabel(
-                        f'<span style="color:#93a6b0;">×{max(1, sp.uses)}{crit_tag}</span>'
+                        f'<span style="color:#aec2cc;">×{max(1, sp.uses)}{crit_tag}</span>'
                     )
                     ul.setTextFormat(Qt.RichText)
-                    ul.setStyleSheet("font-size: 10px; background: transparent; border: none;")
+                    ul.setStyleSheet("font-size: 10.5px; background: transparent; border: none;")
                     top.addWidget(ul)
                     dl = QLabel(
                         f'<b style="color:{ecol};">{fmt_int(sp.damage)}</b>'
@@ -2340,20 +2547,30 @@ class _LiveTacticalStage(QWidget):
                         else '<span style="color:#6d7f8a;">—</span>'
                     )
                     dl.setTextFormat(Qt.RichText)
-                    dl.setMinimumWidth(52)
+                    dl.setMinimumWidth(62)
                     dl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-                    dl.setStyleSheet("font-size: 11px; background: transparent; border: none;")
+                    dl.setStyleSheet("font-size: 13px; background: transparent; border: none;")
                     top.addWidget(dl)
                     rl.addLayout(top)
+                    if casts_html:
+                        clbl = QLabel(casts_html)
+                        clbl.setTextFormat(Qt.RichText)
+                        clbl.setWordWrap(True)
+                        clbl.setStyleSheet(
+                            "font-size: 9.5px; background: rgba(14, 19, 26, 175); "
+                            "border: 1px solid rgba(58, 74, 88, 120); border-radius: 3px; "
+                            "padding: 1px 6px;"
+                        )
+                        rl.addWidget(clbl)
                     if max_sd > 0 and sp.damage > 0:
                         bar = QProgressBar()
                         bar.setRange(0, max_sd)
                         bar.setValue(sp.damage)
                         bar.setTextVisible(False)
-                        bar.setFixedHeight(3)
+                        bar.setFixedHeight(5)
                         bar.setStyleSheet(
-                            "QProgressBar { background: rgba(25, 31, 40, 180); border: none; border-radius: 1px; }"
-                            f"QProgressBar::chunk {{ background: {ecol}; border-radius: 1px; }}"
+                            "QProgressBar { background: rgba(14, 18, 25, 220); border: none; border-radius: 2px; }"
+                            f"QProgressBar::chunk {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 {ecol}, stop:1 #f8e9b4); border-radius: 2px; }}"
                         )
                         rl.addWidget(bar)
                     self._turn_spells_lay.addWidget(row_w)
@@ -2657,13 +2874,13 @@ class FightDetailView(QWidget):
         kpi_w.setStyleSheet("background: transparent;")
         kpi_row = QHBoxLayout(kpi_w)
         kpi_row.setContentsMargins(0, 0, 0, 0)
-        kpi_row.setSpacing(7 if self._landscape else 5)
+        kpi_row.setSpacing(10 if self._landscape else 5)
         t_dmg, self.dmg_val, self.dmg_sub = _make_kpi_tile("kpi_dmg_total", "#2fa8b8", icon_name="damage")
         t_dps, self.dps_val, self.dps_sub = _make_kpi_tile("kpi_dps", "#35a7d8", icon_name="sword", icon_tint="#35a7d8")
         t_best, self.best_val, self.best_sub = _make_kpi_tile("kpi_best_hit", "#e8d189", icon_name="crit")
         for tile in (t_dmg, t_dps, t_best):
             if self._landscape:
-                tile.setMinimumHeight(74)
+                tile.setMinimumHeight(78)
             kpi_row.addWidget(tile, 1)
 
         self.turn_card = TurnCardWidget()
@@ -2776,28 +2993,19 @@ class FightDetailView(QWidget):
             summary_page.setStyleSheet("background: transparent;")
             sum_lay = QVBoxLayout(summary_page)
             sum_lay.setContentsMargins(0, 0, 0, 0)
-            sum_lay.setSpacing(8)
+            sum_lay.setSpacing(10)
 
-            # --- LEVEL 1: Unified Airy Combat Hero Card (Status + Enemies + Element Bar | 3 Hero KPIs) ---
-            hero_card = QFrame()
+            # --- TIER 1: Full-Width Smash Ultimate Results Hero Banner (Status + Enemies + Element Bar) ---
+            hero_card = _SmashStageBanner("idle")
             hero_card.setObjectName("combatHeroCard")
-            hero_card.setStyleSheet(
-                "QFrame#combatHeroCard { "
-                "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
-                "stop:0 rgba(29, 34, 43, 232), stop:1 rgba(18, 22, 29, 240)); "
-                "border: 1px solid rgba(88, 98, 114, 120); border-radius: 8px; }"
-            )
-            hero_lay = QHBoxLayout(hero_card)
-            hero_lay.setContentsMargins(12, 10, 12, 10)
-            hero_lay.setSpacing(14)
-
-            hero_left = QVBoxLayout()
-            hero_left.setContentsMargins(0, 0, 0, 0)
-            hero_left.setSpacing(6)
+            self._hero_banner: _SmashStageBanner | None = hero_card
+            hero_lay = QVBoxLayout(hero_card)
+            hero_lay.setContentsMargins(20, 9, 16, 9)
+            hero_lay.setSpacing(6)
 
             meta_row = QHBoxLayout()
             meta_row.setContentsMargins(0, 0, 0, 0)
-            meta_row.setSpacing(8)
+            meta_row.setSpacing(10)
             meta_row.addWidget(self.title_lbl, 0)
             meta_row.addWidget(self.sub_lbl, 1)
             meta_row.addWidget(self.clock_lbl, 0)
@@ -2808,60 +3016,62 @@ class FightDetailView(QWidget):
                     tip_key="btn_export_png_tip",
                 )
                 self.export_png_btn.setCursor(Qt.PointingHandCursor)
-                self.export_png_btn.setFixedHeight(21)
-                self.export_png_btn.setMaximumWidth(112)
+                self.export_png_btn.setFixedHeight(25)
+                self.export_png_btn.setMaximumWidth(124)
                 self.export_png_btn.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
                 self.export_png_btn.setStyleSheet(
-                    "QPushButton { background: rgba(98, 86, 56, 215); color: #fff6dc; "
-                    "border: 1px solid #d9be76; border-radius: 4px; font-size: 9px; font-weight: bold; padding: 0px 9px; }"
-                    "QPushButton:hover { background: rgba(128, 112, 72, 240); border-color: #f6e296; }"
+                    "QPushButton { background: rgba(98, 86, 56, 225); color: #fff6dc; "
+                    "border: 1px solid #e2c87e; border-radius: 5px; font-size: 9.5px; font-weight: bold; padding: 0px 10px; }"
+                    "QPushButton:hover { background: rgba(132, 114, 72, 245); border-color: #fae69a; }"
                 )
                 self.export_png_btn.clicked.connect(on_export_png)
                 meta_row.addWidget(self.export_png_btn, 0)
-            hero_left.addLayout(meta_row)
-            hero_left.addWidget(self.enemy_strip_widget)
+            hero_lay.addLayout(meta_row)
+            hero_lay.addWidget(self.enemy_strip_widget)
 
             self._elem_bar = _ElementBarWidget()
-            hero_left.addWidget(self._elem_bar)
-            hero_left.addWidget(self.elem_lbl)
-
-            hero_lay.addLayout(hero_left, 12)
-            hero_lay.addWidget(kpi_w, 10, Qt.AlignVCenter)
+            self._elem_bar.setFixedHeight(7)
+            hero_lay.addWidget(self._elem_bar)
+            hero_lay.addWidget(self.elem_lbl)
             sum_lay.addWidget(hero_card, 0)
 
-            # --- LEVEL 2: Balanced 2-Column Body (Spells + Quick Strip | Tabbed Combat Inspector) ---
+            # --- TIER 2: Full-Width 3 Giant Smash KPI Slabs (wide, bold, uncramped numbers!) ---
+            sum_lay.addWidget(kpi_w, 0)
+
+            # --- TIER 3: Spacious 2-Column Body (Spells + Quick Strip | Tabbed Combat Inspector) ---
             cols = QHBoxLayout()
             cols.setContentsMargins(0, 0, 0, 0)
-            cols.setSpacing(12)
+            cols.setSpacing(14)
 
             left_col = QVBoxLayout()
             left_col.setContentsMargins(0, 0, 0, 0)
-            left_col.setSpacing(7)
+            left_col.setSpacing(8)
 
             sp_hdr = _bind_i18n(QLabel(tr("sec_spells").upper()), "sec_spells", upper=True)
             sp_hdr.setStyleSheet(
-                "color: #8ca0aa; font-size: 9px; font-weight: bold; letter-spacing: 1px; "
+                "color: #a6b8c4; font-size: 10px; font-weight: bold; letter-spacing: 1px; "
                 "background: transparent; border: none; padding-left: 2px;"
             )
             left_col.addWidget(sp_hdr)
+            spell_box.setMinimumHeight(168)
             spell_box.setStyleSheet(
-                "QFrame { background: rgba(15, 19, 25, 200); "
-                "border: 1px solid rgba(70, 82, 96, 105); border-radius: 7px; }"
+                "QFrame { background: rgba(15, 19, 25, 210); "
+                "border: 1px solid rgba(74, 86, 102, 115); border-radius: 8px; }"
             )
             left_col.addWidget(spell_box, 1)
 
             quick_frame = QFrame()
             quick_frame.setStyleSheet(
-                "QFrame { background: rgba(15, 19, 25, 185); "
-                "border: 1px solid rgba(68, 78, 92, 95); border-radius: 6px; }"
+                "QFrame { background: rgba(15, 19, 25, 200); "
+                "border: 1px solid rgba(72, 84, 98, 110); border-radius: 7px; }"
             )
             qf_lay = QHBoxLayout(quick_frame)
-            qf_lay.setContentsMargins(10, 5, 10, 5)
+            qf_lay.setContentsMargins(12, 8, 12, 8)
             self._quick_strip_lbl = QLabel("")
             self._quick_strip_lbl.setTextFormat(Qt.RichText)
             self._quick_strip_lbl.setWordWrap(True)
             self._quick_strip_lbl.setStyleSheet(
-                "color: #cfd9df; font-size: 10px; background: transparent; border: none;"
+                "color: #dce4ea; font-size: 11px; background: transparent; border: none;"
             )
             qf_lay.addWidget(self._quick_strip_lbl, 1)
             left_col.addWidget(quick_frame, 0)
@@ -2873,16 +3083,16 @@ class FightDetailView(QWidget):
             insp_frame = QFrame()
             insp_frame.setObjectName("combatInspectorCard")
             insp_frame.setStyleSheet(
-                "QFrame#combatInspectorCard { background: rgba(17, 21, 28, 215); "
-                "border: 1px solid rgba(72, 84, 98, 115); border-radius: 8px; }"
+                "QFrame#combatInspectorCard { background: rgba(17, 21, 28, 222); "
+                "border: 1px solid rgba(76, 88, 104, 125); border-radius: 8px; }"
             )
             insp_lay = QVBoxLayout(insp_frame)
-            insp_lay.setContentsMargins(10, 9, 10, 9)
-            insp_lay.setSpacing(8)
+            insp_lay.setContentsMargins(12, 10, 12, 10)
+            insp_lay.setSpacing(9)
 
             tab_bar = QHBoxLayout()
             tab_bar.setContentsMargins(0, 0, 0, 0)
-            tab_bar.setSpacing(5)
+            tab_bar.setSpacing(6)
             self._btn_insp_turns = QPushButton(tr("combat_tab_turns"))
             self._btn_insp_details = QPushButton(tr("combat_tab_details"))
             self._btn_insp_rewards = QPushButton(tr("sec_rewards"))
@@ -2894,8 +3104,8 @@ class FightDetailView(QWidget):
                 )
             ):
                 btn.setCursor(Qt.PointingHandCursor)
-                btn.setFixedHeight(24)
-                pm = load_game_qpixmap(ico_nm, 11, "#e8d189")
+                btn.setFixedHeight(28)
+                pm = load_game_qpixmap(ico_nm, 13, "#e8d189")
                 if pm is not None and not pm.isNull():
                     btn.setIcon(QIcon(pm))
                     btn.setIconSize(pm.size())
@@ -2907,7 +3117,7 @@ class FightDetailView(QWidget):
             # Divider hairline under inspector tabs
             insp_sep = QFrame()
             insp_sep.setFixedHeight(1)
-            insp_sep.setStyleSheet("background: rgba(74, 84, 98, 110); border: none;")
+            insp_sep.setStyleSheet("background: rgba(78, 90, 106, 125); border: none;")
             insp_lay.addWidget(insp_sep)
 
             self._insp_stack = QStackedWidget()
@@ -2921,7 +3131,7 @@ class FightDetailView(QWidget):
             p_turns.setStyleSheet("background: transparent;")
             pt_l = QVBoxLayout(p_turns)
             pt_l.setContentsMargins(0, 0, 0, 0)
-            pt_l.setSpacing(6)
+            pt_l.setSpacing(8)
             pt_l.addWidget(self.turn_card, 0)
             self.turn_chart = _MiniMetricChart("turns")
             self.turn_chart.setVisible(False)
@@ -2933,15 +3143,15 @@ class FightDetailView(QWidget):
             p_det = QWidget()
             p_det.setStyleSheet("background: transparent;")
             pd_l = QVBoxLayout(p_det)
-            pd_l.setContentsMargins(2, 2, 2, 2)
-            pd_l.setSpacing(9)
+            pd_l.setContentsMargins(3, 4, 3, 4)
+            pd_l.setSpacing(10)
             pd_l.addWidget(cmb_panel)
             self.autopsy_header = _bind_i18n(
                 QLabel(tr("sec_autopsy").upper()), "sec_autopsy", upper=True
             )
             self.autopsy_header.setStyleSheet(
-                "color: #8ca0aa; font-size: 9px; font-weight: bold; letter-spacing: 0.8px; "
-                "background: transparent; border: none; padding-top: 2px;"
+                "color: #a0b4c0; font-size: 9.5px; font-weight: bold; letter-spacing: 0.9px; "
+                "background: transparent; border: none; padding-top: 3px;"
             )
             pd_l.addWidget(self.autopsy_header)
             self.autopsy_panel.setVisible(True)
@@ -2953,8 +3163,8 @@ class FightDetailView(QWidget):
             p_rew = QWidget()
             p_rew.setStyleSheet("background: transparent;")
             pr_l = QVBoxLayout(p_rew)
-            pr_l.setContentsMargins(2, 2, 2, 2)
-            pr_l.setSpacing(6)
+            pr_l.setContentsMargins(3, 4, 3, 4)
+            pr_l.setSpacing(8)
             pr_l.addWidget(rew_panel)
             pr_l.addStretch(1)
             self._insp_stack.addWidget(p_rew)
@@ -2963,15 +3173,20 @@ class FightDetailView(QWidget):
             self._sync_insp_tab_styles()
             insp_lay.addWidget(self._insp_stack, 1)
 
-            cols.addLayout(left_col, 12)
-            cols.addWidget(insp_frame, 10)
-            sum_lay.addLayout(cols, 1)
+            if self.show_session_compare:
+                cols.addLayout(left_col, 12)
+                cols.addWidget(insp_frame, 10)
+                sum_lay.addLayout(cols, 1)
+            else:
+                # History Detail right pane (~620px): stack full-width Spells above full-width Inspector so spell names never clip
+                sum_lay.addLayout(left_col, 0)
+                sum_lay.addWidget(insp_frame, 1)
 
             if self.show_session_compare:
-                # Top compact mode switcher: [● En vivo | Resumen] (auto-switches on combat start/end)
+                # Top bold Smash mode switcher: [● En vivo | Resumen] (auto-switches on combat start/end)
                 mode_row = QHBoxLayout()
                 mode_row.setContentsMargins(0, 0, 0, 0)
-                mode_row.setSpacing(6)
+                mode_row.setSpacing(8)
                 self.btn_mode_live = QPushButton(f"● {tr('combat_mode_live')}")
                 self.btn_mode_summary = QPushButton(tr("combat_mode_summary"))
                 for btn, md, ico_nm in (
@@ -2979,8 +3194,8 @@ class FightDetailView(QWidget):
                     (self.btn_mode_summary, "summary", "book"),
                 ):
                     btn.setCursor(Qt.PointingHandCursor)
-                    btn.setFixedHeight(23)
-                    pm = load_game_qpixmap(ico_nm, 11, "#e8d189")
+                    btn.setFixedHeight(27)
+                    pm = load_game_qpixmap(ico_nm, 13, "#e8d189")
                     if pm is not None and not pm.isNull():
                         btn.setIcon(QIcon(pm))
                         btn.setIconSize(pm.size())
@@ -2989,12 +3204,21 @@ class FightDetailView(QWidget):
                 mode_row.addStretch(1)
                 outer.addLayout(mode_row)
 
-                self._view_stack = QStackedWidget()
+                self._summary_scroll = _FitWidthScrollArea()
+                self._summary_scroll.setWidgetResizable(True)
+                self._summary_scroll.setFrameShape(QFrame.NoFrame)
+                self._summary_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+                self._summary_scroll.setStyleSheet(
+                    "QScrollArea { background: transparent; border: none; }" + _SCROLLBAR_QSS
+                )
+                self._summary_scroll.setWidget(summary_page)
+
+                self._view_stack = _ActivePageStack()
                 self._view_stack.setStyleSheet("background: transparent;")
                 self.live_stage = _LiveTacticalStage()
-                self._view_stack.addWidget(summary_page)
+                self._view_stack.addWidget(self._summary_scroll)
                 self._view_stack.addWidget(self.live_stage)
-                self._view_stack.setCurrentWidget(summary_page)
+                self._view_stack.setCurrentWidget(self._summary_scroll)
                 self._sync_mode_buttons()
                 outer.addWidget(self._view_stack, 1)
             else:
@@ -3069,6 +3293,8 @@ class FightDetailView(QWidget):
         norm = "live" if mode == "live" else "summary"
         self._view_mode = norm
         self._view_stack.setCurrentIndex(1 if norm == "live" else 0)
+        self._view_stack.updateGeometry()
+        self.updateGeometry()
         self._sync_mode_buttons()
         if norm == "live":
             self.live_stage.update_live(
@@ -3134,37 +3360,43 @@ class FightDetailView(QWidget):
             all_ko = ko_cnt >= cnt
             disp_name = monster_display_name(name, breed_id=breed_id, lang=cur_lang)
             chip = QFrame()
-            chip.setMinimumHeight(26)
+            chip.setMinimumHeight(30 if self._landscape else 26)
             chip.setToolTip(disp_name)
-            bcol = "#7e383d" if all_ko else "#2f6470"
-            bgcol = "rgba(38, 18, 20, 190)" if all_ko else "rgba(13, 25, 31, 205)"
+            bcol = "#8c4248" if all_ko else "#387886"
+            bgcol = "rgba(42, 18, 22, 200)" if all_ko else "rgba(14, 28, 35, 218)"
             chip.setStyleSheet(
-                f"QFrame {{ background: {bgcol}; border: 1px solid {bcol}; border-radius: 4px; }}"
+                f"QFrame {{ background: {bgcol}; border: 1px solid {bcol}; border-radius: 5px; }}"
             )
             cl = QHBoxLayout(chip)
-            cl.setContentsMargins(4, 2, 5, 2)
-            cl.setSpacing(4)
+            cl.setContentsMargins(7 if self._landscape else 4, 3, 8 if self._landscape else 5, 3)
+            cl.setSpacing(6 if self._landscape else 4)
             cl.addWidget(
-                _make_monster_portrait_label(breed_id, name, width=28, height=18, ko=all_ko)
+                _make_monster_portrait_label(
+                    breed_id, name, width=32 if self._landscape else 28, height=21 if self._landscape else 18, ko=all_ko
+                )
             )
             max_nm = 24 if self._landscape else 15
             short_nm = disp_name if len(disp_name) <= max_nm else (disp_name[: max_nm - 1] + "…")
-            count_tag = f" x{cnt}" if cnt > 1 else ""
+            count_tag = f" ×{cnt}" if cnt > 1 else ""
             if all_ko:
                 ko_tag = ' <span style="color:#ff9b90;font-weight:bold;">KO</span>'
             elif ko_cnt > 0:
                 ko_tag = f' <span style="color:#e5b55c;">({cnt - ko_cnt}/{cnt})</span>'
             else:
                 ko_tag = ""
-            txt_col = "#9ca2a6" if all_ko else "#ece5d5"
+            txt_col = "#9ca2a6" if all_ko else "#f6efe0"
+            fsz = "10.5px" if self._landscape else "9px"
             lbl = QLabel(
-                f'<span style="color:{txt_col};font-size:9px;font-weight:bold;">'
+                f'<span style="color:{txt_col};font-size:{fsz};font-weight:bold;">'
                 f'{html.escape(short_nm)}{count_tag}</span>{ko_tag}'
             )
             lbl.setTextFormat(Qt.RichText)
             lbl.setStyleSheet("background: transparent; border: none;")
             cl.addWidget(lbl, 1)
-            self.enemy_strip_layout.addWidget(chip, idx // 2, idx % 2)
+            if self._landscape:
+                self.enemy_strip_layout.addWidget(chip, 0, idx)
+            else:
+                self.enemy_strip_layout.addWidget(chip, idx // 2, idx % 2)
         self.enemy_strip_widget.setVisible(True)
 
     def _sync_autopsy_rows(self, fight: FightStats | None) -> None:
@@ -3227,6 +3459,8 @@ class FightDetailView(QWidget):
                 self._last_auto_active = is_active
                 self._view_mode = "live" if is_active else "summary"
                 self._view_stack.setCurrentIndex(1 if is_active else 0)
+                self._view_stack.updateGeometry()
+                self.updateGeometry()
                 self._sync_mode_buttons()
             if self._view_mode == "live" or rebuild_lists:
                 self.live_stage.update_live(
@@ -3238,9 +3472,11 @@ class FightDetailView(QWidget):
         self._sync_enemy_strip(fight)
         self._sync_autopsy_rows(fight)
         if fight is None:
+            if getattr(self, "_hero_banner", None) is not None:
+                self._hero_banner.set_mode("idle")
             self.title_lbl.setText(tr("no_combat_selected"))
             self.title_lbl.setStyleSheet(
-                "color: #c7cfd4; font-size: 11px; font-weight: bold; "
+                "color: #d0d8de; font-size: 13px; font-weight: bold; "
                 "background: transparent; border: none;"
             )
             self.clock_lbl.setText("")
@@ -3280,27 +3516,36 @@ class FightDetailView(QWidget):
             dur = fight.duration(now_wall if fight.active else None)
             dps = fight.dps(now_wall if fight.active else None)
             if fight.active:
-                status_txt = tr("in_progress")
-                status_col = "#e5b55c"
-                pill_bg = "rgba(62, 48, 22, 220)"
+                status_txt = f"⚔ {tr('in_progress').upper()}"
+                status_col = "#fff4cc"
+                pill_bg = "qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 rgba(46,126,138,235), stop:1 rgba(114,94,46,235))"
+                banner_mode = "live"
                 num_prefix = f"#{session.fights + 1} · " if session else ""
             elif fight.player_ko:
-                status_txt = tr("defeat")
-                status_col = "#e0767e"
-                pill_bg = "rgba(64, 24, 28, 220)"
+                status_txt = f"☠ {tr('defeat').upper()}"
+                status_col = "#ffd6d9"
+                pill_bg = "qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 rgba(152,38,48,238), stop:1 rgba(98,32,38,235))"
+                banner_mode = "defeat"
                 num_prefix = f"#{fight.number} · " if fight.number else ""
             else:
-                status_txt = tr("victory")
-                status_col = "#84d974"
-                pill_bg = "rgba(24, 52, 32, 220)"
+                status_txt = f"🏆 {tr('victory').upper()}"
+                status_col = "#fff7d6"
+                pill_bg = "qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 rgba(42,126,76,238), stop:1 rgba(118,96,42,235))"
+                banner_mode = "victory"
                 num_prefix = f"#{fight.number} · " if fight.number else ""
+
+            if getattr(self, "_hero_banner", None) is not None:
+                prev_fnum = getattr(self, "_last_banner_fight_num", None)
+                fnum_key = (fight.number, banner_mode)
+                self._hero_banner.set_mode(banner_mode, trigger_glint=(prev_fnum != fnum_key))
+                self._last_banner_fight_num = fnum_key
 
             self.title_lbl.setText(f"{num_prefix}{status_txt}")
             if self._landscape:
                 self.title_lbl.setStyleSheet(
-                    f"color: {status_col}; font-size: 11px; font-weight: bold; "
-                    f"background: {pill_bg}; border: 1px solid {status_col}; "
-                    "border-radius: 4px; padding: 2px 8px;"
+                    f"color: {status_col}; font-size: 14px; font-weight: bold; letter-spacing: 0.7px; "
+                    f"background: {pill_bg}; border: 1px solid #f4de82; "
+                    "border-radius: 5px; padding: 4px 14px;"
                 )
             else:
                 self.title_lbl.setStyleSheet(
@@ -3323,13 +3568,12 @@ class FightDetailView(QWidget):
                     else f"{loc_enemies}  ·  ⏱ {fmt_duration(dur)} · {fight.turns} {tr('turns_word')}"
                 )
 
-            dom = fight.dominant_element()
+            single_el = _single_element_or_empty(fight.by_element)
             self.dmg_val.setText(
-                _format_damage_html(fmt_int(fight.damage_dealt), dom, show_light_badge=False)
+                _format_damage_html(fmt_int(fight.damage_dealt), single_el, show_light_badge=False)
             )
-            self.dmg_sub.setText(
-                _element_badge_html(dom, compact=True) if dom else f"{fight.hits}"
-            )
+            elem_sub = _render_elements_compact_html(fight.by_element, fight.damage_dealt)
+            self.dmg_sub.setText(elem_sub if elem_sub else f"{fight.hits}")
 
             if fight.active and fight.placement_phase:
                 self.dps_val.setText('<b style="color:#e5b55c;">0/s</b>')
@@ -3634,9 +3878,9 @@ class SessionTabView(QWidget):
         """Update cumulative session dashboard."""
         if fight_history is not None and hasattr(self, "session_chart"):
             self.session_chart.set_session_series(fight_history)
-        dom = session.dominant_element()
+        single_el = _single_element_or_empty(session.by_element)
         self.dmg_val.setText(
-            _format_damage_html(fmt_int(session.total_damage), dom, show_light_badge=False)
+            _format_damage_html(fmt_int(session.total_damage), single_el, show_light_badge=False)
         )
         self.dmg_sub.setText(f"{tr('stat_avg_dps')}: {fmt_int(session.avg_dps())}/s")
 
@@ -3840,6 +4084,123 @@ class FightCompareDialog(WakfuDialog):
         self.body_layout.addWidget(close_btn, alignment=Qt.AlignRight)
 
 
+class _SmashHistoryCard(QFrame):
+    """Smash Bros. Vault match card with slanted outcome slash, hover sheen, and active gold glow."""
+
+    def __init__(self, is_defeat: bool, active: bool = False) -> None:
+        super().__init__()
+        self._is_defeat = bool(is_defeat)
+        self._active = bool(active)
+        self._hovered = False
+        self._sheen_t: float = -1.0
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover, True)
+        self.setStyleSheet("background: transparent; border: none;")
+
+        self._sheen_anim = QVariantAnimation(self)
+        self._sheen_anim.setDuration(320)
+        self._sheen_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._sheen_anim.valueChanged.connect(self._on_sheen)
+
+    def _on_sheen(self, val: Any) -> None:
+        self._sheen_t = float(val)
+        self.update()
+
+    def set_active(self, active: bool) -> None:
+        flag = bool(active)
+        if flag != self._active:
+            self._active = flag
+            self.update()
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        if _animations_enabled():
+            self._sheen_anim.stop()
+            self._sheen_anim.setStartValue(0.0)
+            self._sheen_anim.setEndValue(1.0)
+            self._sheen_anim.start()
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        if w < 16 or h < 16:
+            return
+        cut = 8.0
+        r = QRectF(1.0, 1.0, w - 2.0, h - 2.0)
+
+        path = QPainterPath()
+        path.moveTo(r.left(), r.top())
+        path.lineTo(r.right() - cut, r.top())
+        path.lineTo(r.right(), r.top() + cut)
+        path.lineTo(r.right(), r.bottom())
+        path.lineTo(r.left() + cut, r.bottom())
+        path.lineTo(r.left(), r.bottom() - cut)
+        path.closeSubpath()
+
+        c_top = QColor("#f08a7e" if self._is_defeat else "#fae282")
+        c_bot = QColor("#d94b56" if self._is_defeat else "#5ce082")
+
+        p.save()
+        p.setClipPath(path)
+
+        bg = QLinearGradient(0.0, 0.0, w, h)
+        if self._active:
+            bg.setColorAt(0.0, QColor(58, 52, 38, 245))
+            bg.setColorAt(0.55, QColor(36, 36, 38, 246))
+            bg.setColorAt(1.0, QColor(24, 28, 36, 248))
+        elif self._hovered:
+            bg.setColorAt(0.0, QColor(38, 43, 54, 242))
+            bg.setColorAt(1.0, QColor(24, 28, 36, 246))
+        else:
+            bg.setColorAt(0.0, QColor(27, 32, 41, 238))
+            bg.setColorAt(1.0, QColor(18, 22, 29, 244))
+        p.fillPath(path, bg)
+
+        # Left outcome diagonal wash + slanted Smash slash
+        wash = QLinearGradient(0.0, 0.0, w * 0.42, 0.0)
+        wash.setColorAt(0.0, QColor(c_bot.red(), c_bot.green(), c_bot.blue(), 42 if not self._active else 58))
+        wash.setColorAt(1.0, QColor(c_bot.red(), c_bot.green(), c_bot.blue(), 0))
+        p.fillPath(path, wash)
+
+        slash = QPainterPath()
+        slash.moveTo(r.left(), r.top())
+        slash.lineTo(r.left() + 9.0, r.top())
+        slash.lineTo(r.left() + 3.5, r.bottom())
+        slash.lineTo(r.left(), r.bottom())
+        slash.closeSubpath()
+        sg = QLinearGradient(0.0, 0.0, 0.0, h)
+        sg.setColorAt(0.0, c_top)
+        sg.setColorAt(1.0, c_bot)
+        p.fillPath(slash, sg)
+
+        if 0.0 <= self._sheen_t < 1.0:
+            sx = -35.0 + (w + 70.0) * self._sheen_t
+            sh = QLinearGradient(sx - 22.0, 0.0, sx + 22.0, h)
+            sh.setColorAt(0.0, QColor(255, 255, 255, 0))
+            sh.setColorAt(0.5, QColor(255, 246, 214, 52))
+            sh.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.fillRect(r, sh)
+        p.restore()
+
+        if self._active:
+            b_pen = QPen(QColor("#f4dc84"), 1.6)
+        elif self._hovered:
+            b_pen = QPen(QColor("#b8a36c"), 1.2)
+        else:
+            b_pen = QPen(QColor("#38414e"), 1.0)
+        p.setPen(b_pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
+
+
 class HistoryView(QStackedWidget):
     """Reusable fight history list <-> fight detail stack (or Master-Detail when external_detail is given)."""
 
@@ -3864,23 +4225,23 @@ class HistoryView(QStackedWidget):
         list_page.setStyleSheet("background: transparent;")
         lp_outer = QVBoxLayout(list_page)
         lp_outer.setContentsMargins(0, 0, 0, 0)
-        lp_outer.setSpacing(4)
+        lp_outer.setSpacing(7)
 
         top_bar = QHBoxLayout()
         top_bar.setContentsMargins(2, 0, 2, 0)
         top_bar.setSpacing(6)
         self.count_lbl = QLabel(tr("hist_count", n=0))
         self.count_lbl.setStyleSheet(
-            "color: #9cb2ba; font-size: 9px; font-weight: bold; "
+            "color: #b4c8d0; font-size: 10px; font-weight: bold; "
             "background: transparent; border: none;"
         )
         top_bar.addWidget(self.count_lbl, 1)
 
         exp_css = (
-            "QPushButton { background: #1c2429; color: #c7d5da; "
-            "border: 1px solid #30414a; border-radius: 4px; "
-            "font-size: 9px; font-weight: bold; padding: 1px 7px; }"
-            "QPushButton:hover { background: #26353d; border-color: #2fa8b8; color: #f2ead9; }"
+            "QPushButton { background: #1e272e; color: #dce6ea; "
+            "border: 1px solid #354752; border-radius: 4px; "
+            "font-size: 9.5px; font-weight: bold; padding: 2px 8px; }"
+            "QPushButton:hover { background: #293942; border-color: #45c9d8; color: #fff6dc; }"
         )
         for key, ico, cb in (
             ("btn_export_json", "book", on_export_json),
@@ -3890,9 +4251,9 @@ class HistoryView(QStackedWidget):
                 continue
             eb = _bind_i18n(QPushButton(tr(key)), key)
             eb.setCursor(Qt.PointingHandCursor)
-            eb.setFixedHeight(20)
+            eb.setFixedHeight(24)
             eb.setStyleSheet(exp_css)
-            epm = load_game_qpixmap(ico, 10, "#c7d5da")
+            epm = load_game_qpixmap(ico, 11, "#dce6ea")
             if epm is not None and not epm.isNull():
                 eb.setIcon(QIcon(epm))
                 eb.setIconSize(epm.size())
@@ -3903,15 +4264,15 @@ class HistoryView(QStackedWidget):
             QPushButton(tr("btn_clear_history")), "btn_clear_history"
         )
         self.clear_btn.setCursor(Qt.PointingHandCursor)
-        self.clear_btn.setFixedHeight(20)
+        self.clear_btn.setFixedHeight(24)
         self.clear_btn.setStyleSheet(
-            "QPushButton { background: rgba(74, 24, 24, 185); color: #f4d6d6; "
-            "border: 1px solid #964147; border-radius: 4px; "
-            "font-size: 9px; font-weight: bold; padding: 1px 7px; }"
-            "QPushButton:hover { background: rgba(110, 34, 34, 220); border-color: #f2dc7e; color: #ffffff; }"
+            "QPushButton { background: rgba(84, 26, 28, 195); color: #f6dada; "
+            "border: 1px solid #a4474e; border-radius: 4px; "
+            "font-size: 9.5px; font-weight: bold; padding: 2px 8px; }"
+            "QPushButton:hover { background: rgba(118, 36, 38, 228); border-color: #f2dc7e; color: #ffffff; }"
             "QPushButton:disabled { background: #171d22; color: #54646c; border-color: #243038; }"
         )
-        clr_pm = load_game_qpixmap("close", 10, "#f4c2c2")
+        clr_pm = load_game_qpixmap("close", 11, "#f4c2c2")
         if clr_pm is not None and not clr_pm.isNull():
             self.clear_btn.setIcon(QIcon(clr_pm))
             self.clear_btn.setIconSize(clr_pm.size())
@@ -3924,37 +4285,37 @@ class HistoryView(QStackedWidget):
 
         filter_bar = QHBoxLayout()
         filter_bar.setContentsMargins(2, 0, 2, 0)
-        filter_bar.setSpacing(4)
+        filter_bar.setSpacing(6)
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText(tr("hist_search_ph"))
         self.search_edit.setClearButtonEnabled(True)
-        self.search_edit.setFixedHeight(22)
+        self.search_edit.setFixedHeight(26)
         self.search_edit.setStyleSheet(
-            "QLineEdit { background: #171d22; color: #e8e2d2; border: 1px solid #30414a; "
-            "border-radius: 4px; padding: 1px 6px; font-size: 9px; }"
-            "QLineEdit:focus { border-color: #2fa8b8; }"
+            "QLineEdit { background: #171d22; color: #f0eadc; border: 1px solid #354752; "
+            "border-radius: 5px; padding: 2px 8px; font-size: 10px; }"
+            "QLineEdit:focus { border-color: #45c9d8; }"
         )
         self.search_edit.textChanged.connect(self._on_filter_changed)
         filter_bar.addWidget(self.search_edit, 1)
 
         combo_qss = (
-            "QComboBox { background: #1c2429; color: #dbe5e8; border: 1px solid #30414a; "
-            "border-radius: 4px; padding: 1px 5px; font-size: 9px; }"
-            "QComboBox::drop-down { border: none; width: 14px; }"
+            "QComboBox { background: #1c2429; color: #e2ecef; border: 1px solid #354752; "
+            "border-radius: 5px; padding: 2px 7px; font-size: 10px; }"
+            "QComboBox::drop-down { border: none; width: 15px; }"
             "QComboBox QAbstractItemView { background: #1a2228; color: #e8e2d2; "
             "selection-background-color: #2b4a56; }"
         )
         self.outcome_combo = QComboBox()
-        self.outcome_combo.setFixedHeight(22)
-        self.outcome_combo.setMaximumWidth(86)
+        self.outcome_combo.setFixedHeight(26)
+        self.outcome_combo.setMaximumWidth(94)
         self.outcome_combo.setStyleSheet(combo_qss)
         self._populate_outcome_combo()
         self.outcome_combo.currentIndexChanged.connect(self._on_filter_changed)
         filter_bar.addWidget(self.outcome_combo)
 
         self.tag_combo = QComboBox()
-        self.tag_combo.setFixedHeight(22)
-        self.tag_combo.setMaximumWidth(90)
+        self.tag_combo.setFixedHeight(26)
+        self.tag_combo.setMaximumWidth(96)
         self.tag_combo.setStyleSheet(combo_qss)
         self.tag_combo.currentIndexChanged.connect(self._on_filter_changed)
         self.tag_combo.setVisible(False)
@@ -3963,14 +4324,14 @@ class HistoryView(QStackedWidget):
         self.compare_btn = _bind_i18n(
             QPushButton(tr("hist_compare_btn")), "hist_compare_btn", tip_key="hist_compare_tip"
         )
-        self.compare_btn.setFixedHeight(22)
+        self.compare_btn.setFixedHeight(26)
         self.compare_btn.setCursor(Qt.PointingHandCursor)
         self.compare_btn.setEnabled(False)
         self.compare_btn.setStyleSheet(
-            "QPushButton { background: rgba(34, 72, 86, 220); color: #e4f8ff; "
-            "border: 1px solid #4ca3bd; border-radius: 4px; font-size: 9px; "
-            "font-weight: bold; padding: 1px 7px; }"
-            "QPushButton:hover { background: rgba(48, 96, 114, 235); border-color: #e8d189; }"
+            "QPushButton { background: rgba(34, 72, 86, 225); color: #e4f8ff; "
+            "border: 1px solid #4ca3bd; border-radius: 5px; font-size: 9.5px; "
+            "font-weight: bold; padding: 2px 9px; }"
+            "QPushButton:hover { background: rgba(48, 96, 114, 240); border-color: #e8d189; }"
             "QPushButton:disabled { background: #171d22; color: #54646c; border-color: #243038; }"
         )
         self.compare_btn.clicked.connect(self.open_compare_dialog)
@@ -3983,8 +4344,8 @@ class HistoryView(QStackedWidget):
         list_scroll.setStyleSheet(_SCROLLBAR_QSS)
         hist_inner = QWidget()
         self.list_layout = QVBoxLayout(hist_inner)
-        self.list_layout.setContentsMargins(0, 0, 2, 0)
-        self.list_layout.setSpacing(5)
+        self.list_layout.setContentsMargins(0, 2, 3, 2)
+        self.list_layout.setSpacing(8)
         self.list_layout.addStretch()
         list_scroll.setWidget(hist_inner)
         lp_outer.addWidget(list_scroll, 1)
@@ -4094,10 +4455,26 @@ class HistoryView(QStackedWidget):
         """Refresh history list cards and active detail view if open."""
         total_any = state.total_history_count("all")
         self.clear_btn.setEnabled(total_any > 0)
-        lang_changed = self._rendered_lang != get_language()
+        cur_lang = get_language()
+        lang_changed = self._rendered_lang != cur_lang
         if not rebuild and not lang_changed:
             return
-        self._rendered_lang = get_language()
+        hist = state.fight_history
+        last_f = hist[-1] if hist else None
+        hist_sig = (
+            cur_lang,
+            len(hist),
+            last_f.number if last_f is not None else 0,
+            last_f.damage_dealt if last_f is not None else 0,
+            last_f.build_tag if last_f is not None else "",
+            last_f.player_ko if last_f is not None else False,
+            state.character_switch_seq,
+            total_any,
+        )
+        if not lang_changed and getattr(self, "_last_hist_sig", None) == hist_sig:
+            return
+        self._last_hist_sig = hist_sig
+        self._rendered_lang = cur_lang
         if lang_changed:
             self.search_edit.setPlaceholderText(tr("hist_search_ph"))
             self._populate_outcome_combo()
@@ -4165,59 +4542,60 @@ class HistoryView(QStackedWidget):
 
         for idx in reversed(matched):
             f = history[idx]
-            outcome = tr("defeat") if f.player_ko else tr("victory")
-            outcome_col = "#e06c6e" if f.player_ko else "#88c959"
-            card = QFrame()
-            card.setCursor(Qt.PointingHandCursor)
-            card.setStyleSheet(
-                self._card_qss(self._external_detail is not None and idx == self._selected_idx)
-            )
+            outcome = f"☠ {tr('defeat').upper()}" if f.player_ko else f"🏆 {tr('victory').upper()}"
+            outcome_col = "#ffb0b5" if f.player_ko else "#fff4cc"
+            outcome_bg = "rgba(138, 36, 44, 215)" if f.player_ko else "rgba(38, 108, 66, 215)"
+            outcome_bd = "#e86a74" if f.player_ko else "#7ee888"
+            is_sel = self._external_detail is not None and idx == self._selected_idx
+            card = _SmashHistoryCard(is_defeat=bool(f.player_ko), active=is_sel)
+            card.setMinimumHeight(64)
             self._card_frames[idx] = card
             hbox = QHBoxLayout(card)
-            hbox.setContentsMargins(7, 6, 8, 6)
-            hbox.setSpacing(7)
+            hbox.setContentsMargins(16, 9, 11, 9)
+            hbox.setSpacing(10)
             p_name, p_bid = f.primary_enemy()
             hbox.addWidget(
-                _make_monster_portrait_label(p_bid, p_name, width=38, height=24, ko=f.player_ko)
+                _make_monster_portrait_label(p_bid, p_name, width=48, height=32, ko=f.player_ko)
             )
             vbox = QVBoxLayout()
             vbox.setContentsMargins(0, 0, 0, 0)
-            vbox.setSpacing(2)
+            vbox.setSpacing(5)
 
             top = QHBoxLayout()
             top.setSpacing(6)
             stamp = _format_fight_stamp(f)
             clock_part = f" · {stamp}" if stamp else ""
             title = QLabel(f"#{f.number}{clock_part} · {localized_enemy_summary(f)}")
+            title.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             title.setStyleSheet(
-                "color: #eee8d9; font-size: 10px; font-weight: bold; "
+                "color: #fbf4e4; font-size: 11px; font-weight: bold; "
                 "background: transparent; border: none;"
             )
             badge = QLabel(outcome)
             badge.setStyleSheet(
-                f"color: {outcome_col}; font-size: 10px; font-weight: bold; "
-                "background: transparent; border: none;"
+                f"color: {outcome_col}; background: {outcome_bg}; border: 1px solid {outcome_bd}; "
+                "border-radius: 4px; padding: 2px 6px; font-size: 8.5px; font-weight: bold;"
             )
             top.addWidget(title, 1)
-            top.addWidget(badge)
+            top.addWidget(badge, 0)
             vbox.addLayout(top)
 
             bottom = QHBoxLayout()
-            bottom.setSpacing(6)
-            k_sign = "+" if f.kamas >= 0 else ""
+            bottom.setSpacing(7)
             dmg_html = _format_damage_html(
-                f"{fmt_int(f.damage_dealt)} {tr('dmg_lower')}",
-                f.dominant_element(),
+                f"{fmt_int(f.damage_dealt)}",
+                _single_element_or_empty(f.by_element),
                 show_light_badge=False,
             )
+            dmg_big = QLabel(f'<span style="font-size:13.5px;">{dmg_html}</span>')
+            dmg_big.setTextFormat(Qt.RichText)
+            dmg_big.setStyleSheet("font-size: 13.5px; font-weight: bold; background: transparent; border: none;")
             metrics = QLabel(
-                f"{dmg_html} · {fmt_int(f.dps())}/s · "
-                f"{fmt_duration(f.duration())} · +{fmt_compact(f.xp)} XP · "
-                f"{k_sign}{fmt_int(f.kamas)} K"
+                f"{fmt_int(f.dps())}/s · {fmt_duration(f.duration())} · +{fmt_compact(f.xp)} XP"
             )
-            metrics.setTextFormat(Qt.RichText)
+            metrics.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             metrics.setStyleSheet(
-                "color: #96a8b0; font-size: 9px; background: transparent; border: none;"
+                "color: #b4c4ce; font-size: 9.5px; font-weight: bold; background: transparent; border: none;"
             )
             pick_slot = (
                 "A"
@@ -4225,28 +4603,29 @@ class HistoryView(QStackedWidget):
                 else ("B" if len(self._compare_picks) > 1 and self._compare_picks[1] == idx else "⇄")
             )
             cmp_btn = QPushButton(pick_slot)
-            cmp_btn.setFixedSize(22, 18)
+            cmp_btn.setFixedSize(26, 24)
             cmp_btn.setCursor(Qt.PointingHandCursor)
             cmp_btn.setToolTip(tr("hist_compare_tip"))
             cmp_btn.setStyleSheet(
-                "QPushButton { background: rgba(42, 92, 108, 230); color: #fff6dc; border: 1px solid #e8d189; "
-                "border-radius: 3px; font-size: 9px; font-weight: bold; }"
+                "QPushButton { background: rgba(42, 96, 112, 235); color: #fff6dc; border: 1px solid #f2dc7e; "
+                "border-radius: 4px; font-size: 10px; font-weight: bold; }"
                 if pick_slot in ("A", "B")
-                else "QPushButton { background: #1f262d; color: #9ab0ba; border: 1px solid #3c4854; "
-                "border-radius: 3px; font-size: 9px; font-weight: bold; }"
-                "QPushButton:hover { background: #2c3a44; border-color: #2fa8b8; color: #ffffff; }"
+                else "QPushButton { background: #1f262d; color: #a4b8c2; border: 1px solid #404c5a; "
+                "border-radius: 4px; font-size: 10px; font-weight: bold; }"
+                "QPushButton:hover { background: #2c3a44; border-color: #5fc9b2; color: #ffffff; }"
             )
             cmp_btn.clicked.connect(lambda _chk=False, i=idx: self.toggle_compare_pick(i))
 
             open_btn = QPushButton(tr("btn_view"))
-            open_btn.setFixedHeight(18)
+            open_btn.setFixedHeight(24)
             open_btn.setCursor(Qt.PointingHandCursor)
             open_btn.setStyleSheet(
-                "QPushButton { background: #262b33; color: #e8dfc6; border: 1px solid #595244; "
-                "border-radius: 3px; padding: 0px 6px; font-size: 9px; font-weight: bold; }"
-                "QPushButton:hover { background: #463f31; border-color: #e8d189; color: #ffffff; }"
+                "QPushButton { background: rgba(96, 84, 54, 225); color: #fff5d8; border: 1px solid #d5bc78; "
+                "border-radius: 4px; padding: 0px 10px; font-size: 10px; font-weight: bold; }"
+                "QPushButton:hover { background: rgba(132, 114, 70, 245); border-color: #fae492; color: #ffffff; }"
             )
             open_btn.clicked.connect(lambda _chk=False, i=idx: self.open_detail(i, history))
+            bottom.addWidget(dmg_big, 0)
             bottom.addWidget(metrics, 1)
             bottom.addWidget(cmp_btn)
             bottom.addWidget(open_btn)
@@ -4268,7 +4647,10 @@ class HistoryView(QStackedWidget):
         self._selected_idx = index
         if self._external_detail is not None:
             for c_idx, frm in self._card_frames.items():
-                frm.setStyleSheet(self._card_qss(c_idx == index))
+                if hasattr(frm, "set_active"):
+                    frm.set_active(c_idx == index)
+                else:
+                    frm.setStyleSheet(self._card_qss(c_idx == index))
             self._external_detail.update_fight(history[index], None, True, time.monotonic())
             return
         self.detail_view.update_fight(history[index], None, True, time.monotonic())
@@ -4457,15 +4839,19 @@ class AlertsView(QWidget):
         hdr.addWidget(self.summary_lbl, 1)
 
         btn_css = (
-            "QPushButton { background: #1c2429; color: #c7d5da; "
-            "border: 1px solid #30414a; border-radius: 3px; "
-            "font-size: 9px; font-weight: bold; padding: 2px 6px; }"
-            "QPushButton:hover { background: #26353d; border-color: #2fa8b8; color: #f2ead9; }"
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #2c3340, stop:1 #1b2029); "
+            "color: #f0eadc; border: 1px solid #485364; border-left: 3px solid #48b9c7; border-radius: 5px; "
+            "font-size: 10px; font-weight: bold; padding: 2px 11px; }"
+            "QPushButton:hover { background: #383328; border-color: #e8d189; border-left-color: #fae492; color: #ffffff; }"
         )
         cfg_btn = _bind_i18n(QPushButton(tr("btn_cfg")), "btn_cfg")
+        cfg_btn.setFixedHeight(28)
+        cfg_btn.setCursor(Qt.PointingHandCursor)
         cfg_btn.setStyleSheet(btn_css)
         cfg_btn.clicked.connect(on_configure)
         clr_btn = _bind_i18n(QPushButton(tr("btn_clear")), "btn_clear")
+        clr_btn.setFixedHeight(28)
+        clr_btn.setCursor(Qt.PointingHandCursor)
         clr_btn.setStyleSheet(btn_css)
         clr_btn.clicked.connect(on_clear)
         hdr.addWidget(cfg_btn)
@@ -4474,7 +4860,7 @@ class AlertsView(QWidget):
 
         # 3-mode social sub-tabs: All Alerts | Grouped Whispers | Friends Radar
         mode_row = QHBoxLayout()
-        mode_row.setSpacing(4)
+        mode_row.setSpacing(6)
         self.btn_mode_all = QPushButton(tr("alerts_tab_all"))
         self.btn_mode_whispers = QPushButton(tr("alerts_tab_whispers", n=0))
         self.btn_mode_friends = QPushButton(tr("alerts_tab_friends", n=0))
@@ -4484,7 +4870,7 @@ class AlertsView(QWidget):
             (self.btn_mode_friends, "friends"),
         ):
             b.setCursor(Qt.PointingHandCursor)
-            b.setMinimumHeight(21)
+            b.setFixedHeight(26)
             b.clicked.connect(lambda _c=False, md=m: self._set_mode(md))
             mode_row.addWidget(b)
         mode_row.addStretch(1)
@@ -5061,8 +5447,13 @@ class StatesView(QWidget):
         self._style_sound_btn(snd_on)
 
         active_fight = fight if (fight is not None and fight.active) else None
+        only_self = bool(cfg.get("states_only_self", False))
         p_states = active_fight.player_states() if (active_fight and self.scope in ("all", "player")) else []
-        e_states = active_fight.enemy_states() if (active_fight and self.scope in ("all", "enemies")) else []
+        e_states = (
+            active_fight.enemy_states()
+            if (active_fight and not only_self and self.scope in ("all", "enemies"))
+            else []
+        )
         total = len(p_states) + len(e_states)
         self.summary_lbl.setText(
             tr("states_active_n", n=total) if active_fight else tr("states_explore")
@@ -5143,14 +5534,18 @@ class StatesView(QWidget):
 def _make_segmented_pill_css(active: bool) -> str:
     if active:
         return (
-            "QPushButton { background: rgba(40, 158, 176, 85); color: #eef9fc; "
-            "border: 1px solid #48b9c7; border-radius: 4px; font-size: 9px; "
-            "font-weight: bold; padding: 2px 8px; }"
+            "QPushButton { "
+            "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(48, 152, 168, 220), stop:1 rgba(28, 72, 86, 232)); "
+            "color: #fff9e6; border: 1px solid #68d8e6; border-left: 3px solid #fae492; "
+            "border-radius: 5px; font-size: 9.5px; font-weight: bold; padding: 3px 10px; }"
+            "QPushButton:hover { border-color: #fae492; color: #ffffff; }"
         )
     return (
-        "QPushButton { background: #182026; color: #8da0a8; "
-        "border: 1px solid #2b3840; border-radius: 4px; font-size: 9px; padding: 2px 8px; }"
-        "QPushButton:hover { color: #e2ecef; border-color: #397a86; }"
+        "QPushButton { "
+        "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #242a34, stop:1 #171c23); "
+        "color: #9cb0bc; border: 1px solid #353f4d; border-left: 2px solid #495668; "
+        "border-radius: 5px; font-size: 9.5px; font-weight: bold; padding: 3px 10px; }"
+        "QPushButton:hover { background: #2d3644; color: #fff6dc; border-color: #e8d189; border-left-color: #68d8e6; }"
     )
 
 
@@ -5449,7 +5844,7 @@ class LootView(QWidget):
             enriched.append((item_name, int(qty), rars, rlbl, rcol))
 
         enriched.sort(
-            key=lambda it: (-(max(it[2]) if it[2] else 1), -it[1], it[0].lower())
+            key=lambda it: (-(it[2][0] if len(it[2]) == 1 else 0), -it[1], it[0].lower())
         )
         self.total_lbl.setText(tr("loot_total", qty=total_qty, kinds=len(raw_map)))
         sig = (
@@ -5459,7 +5854,7 @@ class LootView(QWidget):
             tuple((it[0], it[1], it[3]) for it in enriched[:40]),
             total_qty,
         )
-        if not rebuild and sig == self._render_sig:
+        if sig == self._render_sig:
             return
         self._render_sig = sig
 
@@ -5594,10 +5989,11 @@ class PartyView(QWidget):
         rebuild: bool = False,
         history: list[FightStats] | None = None,
         local_name: str = "",
+        only_self: bool = False,
     ) -> None:
         """Render tactical party board: vitals, active states and support hints (no ally damage rankings)."""
         self._last_args = (fight, session, now_wall)
-        self._last_extras = {"history": history, "local_name": local_name or ""}
+        self._last_extras = {"history": history, "local_name": local_name or "", "only_self": bool(only_self)}
         rows_data: list[dict[str, Any]] = []
         dur = 1.0
         if self._scope == "fight" and fight is not None:
@@ -5661,6 +6057,14 @@ class PartyView(QWidget):
                     }
                 )
 
+        if only_self and rows_data:
+            loc_l = (local_name or "").strip().lower()
+            rows_data = [
+                r
+                for r in rows_data
+                if r["is_local"] or (loc_l and str(r["name"]).strip().lower() == loc_l)
+            ]
+
         total_dmg = sum(r["dmg"] for r in rows_data)
         self.summary_lbl.setText(
             tr("allies_summary", n=len(rows_data), dmg=fmt_compact(total_dmg))
@@ -5689,7 +6093,7 @@ class PartyView(QWidget):
                 for r in rows_data
             ),
         )
-        if not rebuild and sig == self._render_sig:
+        if sig == self._render_sig:
             return
         self._render_sig = sig
 
@@ -6852,29 +7256,35 @@ class _BestiaryCarouselWidget(QWidget):
 
 
 class SplitsView(QWidget):
-    """Reusable boss/fight & multi-room dungeon splits recorder + searchable personal Bestiary."""
+    """Reusable Smash boss/fight & multi-room dungeon splits recorder + searchable personal Bestiary."""
 
     def __init__(
         self,
         on_save_dungeon_split: Callable[[], None],
         on_delete_record: Callable[[str], None],
+        on_toggle_dungeon: Callable[[], None] | None = None,
+        on_reset_dungeon: Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
         self._on_save_dungeon = on_save_dungeon_split
         self._on_delete = on_delete_record
+        self._on_toggle_dungeon = on_toggle_dungeon
+        self._on_reset_dungeon = on_reset_dungeon
         self._mode = "records"  # "records" | "bestiary"
         self._render_sig: Any = None
         self._last_args: tuple[Any, ...] | None = None
         self._best_idx = 0
         self._best_entries: list[dict[str, Any]] = []
+        self._ghost_key: str = ""
+        self._ghost_sig: tuple[Any, ...] = ()
         self.setStyleSheet("background: transparent;")
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(5)
+        outer.setSpacing(8)
 
         mode_row = QHBoxLayout()
-        mode_row.setSpacing(4)
+        mode_row.setSpacing(6)
         self.btn_mode_records = QPushButton(tr("splits_tab_records"))
         self.btn_mode_bestiary = QPushButton(tr("splits_tab_bestiary", n=0))
         for b, md in (
@@ -6882,36 +7292,112 @@ class SplitsView(QWidget):
             (self.btn_mode_bestiary, "bestiary"),
         ):
             b.setCursor(Qt.PointingHandCursor)
-            b.setMinimumHeight(21)
+            b.setFixedHeight(27)
             b.clicked.connect(lambda _c=False, m=md: self._set_mode(m))
             mode_row.addWidget(b)
         mode_row.addStretch(1)
         outer.addLayout(mode_row)
 
-        self.top_card = QFrame()
-        self.top_card.setStyleSheet(_PANEL_QSS)
+        # --- SMASH DUNGEON / RUN SPEEDRUN CONSOLE ---
+        self.top_card = _SmashStageBanner("idle")
         tl = QVBoxLayout(self.top_card)
-        tl.setContentsMargins(8, 5, 8, 5)
-        tl.setSpacing(4)
+        tl.setContentsMargins(18, 10, 14, 10)
+        tl.setSpacing(8)
+
+        run_hdr = QHBoxLayout()
+        run_hdr.setContentsMargins(0, 0, 0, 0)
+        run_hdr.setSpacing(10)
+
+        self.run_clock_lbl = QLabel("🏰 00:00:00")
+        self.run_clock_lbl.setStyleSheet(
+            "color: #f6e29c; font-size: 20px; font-weight: bold; letter-spacing: 0.6px; "
+            "background: rgba(12, 16, 23, 215); border: 1px solid rgba(232, 209, 137, 140); "
+            "border-radius: 6px; padding: 3px 12px;"
+        )
+        run_hdr.addWidget(self.run_clock_lbl, 0)
+
+        self.run_rooms_pill = QLabel(tr("splits_run_rooms", n=0))
+        self.run_rooms_pill.setStyleSheet(
+            "color: #8ee0f0; background: rgba(18, 42, 52, 225); border: 1px solid #45c9d8; "
+            "border-radius: 5px; padding: 3px 9px; font-size: 10.5px; font-weight: bold;"
+        )
+        run_hdr.addWidget(self.run_rooms_pill, 0)
 
         self.live_split_lbl = QLabel(tr("split_waiting"))
         self.live_split_lbl.setTextFormat(Qt.RichText)
         self.live_split_lbl.setWordWrap(True)
         self.live_split_lbl.setStyleSheet(
-            "color: #d6dfe3; font-size: 10px; background: transparent; border: none;"
+            "color: #e4edf2; font-size: 10.5px; background: transparent; border: none;"
         )
-        tl.addWidget(self.live_split_lbl)
+        run_hdr.addWidget(self.live_split_lbl, 1)
+        tl.addLayout(run_hdr)
 
         btn_row = QHBoxLayout()
-        btn_row.setSpacing(5)
+        btn_row.setSpacing(7)
+        self.run_toggle_btn = QPushButton(tr("splits_run_start"))
+        self.run_toggle_btn.setFixedHeight(29)
+        self.run_toggle_btn.setCursor(Qt.PointingHandCursor)
+        self.run_toggle_btn.setStyleSheet(_WAKFU_BTN_HERO_TEAL)
+        if self._on_toggle_dungeon is not None:
+            self.run_toggle_btn.clicked.connect(self._on_toggle_dungeon)
+        else:
+            self.run_toggle_btn.setVisible(False)
+        btn_row.addWidget(self.run_toggle_btn, 0)
+
+        self.run_reset_btn = _bind_i18n(QPushButton(tr("splits_run_reset")), "splits_run_reset")
+        self.run_reset_btn.setFixedHeight(29)
+        self.run_reset_btn.setCursor(Qt.PointingHandCursor)
+        self.run_reset_btn.setStyleSheet(
+            "QPushButton { background: #222732; color: #dbe4ec; border: 1px solid #4c5666; "
+            "border-radius: 5px; font-size: 10px; font-weight: bold; padding: 0px 10px; }"
+            "QPushButton:hover { background: #303846; border-color: #e8d189; color: #ffffff; }"
+            "QPushButton:disabled { color: #56606c; border-color: #2c333e; background: #181c22; }"
+        )
+        if self._on_reset_dungeon is not None:
+            self.run_reset_btn.clicked.connect(self._on_reset_dungeon)
+        else:
+            self.run_reset_btn.setVisible(False)
+        btn_row.addWidget(self.run_reset_btn, 0)
+
         self.save_dg_btn = _bind_i18n(
             QPushButton(tr("btn_save_split")), "btn_save_split"
         )
+        self.save_dg_btn.setFixedHeight(29)
         self.save_dg_btn.setCursor(Qt.PointingHandCursor)
         self.save_dg_btn.setStyleSheet(_WAKFU_BTN_HERO_GOLD)
         self.save_dg_btn.clicked.connect(self._on_save_dungeon)
         btn_row.addWidget(self.save_dg_btn, 1)
         tl.addLayout(btn_row)
+
+        self._ghost_row_w = QWidget()
+        self._ghost_row_w.setStyleSheet("background: transparent;")
+        gr_l = QHBoxLayout(self._ghost_row_w)
+        gr_l.setContentsMargins(0, 0, 0, 0)
+        gr_l.setSpacing(6)
+        self._ghost_lbl = _bind_i18n(QLabel(tr("splits_run_compare")), "splits_run_compare")
+        self._ghost_lbl.setStyleSheet(
+            "color: #a8b8c4; font-size: 9.5px; font-weight: bold; background: transparent; border: none;"
+        )
+        gr_l.addWidget(self._ghost_lbl, 0)
+        self.ghost_combo = QComboBox()
+        self.ghost_combo.setFixedHeight(24)
+        self.ghost_combo.setStyleSheet(
+            "QComboBox { background: #171c24; color: #f6e29c; border: 1px solid #595243; "
+            "border-radius: 4px; padding: 1px 8px; font-size: 9.5px; font-weight: bold; }"
+            "QComboBox:hover { border-color: #e8d189; }"
+            "QComboBox QAbstractItemView { background: #1c2028; color: #f5efe1; selection-background-color: #4c4435; }"
+        )
+        self.ghost_combo.currentIndexChanged.connect(self._on_ghost_changed)
+        gr_l.addWidget(self.ghost_combo, 1)
+        self._ghost_row_w.setVisible(False)
+        tl.addWidget(self._ghost_row_w)
+
+        self._honest_hint_lbl = _bind_i18n(QLabel(tr("splits_run_honest_hint")), "splits_run_honest_hint")
+        self._honest_hint_lbl.setWordWrap(True)
+        self._honest_hint_lbl.setStyleSheet(
+            "color: #9cb2be; font-size: 9.5px; background: transparent; border: none;"
+        )
+        tl.addWidget(self._honest_hint_lbl)
         outer.addWidget(self.top_card)
 
         self.bestiary_search = QLineEdit()
@@ -6945,6 +7431,12 @@ class SplitsView(QWidget):
 
     def _on_carousel_index(self, idx: int) -> None:
         self._best_idx = idx
+
+    def _on_ghost_changed(self) -> None:
+        self._ghost_key = str(self.ghost_combo.currentData() or "")
+        self._render_sig = None
+        if self._last_args is not None and self._mode == "records":
+            self.update_splits(*self._last_args[:5], rebuild=True)
 
     def _sync_mode_buttons(self) -> None:
         is_rec = self._mode == "records"
@@ -6988,14 +7480,30 @@ class SplitsView(QWidget):
     ) -> None:
         """Update live split delta banner, room splits, PB records, and personal Bestiary."""
         self._last_args = (state, records, stopwatch, now_wall, last_pb_fight_num)
-        bestiary = state.bestiary_summary("all")
+        hist = state.fight_history
+        best_key = (
+            len(hist),
+            hist[-1].number if hist else 0,
+            state.character_switch_seq,
+            len(state.current_fight.enemies) if (state.in_fight and state.current_fight) else 0,
+        )
+        if getattr(self, "_bestiary_cache_key", None) != best_key:
+            self._bestiary_cache_key = best_key
+            self._bestiary_cache = state.bestiary_summary("all")
+        bestiary = getattr(self, "_bestiary_cache", [])
         self.btn_mode_records.setText(tr("splits_tab_records"))
         self.btn_mode_bestiary.setText(tr("splits_tab_bestiary", n=len(bestiary)))
         self.bestiary_search.setPlaceholderText(tr("bestiary_search_ph"))
 
         fight = state.active_or_last_fight
         dg_el = stopwatch.elapsed(now_wall)
+        self.top_card.set_mode("live" if stopwatch.running else "idle")
+        self.run_clock_lbl.setText(f"🏰 {fmt_stopwatch(dg_el, include_hours=True)}")
+        self.run_rooms_pill.setText(tr("splits_run_rooms", n=len(stopwatch.room_splits)))
+        self.run_toggle_btn.setText(tr("splits_run_pause") if stopwatch.running else tr("splits_run_start"))
+        self.run_reset_btn.setEnabled(stopwatch.running or dg_el >= 0.5 or bool(stopwatch.room_splits))
         self.save_dg_btn.setEnabled(dg_el >= 1.0)
+        self._honest_hint_lbl.setVisible(not stopwatch.running and dg_el < 1.0 and not stopwatch.room_splits)
 
         if fight is None:
             self.live_split_lbl.setText(
@@ -7081,7 +7589,7 @@ class SplitsView(QWidget):
                     for e in filtered[:40]
                 ),
             )
-            if not rebuild and sig == self._render_sig:
+            if sig == self._render_sig:
                 return
             self._render_sig = sig
             reset = bool(getattr(self, "_reset_best_idx", False))
@@ -7100,60 +7608,95 @@ class SplitsView(QWidget):
         items.sort(
             key=lambda kv: (0 if kv[1].get("kind") == "dungeon" else 1, float(kv[1]["best_s"]))
         )
+        # Sync Ghost PB selector for saved dungeons (lets user compare room splits against the exact dungeon!)
+        dg_items = [(k, v) for k, v in items if v.get("kind") == "dungeon"]
+        gsig = (get_language(), tuple((k, str(v.get("label") or k), float(v["best_s"])) for k, v in dg_items))
+        if gsig != self._ghost_sig:
+            self._ghost_sig = gsig
+            cur_g = self._ghost_key
+            self.ghost_combo.blockSignals(True)
+            self.ghost_combo.clear()
+            self.ghost_combo.addItem(tr("splits_run_compare_auto"), "")
+            for dk, dv in dg_items:
+                d_lbl = str(dv.get("label") or dk)
+                d_t = fmt_stopwatch(float(dv["best_s"]), include_hours=float(dv["best_s"]) >= 3600)
+                self.ghost_combo.addItem(f"{d_lbl} ({d_t})", dk)
+            ix = self.ghost_combo.findData(cur_g)
+            self.ghost_combo.setCurrentIndex(ix if ix >= 0 else 0)
+            self._ghost_key = str(self.ghost_combo.currentData() or "")
+            self.ghost_combo.blockSignals(False)
+        self._ghost_row_w.setVisible(bool(dg_items))
+
         rooms_sig = tuple(
             (r["room"], r["label"], r["room_s"], r["split_s"]) for r in stopwatch.room_splits
         )
         sig = (
             "records",
             get_language(),
+            self._ghost_key,
             rooms_sig,
             tuple(
                 (k, round(float(v["best_s"]), 2), int(v.get("runs", 1)), v.get("label", k))
                 for k, v in items
             ),
         )
-        if not rebuild and sig == self._render_sig:
+        if sig == self._render_sig:
             return
         self._render_sig = sig
 
         _clear_layout(self.list_layout)
 
-        # Live Multi-Room Dungeon Splits block (compares each room against saved dungeon best_rooms!)
+        # Live Multi-Room Dungeon Splits block (compares against chosen Ghost PB or best enemy-overlap match!)
         if stopwatch.room_splits:
             ref_rooms: list[float] = []
-            for _k, rv in items:
-                if rv.get("kind") == "dungeon" and isinstance(rv.get("best_rooms"), list):
+            ref_name: str = ""
+            if self._ghost_key and isinstance(records.get(self._ghost_key), dict):
+                rv = records[self._ghost_key]
+                if isinstance(rv.get("best_rooms"), list):
                     ref_rooms = [float(x) for x in rv["best_rooms"]]
-                    break
+                    ref_name = str(rv.get("label") or "")
+            elif dg_items:
+                cur_labels = {str(r.get("label", "")).lower() for r in stopwatch.room_splits}
+                best_score = -1
+                for _dk, rv in dg_items:
+                    if not isinstance(rv.get("best_rooms"), list) or not rv["best_rooms"]:
+                        continue
+                    r_lbls = {str(x).lower() for x in (rv.get("room_labels") or [])}
+                    score = len(cur_labels & r_lbls)
+                    if score > best_score:
+                        best_score = score
+                        ref_rooms = [float(x) for x in rv["best_rooms"]]
+                        ref_name = str(rv.get("label") or "")
             rm_card = QFrame()
             rm_card.setStyleSheet(
-                "QFrame { background: rgba(24, 29, 36, 232); border: 1px solid #594f3b; "
-                "border-left: 3px solid #e8d189; border-radius: 5px; }"
+                "QFrame { background: rgba(24, 29, 38, 236); border: 1px solid #6b5e40; "
+                "border-left: 3px solid #f2dc7e; border-radius: 6px; }"
             )
             rm_lay = QVBoxLayout(rm_card)
-            rm_lay.setContentsMargins(8, 6, 8, 6)
-            rm_lay.setSpacing(3)
-            rm_hdr = QLabel(tr("splits_rooms_hdr", n=len(stopwatch.room_splits)))
+            rm_lay.setContentsMargins(10, 8, 10, 8)
+            rm_lay.setSpacing(5)
+            hdr_tail = f" · vs {ref_name}" if ref_name else ""
+            rm_hdr = QLabel(tr("splits_rooms_hdr", n=len(stopwatch.room_splits)) + hdr_tail)
             rm_hdr.setStyleSheet(
-                "color: #f4e2a4; font-size: 9px; font-weight: bold; background: transparent; border: none;"
+                "color: #f6e29c; font-size: 10px; font-weight: bold; background: transparent; border: none;"
             )
             rm_lay.addWidget(rm_hdr)
             for idx, r in enumerate(stopwatch.room_splits):
                 delta_html = ""
                 if idx < len(ref_rooms):
                     d = float(r["split_s"]) - ref_rooms[idx]
-                    dcol = "#7ab839" if d <= 0 else "#e06c6e"
+                    dcol = "#7ee08f" if d <= 0 else "#ef7b82"
                     dsgn = "-" if d <= 0 else "+"
                     delta_html = f' <b style="color:{dcol};">({dsgn}{fmt_stopwatch(abs(d))})</b>'
                 rlbl = QLabel(
-                    f'<b style="color:#e8d189;">{html.escape(tr("splits_room_row", n=r["room"]))}</b> '
-                    f'<span style="color:#d6dfe3;">{html.escape(localized_record_label(str(r["label"]), kind="fight"))}</span> · '
-                    f'<b style="color:#fbf4e2;">{fmt_stopwatch(r["split_s"])}</b> '
-                    f'<span style="color:#8fa0a8;">[{fmt_stopwatch(r["room_s"])}]</span>{delta_html}'
+                    f'<b style="color:#f2dc7e;">{html.escape(tr("splits_room_row", n=r["room"]))}</b> '
+                    f'<span style="color:#e6eef4;">{html.escape(localized_record_label(str(r["label"]), kind="fight"))}</span> · '
+                    f'<b style="color:#fff8e6;">{fmt_stopwatch(r["split_s"])}</b> '
+                    f'<span style="color:#9eb2be;">[{fmt_stopwatch(r["room_s"])}]</span>{delta_html}'
                 )
                 rlbl.setWordWrap(True)
                 rlbl.setTextFormat(Qt.RichText)
-                rlbl.setStyleSheet("font-size: 9px; background: transparent; border: none;")
+                rlbl.setStyleSheet("font-size: 10px; background: transparent; border: none;")
                 rm_lay.addWidget(rlbl)
             self.list_layout.addWidget(rm_card)
 
@@ -7192,17 +7735,23 @@ class SplitsView(QWidget):
                 last_kind = kind
             sec_counts[kind] = sec_counts.get(kind, 0) + 1
             card = QFrame()
-            card.setStyleSheet(_PANEL_QSS)
+            accent_c = "#f2dc7e" if kind == "dungeon" else "#45c9d8"
+            card.setMinimumHeight(40)
+            card.setStyleSheet(
+                f"QFrame {{ background: rgba({'34, 31, 24' if kind == 'dungeon' else '22, 27, 35'}, 232); "
+                f"border: 1px solid {'#7a6b44' if kind == 'dungeon' else '#364150'}; "
+                f"border-left: 3px solid {accent_c}; border-radius: 6px; }}"
+            )
             row = QHBoxLayout(card)
-            row.setContentsMargins(6, 4, 6, 4)
-            row.setSpacing(6)
+            row.setContentsMargins(10, 6, 8, 6)
+            row.setSpacing(8)
             label = str(entry.get("label") or key)
             if kind == "dungeon":
                 ico = QLabel()
-                ico.setFixedSize(26, 20)
+                ico.setFixedSize(28, 22)
                 ico.setAlignment(Qt.AlignCenter)
                 ico.setStyleSheet("background: transparent; border: none;")
-                pm = load_game_qpixmap("dungeon", 16, "#e5c86b")
+                pm = load_game_qpixmap("dungeon", 18, "#f2dc7e")
                 if pm is not None and not pm.isNull():
                     ico.setPixmap(pm)
                 row.addWidget(ico)
@@ -7211,7 +7760,7 @@ class SplitsView(QWidget):
                 p_nm = str(entry.get("primary_enemy") or label)
                 row.addWidget(
                     _make_monster_portrait_label(
-                        int(bid) if bid is not None else None, p_nm, width=32, height=20
+                        int(bid) if bid is not None else None, p_nm, width=36, height=24
                     )
                 )
             rooms_cnt = len(entry.get("best_rooms") or [])
@@ -7223,12 +7772,12 @@ class SplitsView(QWidget):
                 breed_id=int(entry["breed_id"]) if entry.get("breed_id") is not None else None,
             )
             txt = QLabel(
-                f'<b style="color:#eee6d3;">{html.escape(disp_rec_lbl)}</b> '
-                f'<span style="color:#7e8f96;">({int(entry.get("runs", 1))}x{rm_note})</span>'
+                f'<b style="color:#fbf4e4;">{html.escape(disp_rec_lbl)}</b> '
+                f'<span style="color:#9eb2be;">({int(entry.get("runs", 1))}×{rm_note})</span>'
             )
             txt.setTextFormat(Qt.RichText)
             txt.setWordWrap(True)
-            txt.setStyleSheet("font-size: 9px; background: transparent; border: none;")
+            txt.setStyleSheet("font-size: 11px; background: transparent; border: none;")
             row.addWidget(txt, 1)
 
             best_s = float(entry["best_s"])
@@ -7236,12 +7785,13 @@ class SplitsView(QWidget):
                 fmt_stopwatch(best_s, include_hours=kind == "dungeon" and best_s >= 3600)
             )
             pb_lbl.setStyleSheet(
-                "color: #f2dc7e; font-size: 10px; font-weight: bold; background: transparent; border: none;"
+                "color: #f6e296; font-size: 13px; font-weight: bold; background: transparent; border: none;"
             )
             row.addWidget(pb_lbl)
 
             del_btn = QPushButton("×")
-            del_btn.setFixedSize(16, 16)
+            del_btn.setFixedSize(22, 22)
+            del_btn.setCursor(Qt.PointingHandCursor)
             del_btn.setToolTip(tr("split_del_tip"))
             del_btn.setStyleSheet(_HDR_BTN_QSS)
             del_btn.clicked.connect(lambda _c=False, k=key: self._on_delete(k))
@@ -7921,10 +8471,10 @@ class DetachedModuleWindow(WakfuWindow):
             else:
                 dur = fight.duration(now_wall if fight.active else None)
                 dps = fight.dps(now_wall if fight.active else None)
-                dom = fight.dominant_element()
+                single_el = _single_element_or_empty(fight.by_element)
                 parts = [
                     f'<span style="color:#8fa0a8;">{html.escape(tr("dmg_word"))}</span> '
-                    + _format_damage_html(fmt_int(fight.damage_dealt), dom),
+                    + _format_damage_html(fmt_int(fight.damage_dealt), single_el),
                     _mini_pill("DPS", f"{fmt_int(dps)}/s", "#35a7d8"),
                     _mini_pill(tr("rec_word"), fmt_int(fight.damage_taken), "#c94f59"),
                     _mini_pill("⏱", fmt_duration(dur), "#b8c9d1"),
@@ -7975,7 +8525,7 @@ class DetachedModuleWindow(WakfuWindow):
                     f'<span style="color:#8fa0a8;">{html.escape(tr("dmg_word"))}</span> '
                     + _format_damage_html(
                         fmt_compact(ses.total_damage),
-                        ses.dominant_element(),
+                        _single_element_or_empty(ses.by_element),
                         show_light_badge=False,
                     ),
                     _mini_pill(
@@ -8025,7 +8575,7 @@ class DetachedModuleWindow(WakfuWindow):
                     f'<span style="color:#dfd8c8;">{html.escape(tr("last_word"))} #{last.number} {html.escape(localized_enemy_summary(last))}</span>{sep}'
                     + _format_damage_html(
                         fmt_compact(last.damage_dealt),
-                        last.dominant_element(),
+                        _single_element_or_empty(last.by_element),
                         show_light_badge=False,
                     )
                     + f'{sep}<b style="color:#7ab839;">+{fmt_compact(last.xp)} XP</b> '
@@ -8111,6 +8661,7 @@ class DetachedModuleWindow(WakfuWindow):
                 rebuild=rebuild_lists,
                 history=state.fight_history,
                 local_name=str(state.player_name or ""),
+                only_self=bool(self.main.cfg.get("states_only_self", False)),
             )
             ranking = fight.party_ranking() if fight is not None else []
             if ranking:
@@ -8400,7 +8951,7 @@ class CustomMetricsWindow(WakfuWindow):
                 self.vals["dmg"].setText(
                     _format_damage_html(
                         fmt_int(fight.damage_dealt),
-                        fight.dominant_element(),
+                        _single_element_or_empty(fight.by_element),
                     )
                 )
             else:
@@ -8513,12 +9064,12 @@ class CustomMetricsWindow(WakfuWindow):
                 )
             elif key == "combat_dmg":
                 dps_val = fight.dps(now_wall if fight.active else None) if fight else 0.0
-                dom = fight.dominant_element() if fight else ""
+                single_el = _single_element_or_empty(fight.by_element) if fight else ""
                 mini_parts.append(
                     f'<span style="color:#8fa0a8;">{html.escape(tr("dmg_word"))}</span> '
                     + _format_damage_html(
                         fmt_int(fight.damage_dealt) if fight else "0",
-                        dom,
+                        single_el,
                     )
                     + f' <span style="color:#35a7d8;">({fmt_int(dps_val)}/s)</span>'
                 )
@@ -8944,6 +9495,7 @@ class _HeroArtStage(QWidget):
 
     def __init__(self, parent: QWidget | None = None, compact: bool = False) -> None:
         super().__init__(parent)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
         self._bg_pm: QPixmap | None = None
         self._hero_pm: QPixmap | None = None
         self._accent = QColor("#49b879")
@@ -8976,112 +9528,45 @@ class _HeroArtStage(QWidget):
 
         w, h = float(self.width()), float(self.height())
         rect = QRectF(0.5, 0.5, max(1.0, w - 1.0), max(1.0, h - 1.0))
+        cut = 12.0
         clip = QPainterPath()
-        clip.addRoundedRect(rect, 6.0, 6.0)
+        clip.moveTo(rect.left(), rect.top())
+        clip.lineTo(rect.right() - cut, rect.top())
+        clip.lineTo(rect.right(), rect.top() + cut)
+        clip.lineTo(rect.right(), rect.bottom())
+        clip.lineTo(rect.left() + cut, rect.bottom())
+        clip.lineTo(rect.left(), rect.bottom() - cut)
+        clip.closeSubpath()
         p.setClipPath(clip)
 
-        base = QLinearGradient(0, 0, 0, h)
-        base.setColorAt(0.0, QColor(14, 34, 42, 248))
-        base.setColorAt(0.6, QColor(12, 22, 29, 250))
-        base.setColorAt(1.0, QColor(9, 13, 18, 255))
-        p.fillPath(clip, base)
+        # Painterly Super Smash Bros. Ultimate brush-stroke gradient replacing static mural background
+        paint_smash_hero_backdrop(p, rect, self._accent)
 
-        if self._bg_pm is not None and not self._bg_pm.isNull():
-            scaled_bg = self._bg_pm.scaled(
-                max(1, self.width()),
-                max(1, self.height()),
-                Qt.KeepAspectRatioByExpanding,
-                Qt.SmoothTransformation,
-            )
-            bx = (self.width() - scaled_bg.width()) // 2
-            by = (self.height() - scaled_bg.height()) // 2
-            p.setOpacity(0.56)
-            p.drawPixmap(bx, by, scaled_bg)
-            p.setOpacity(1.0)
-
-        # Dual Dofus-tinted Sanctuary backlight aura + pedestal rim light
-        aura = QRadialGradient(w * 0.5, h * 0.45, max(w, h) * 0.6)
-        glow = QColor(self._accent)
-        glow.setAlpha(84)
-        aura.setColorAt(0.0, glow)
-        aura.setColorAt(1.0, QColor(glow.red(), glow.green(), glow.blue(), 0))
-        p.fillPath(clip, aura)
-
-        pedestal = QRadialGradient(w * 0.5, h * 0.94, w * 0.44)
-        pedestal.setColorAt(0.0, QColor(238, 200, 110, 68))
-        pedestal.setColorAt(1.0, QColor(238, 200, 110, 0))
+        # Ground spotlight shadow under fighter PNG
+        pedestal = QRadialGradient(w * 0.5, h * 0.92, w * 0.44)
+        pedestal.setColorAt(0.0, QColor(250, 228, 146, 76))
+        pedestal.setColorAt(1.0, QColor(250, 228, 146, 0))
         p.fillPath(clip, pedestal)
 
-        # Subtle gilded Wakfu sanctuary crest + geometric golden corner brackets
-        guild_orn = load_texture_qpixmap("guild_deco")
-        if guild_orn is not None and not guild_orn.isNull():
-            gw = min(136, int(w * 0.5))
-            scaled_g = guild_orn.scaledToWidth(gw, Qt.SmoothTransformation)
-            p.setOpacity(0.55)
-            p.drawPixmap((self.width() - scaled_g.width()) // 2, 4, scaled_g)
-            p.setOpacity(1.0)
-
-        p.setPen(QPen(QColor(232, 198, 114, 150), 1.3))
-        clen = 12
-        w_i, h_i = self.width(), self.height()
-        for cx0, cy0, dx, dy in (
-            (5, 5, 1, 1),
-            (w_i - 5, 5, -1, 1),
-            (5, h_i - 5, 1, -1),
-            (w_i - 5, h_i - 5, -1, -1),
-        ):
-            p.drawLine(cx0, cy0, cx0 + dx * clen, cy0)
-            p.drawLine(cx0, cy0, cx0, cy0 + dy * clen)
-
-        # Cinematic vignette
-        vig = QLinearGradient(0, 0, 0, h)
-        vig.setColorAt(0.0, QColor(14, 17, 22, 138))
-        vig.setColorAt(0.28, QColor(16, 19, 25, 14))
-        vig.setColorAt(0.72, QColor(16, 19, 25, 68))
-        vig.setColorAt(1.0, QColor(14, 17, 22, 235))
-        p.fillPath(clip, vig)
-
-        # Authentic Wakfu 3D stone pedestal with Wakfu flame (PreviewBase.tga)
-        ped_pm = load_texture_qpixmap("preview_base")
-        if ped_pm is not None and not ped_pm.isNull():
-            pw = min(int(w * 0.62), 146)
-            scaled_ped = ped_pm.scaledToWidth(max(44, pw), Qt.SmoothTransformation)
-            px = (self.width() - scaled_ped.width()) // 2
-            py = self.height() - int(scaled_ped.height() * 0.56)
-            p.setOpacity(0.84)
-            p.drawPixmap(px, py, scaled_ped)
-            p.setOpacity(1.0)
-
-        # Full-body hero art anchored to pedestal center
+        # Full-body hero PNG anchored cleanly over the painterly Smash backdrop
         if self._hero_pm is not None and not self._hero_pm.isNull():
-            avail_w = max(40, self.width() - 22)
-            avail_h = max(40, self.height() - 18)
+            avail_w = max(40, self.width() - 18)
+            avail_h = max(40, self.height() - 14)
             scaled_hero = self._hero_pm.scaled(
                 avail_w, avail_h, Qt.KeepAspectRatio, Qt.SmoothTransformation
             )
             hx = (self.width() - scaled_hero.width()) // 2
-            hy = max(6, self.height() - scaled_hero.height() - 8)
+            hy = max(4, self.height() - scaled_hero.height() - 6)
             p.drawPixmap(hx, hy, scaled_hero)
 
-        # Authentic Wakfu Art-Deco geometric filigree corner overlay (ornateFrame1.tga)
-        orn_frame = load_texture_qpixmap("ornate_frame")
-        if orn_frame is not None and not orn_frame.isNull():
-            ow = min(78, int(w * 0.34))
-            scaled_of = orn_frame.scaled(ow, ow, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            p.setOpacity(0.42)
-            p.drawPixmap(2, 2, scaled_of)
-            p.drawPixmap(
-                self.width() - scaled_of.width() - 2,
-                2,
-                scaled_of.transformed(QTransform().scale(-1, 1)),
-            )
-            p.setOpacity(1.0)
-
         p.setClipping(False)
-        p.setPen(QPen(QColor(196, 174, 118, 132), 1.0))
-        p.drawRoundedRect(rect, 6.0, 6.0)
-        p.setPen(QPen(QColor(72, 82, 96, 70), 1.0))
-        p.drawRoundedRect(rect.adjusted(1.5, 1.5, -1.5, -1.5), 5.0, 5.0)
+        trim = QLinearGradient(rect.left(), rect.top(), rect.right(), rect.bottom())
+        trim.setColorAt(0.0, QColor("#fae492"))
+        trim.setColorAt(0.5, self._accent)
+        trim.setColorAt(1.0, QColor("#45c9d8"))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(trim, 1.6))
+        p.drawPath(clip)
 
 
 class _HeroShowcaseCard(QFrame):
@@ -10311,6 +10796,19 @@ class OverlayWindow(WakfuWindow):
         self.narrator.last_event_seq = self.state.combat_event_seq
         self.narrator_toast = NarratorToastWindow()
         self.pill_hud = PillHudWindow()
+        self._last_delta_seq: int = self.state.floating_delta_seq
+        self._last_xp_gain_seq: int = self.state.xp_gain_seq
+        self.delta_overlay = FloatingDeltaOverlayWindow(
+            on_position_saved=self.set_delta_overlay_position,
+            on_calibration_closed=self._refresh_ui,
+        )
+        self.delta_overlay.configure(
+            screen_index=int(self.cfg.get("pills_screen_index", 0)),
+            pos_cfg=self.cfg.get("delta_overlay_pos"),
+            side=str(self.cfg.get("delta_overlay_side", "right")),
+        )
+        self.screen_vignette = ScreenVignetteOverlayWindow()
+        self.xp_banner = XpProgressBannerWindow()
 
         super().__init__(
             title=tr("waiting_log"),
@@ -10338,8 +10836,9 @@ class OverlayWindow(WakfuWindow):
         self._setup_tray_icon()
         self._refresh_ui()
 
+        self._last_ui_refresh_wall: float = 0.0
         self._timer = QTimer(self)
-        self._timer.setInterval(250)
+        self._timer.setInterval(100)
         self._timer.timeout.connect(self.tick)
         self._timer.start()
         if QApplication.platformName() != "offscreen":
@@ -10503,7 +11002,12 @@ class OverlayWindow(WakfuWindow):
 
         self.loot_view = LootView()
         self.party_view = PartyView()
-        self.splits_view = SplitsView(self._save_dungeon_split, self._delete_record)
+        self.splits_view = SplitsView(
+            self._save_dungeon_split,
+            self._delete_record,
+            on_toggle_dungeon=self._toggle_dungeon_timer,
+            on_reset_dungeon=self._reset_dungeon_timer,
+        )
         self.history_view = HistoryView(
             on_clear_history=lambda: self._open_clear_history_dialog(self),
             on_export_json=self._export_json,
@@ -11021,6 +11525,7 @@ class OverlayWindow(WakfuWindow):
     def set_pills_ranking_only_self(self, enabled: bool) -> None:
         """Show only the local player's stats in the floating combat ranking card."""
         self.cfg["pills_ranking_only_self"] = bool(enabled)
+        self._sync_universal_only_self_flag()
         save_config(self.cfg_path, self.cfg)
         self._sync_pill_hud()
         self._refresh_ui()
@@ -11028,7 +11533,95 @@ class OverlayWindow(WakfuWindow):
     def set_narrator_only_self(self, enabled: bool) -> None:
         """Announce only the local player's damage, heals, armor and K.O.s."""
         self.cfg["narrator_only_self"] = bool(enabled)
+        self._sync_universal_only_self_flag()
         save_config(self.cfg_path, self.cfg)
+        self._refresh_ui()
+
+    def set_states_only_self(self, enabled: bool) -> None:
+        """Filter the States & Party tactical panel to show only the local player."""
+        self.cfg["states_only_self"] = bool(enabled)
+        self._sync_universal_only_self_flag()
+        save_config(self.cfg_path, self.cfg)
+        self._rendered_version = -1
+        self._refresh_ui()
+
+    def universal_only_self_state(self) -> str:
+        """Return 'all' (all 3 solo filters on), 'none' (all off), or 'custom' (mixed)."""
+        flags = (
+            bool(self.cfg.get("narrator_only_self", False)),
+            bool(self.cfg.get("pills_ranking_only_self", False)),
+            bool(self.cfg.get("states_only_self", False)),
+        )
+        if all(flags):
+            return "all"
+        if not any(flags):
+            return "none"
+        return "custom"
+
+    def _sync_universal_only_self_flag(self) -> None:
+        self.cfg["only_self_universal"] = self.universal_only_self_state() == "all"
+
+    def set_universal_only_self(self, enabled: bool) -> None:
+        """Master switch toggling narrator, pills ranking, and states/party solo filters together."""
+        flag = bool(enabled)
+        self.cfg["narrator_only_self"] = flag
+        self.cfg["pills_ranking_only_self"] = flag
+        self.cfg["states_only_self"] = flag
+        self.cfg["only_self_universal"] = flag
+        save_config(self.cfg_path, self.cfg)
+        self._rendered_version = -1
+        self._sync_pill_hud()
+        self._refresh_ui()
+
+    def set_volume(self, volume: float) -> None:
+        """Update master volume (0.0..1.0) for narrator voices and synthesized chimes."""
+        self.cfg["volume"] = round(max(0.0, min(1.0, float(volume))), 2)
+        save_config(self.cfg_path, self.cfg)
+
+    def is_start_with_windows_enabled(self) -> bool:
+        """Check whether KrosmoLens starts with Windows (falls back to config on non-Windows)."""
+        if sys.platform == "win32":
+            return is_windows_startup_enabled()
+        return bool(self.cfg.get("start_with_windows", False))
+
+    def set_start_with_windows(self, enabled: bool) -> bool:
+        """Enable or disable automatic launch with Windows (current user, HKCU Run)."""
+        flag = bool(enabled)
+        ok = set_windows_startup_enabled(flag, self.base_dir) if sys.platform == "win32" else True
+        if ok:
+            self.cfg["start_with_windows"] = flag
+            save_config(self.cfg_path, self.cfg)
+        self._refresh_ui()
+        return ok
+
+    def apply_display_preset(self, preset: str) -> None:
+        """Apply a one-click visual mode preset ('window_only' | 'streamer_solo' | 'full_hud')."""
+        if preset == "window_only":
+            self.cfg["narrator_popup_enabled"] = False
+            self.cfg["pills_enabled"] = False
+        elif preset == "streamer_solo":
+            self.cfg["narrator_popup_enabled"] = True
+            self.cfg["pills_enabled"] = True
+            self.cfg["pills_behavior"] = "reactive"
+            self.cfg["pills_only_when_wakfu_focused"] = True
+            self.cfg["narrator_only_self"] = True
+            self.cfg["pills_ranking_only_self"] = True
+            self.cfg["states_only_self"] = True
+            self.cfg["only_self_universal"] = True
+        elif preset == "full_hud":
+            self.cfg["narrator_popup_enabled"] = True
+            self.cfg["pills_enabled"] = True
+            self.cfg["pills_behavior"] = "combat_fixed"
+            self.cfg["pills_only_when_wakfu_focused"] = True
+            self.cfg["narrator_only_self"] = False
+            self.cfg["pills_ranking_only_self"] = False
+            self.cfg["states_only_self"] = False
+            self.cfg["only_self_universal"] = False
+        else:
+            return
+        save_config(self.cfg_path, self.cfg)
+        self._rendered_version = -1
+        self._sync_pill_hud()
         self._refresh_ui()
 
     def set_pills_metric_enabled(self, metric_key: str, enabled: bool) -> None:
@@ -11042,6 +11635,107 @@ class OverlayWindow(WakfuWindow):
         save_config(self.cfg_path, self.cfg)
         self._sync_pill_hud()
         self._refresh_ui()
+
+    def set_delta_overlay_enabled(self, enabled: bool) -> None:
+        """Toggle Smash side-sliding incoming hit/heal/armor pills."""
+        flag = bool(enabled)
+        self.cfg["delta_overlay_enabled"] = flag
+        save_config(self.cfg_path, self.cfg)
+        if not flag:
+            self.delta_overlay.set_calibrating(False)
+            self.delta_overlay.clear_items()
+        self._refresh_ui()
+
+    def set_screen_flash_enabled(self, enabled: bool) -> None:
+        """Toggle subtle fullscreen edge-vignette flash for hits, heals and armor."""
+        flag = bool(enabled)
+        self.cfg["screen_flash_enabled"] = flag
+        save_config(self.cfg_path, self.cfg)
+        if not flag:
+            self.screen_vignette.stop()
+        self._refresh_ui()
+
+    def set_delta_overlay_side(self, side: str) -> None:
+        """Choose which screen edge ('left', 'right', or 'top') the sliding combat pills emerge from."""
+        raw = str(side).lower()
+        norm = raw if raw in ("left", "right", "top") else "right"
+        was_cal = self.delta_overlay.is_calibrating()
+        if was_cal:
+            self.delta_overlay.set_calibrating(False)
+        self.cfg["delta_overlay_side"] = norm
+        self.cfg["delta_overlay_pos"] = {}
+        save_config(self.cfg_path, self.cfg)
+        self.delta_overlay.configure(
+            screen_index=int(self.cfg.get("pills_screen_index", 0)),
+            pos_cfg={},
+            side=norm,
+        )
+        if was_cal:
+            self.delta_overlay.set_calibrating(True)
+        self._refresh_ui()
+
+    def set_delta_overlay_position(self, pos_map: dict[str, dict[str, int]]) -> None:
+        """Persist independent per-stat screen coordinates for the floating delta overlay."""
+        if isinstance(pos_map, dict):
+            self.cfg["delta_overlay_pos"] = {
+                str(k): {"x": int(v["x"]), "y": int(v["y"])}
+                for k, v in pos_map.items()
+                if isinstance(v, dict) and "x" in v and "y" in v
+            }
+            save_config(self.cfg_path, self.cfg)
+
+    def reset_delta_overlay_positions(self) -> None:
+        """Reset all 5 floating delta text anchor positions back to monitor defaults."""
+        was_cal = self.delta_overlay.is_calibrating()
+        if was_cal:
+            self.delta_overlay.set_calibrating(False)
+        self.cfg["delta_overlay_pos"] = {}
+        save_config(self.cfg_path, self.cfg)
+        self.delta_overlay.configure(
+            screen_index=int(self.cfg.get("pills_screen_index", 0)),
+            pos_cfg={},
+            side=str(self.cfg.get("delta_overlay_side", "right")),
+        )
+        if was_cal:
+            self.delta_overlay.set_calibrating(True)
+        self._refresh_ui()
+
+    def toggle_delta_overlay_calibrate(self) -> None:
+        """Enter/exit interactive drag-to-position calibration mode for the floating delta overlay."""
+        self.delta_overlay.configure(
+            screen_index=int(self.cfg.get("pills_screen_index", 0)),
+            pos_cfg=self.cfg.get("delta_overlay_pos"),
+            side=str(self.cfg.get("delta_overlay_side", "right")),
+        )
+        self.delta_overlay.set_calibrating(not self.delta_overlay.is_calibrating())
+        self._refresh_ui()
+
+    def trigger_test_delta_overlay(self) -> None:
+        """Preview incoming hit (armor/HP split), heal, armor pills and screen-edge vignette flash."""
+        scr_idx = int(self.cfg.get("pills_screen_index", 0))
+        self.delta_overlay.configure(
+            screen_index=scr_idx,
+            pos_cfg=self.cfg.get("delta_overlay_pos"),
+            side=str(self.cfg.get("delta_overlay_side", "right")),
+        )
+        self.delta_overlay.trigger_sample()
+        if bool(self.cfg.get("screen_flash_enabled", True)):
+            self.screen_vignette.flash("damage_taken", screen_index=scr_idx)
+
+    def set_xp_banner_enabled(self, enabled: bool) -> None:
+        """Toggle the centered animated post-combat XP progress bar banner."""
+        flag = bool(enabled)
+        self.cfg["xp_banner_enabled"] = flag
+        save_config(self.cfg_path, self.cfg)
+        if not flag:
+            self.xp_banner.hide()
+        self._refresh_ui()
+
+    def trigger_test_xp_banner(self) -> None:
+        """Preview the centered animated XP progress bar banner."""
+        self.xp_banner.trigger_sample(
+            screen_index=int(self.cfg.get("pills_screen_index", 0))
+        )
 
     def trigger_test_pills(self) -> None:
         """Display live readable preview cards on the chosen monitor and corner."""
@@ -11111,6 +11805,7 @@ class OverlayWindow(WakfuWindow):
         recs = self.cfg.setdefault("records", {})
         cur = recs.get(key)
         rooms_s = [float(r["split_s"]) for r in self.stopwatch.room_splits]
+        room_labels = [str(r.get("label", "")) for r in self.stopwatch.room_splits]
         if not isinstance(cur, dict) or cur.get("best_s") is None:
             recs[key] = {
                 "kind": "dungeon",
@@ -11118,6 +11813,7 @@ class OverlayWindow(WakfuWindow):
                 "best_s": elapsed,
                 "runs": 1,
                 "best_rooms": rooms_s,
+                "room_labels": room_labels,
             }
         else:
             cur["runs"] = int(cur.get("runs", 0)) + 1
@@ -11125,6 +11821,9 @@ class OverlayWindow(WakfuWindow):
                 cur["best_s"] = elapsed
                 if rooms_s:
                     cur["best_rooms"] = rooms_s
+                    cur["room_labels"] = room_labels
+        if QApplication.platformName() != "offscreen" and self.stopwatch.running:
+            self.stopwatch.pause()
         save_config(self.cfg_path, self.cfg)
         self._rendered_version = -1
         self._refresh_ui()
@@ -11592,6 +12291,8 @@ class OverlayWindow(WakfuWindow):
             self._last_pb_fight_num = None
             self.narrator.reset_fight_memory()
             self.narrator.last_event_seq = self.state.combat_event_seq
+            self._last_delta_seq = self.state.floating_delta_seq
+            self._last_xp_gain_seq = self.state.xp_gain_seq
             self.pill_hud.reset_tracking()
             self.history_view.close_detail()
             self._rendered_version = -1
@@ -11649,16 +12350,75 @@ class OverlayWindow(WakfuWindow):
         for beat in beats:
             self._deliver_narration_beat(beat)
 
-        if (
-            bool(self.cfg.get("pills_only_when_wakfu_focused", False))
-            and self.narrator_toast.isVisible()
-            and not _is_wakfu_or_krosmolens_foreground()
-        ):
-            self.narrator_toast.hide()
+        focus_gated = bool(self.cfg.get("pills_only_when_wakfu_focused", False))
+        hud_allowed = (not focus_gated) or _is_wakfu_or_krosmolens_foreground()
+
+        if focus_gated and not hud_allowed:
+            if self.narrator_toast.isVisible():
+                self.narrator_toast.hide()
+            if self.xp_banner.isVisible():
+                self.xp_banner.hide()
+            if self.delta_overlay.isVisible() and not self.delta_overlay.is_calibrating():
+                self.delta_overlay.hide()
+            if self.screen_vignette.isVisible():
+                self.screen_vignette.stop()
+
+        if self.state.floating_delta_seq > self._last_delta_seq:
+            prev_seq = self._last_delta_seq
+            self._last_delta_seq = self.state.floating_delta_seq
+            scr_idx = int(self.cfg.get("pills_screen_index", 0))
+            delta_on = bool(self.cfg.get("delta_overlay_enabled", True)) and hud_allowed
+            flash_on = bool(self.cfg.get("screen_flash_enabled", True)) and hud_allowed
+            if delta_on:
+                self.delta_overlay.configure(
+                    screen_index=scr_idx,
+                    pos_cfg=self.cfg.get("delta_overlay_pos"),
+                )
+            if delta_on or flash_on:
+                for ev in self.state.floating_deltas:
+                    if int(ev.get("seq", 0)) > prev_seq:
+                        ev_kind = str(ev["kind"])
+                        if delta_on:
+                            self.delta_overlay.push_delta(
+                                ev_kind,
+                                int(ev["amount"]),
+                                now_wall=now_m,
+                                armor_dmg=int(ev.get("armor_dmg", 0)),
+                                hp_dmg=int(ev.get("hp_dmg", 0)),
+                            )
+                        if flash_on:
+                            self.screen_vignette.flash(ev_kind, screen_index=scr_idx)
+
+        if self.state.xp_gain_seq > self._last_xp_gain_seq:
+            self._last_xp_gain_seq = self.state.xp_gain_seq
+            xp_ev = self.state.last_xp_event
+            if (
+                xp_ev is not None
+                and bool(self.cfg.get("xp_banner_enabled", True))
+                and hud_allowed
+            ):
+                xp_gained = int(xp_ev.get("xp", 0))
+                eta = self.state.level_up_eta(now_m, recent_xp_hint=xp_gained)
+                self.xp_banner.show_xp_gain(
+                    xp_gained=xp_gained,
+                    levels=int(xp_ev.get("levels", 0)),
+                    prev_pct=float(xp_ev.get("prev_pct", 0.0)),
+                    new_pct=float(xp_ev.get("new_pct", 0.0)),
+                    eta_fights=eta.get("fights_left"),
+                    eta_minutes=eta.get("mins_left"),
+                    xp_to_next=int(xp_ev.get("xp_to_next", 0)),
+                    screen_index=int(self.cfg.get("pills_screen_index", 0)),
+                )
 
         self._sync_pill_hud(now_m)
 
-        self._refresh_ui()
+        # Refresh heavy Dashboard/Overlay UI immediately on state changes, else at ~300ms for clocks
+        if (
+            self.state.version != self._rendered_version
+            or (now_m - self._last_ui_refresh_wall) >= 0.30
+        ):
+            self._last_ui_refresh_wall = now_m
+            self._refresh_ui()
 
     def _refresh_ui(self) -> None:
         fight = self.state.active_or_last_fight
@@ -11689,9 +12449,10 @@ class OverlayWindow(WakfuWindow):
             self.alert_btn.setToolTip(tr("tip_alerts_btn"))
 
         now_wall = time.monotonic()
-        self.char_banner.update_state(self.state, now_wall)
-        self.mini_banner.update_state(self.state, now_wall)
         recs = self.cfg.get("records", {})
+        ses = self.state.session
+        rebuild_lists = self.state.version != self._rendered_version
+        overlay_vis = bool(self.isVisible())
         self.timer_strip.update_timers(
             self.state,
             self.stopwatch,
@@ -11700,129 +12461,133 @@ class OverlayWindow(WakfuWindow):
             last_pb_fight_num=self._last_pb_fight_num,
         )
 
-        rebuild_lists = self.state.version != self._rendered_version
-        glb = self.state.global_session_summary(now_wall)
-        self.combat_detail.update_fight(fight, self.state.session, rebuild_lists, now_wall)
-        self.session_view.update_session(
-            self.state.session, rebuild_lists, now_wall, fight_history=self.state.fight_history
-        )
-        self.global_session_view.update_global(self.state, now_wall, rebuild=rebuild_lists)
-        self.loot_view.update_loot(
-            fight,
-            self.state.session,
-            glb,
-            rebuild=rebuild_lists,
-            farm_goal=self.cfg.get("farm_goal"),
-        )
-        self.party_view.update_party(
-            fight,
-            self.state.session,
-            now_wall,
-            rebuild=rebuild_lists,
-            history=self.state.fight_history,
-            local_name=str(self.state.player_name or ""),
-        )
-        self.splits_view.update_splits(
-            self.state,
-            recs,
-            self.stopwatch,
-            now_wall,
-            last_pb_fight_num=self._last_pb_fight_num,
-            rebuild=rebuild_lists,
-        )
-        self.history_view.update_history(self.state, rebuild_lists, now_wall)
-        self.states_view.update_states(self.state, self.cfg, fight, force=rebuild_lists)
+        if overlay_vis:
+            self.char_banner.update_state(self.state, now_wall)
+            self.mini_banner.update_state(self.state, now_wall)
 
-        # Update dock module card titles & compact previews
-        ses = self.state.session
-        st_cnt = len(fight.active_states) if (fight and fight.active) else 0
-        self.module_cards["history"].set_title(
-            f"{tr('tab_history')} ({len(self.state.fight_history)})"
-        )
-        self.module_cards["states"].set_title(
-            f"{tr('cat_states')} ({st_cnt})" if st_cnt else tr("cat_states")
-        )
-        self.module_cards["loot"].set_title(
-            f"{tr('tab_loot')} ({ses.drops_count})" if ses.drops_count else tr("mod_loot")
-        )
-        p_cnt = len(fight.party_members) if fight else 0
-        self.module_cards["party"].set_title(
-            f"{tr('tab_party')} ({p_cnt})" if p_cnt > 1 else tr("mod_party")
-        )
-        self.module_cards["splits"].set_title(
-            f"{tr('tab_records')} ({len(recs)})" if recs else tr("mod_splits")
-        )
-        self.module_cards["global_session"].set_title(
-            f"{tr('tab_global_session')} ({tr_chars_count(glb.characters_count)})"
-            if glb.characters_count > 1
-            else tr("mod_global_session")
-        )
-
-        self.module_cards["art"].set_preview(
-            html.escape(breed_name(self.state.player_breed) or tr("adventurer"))
-        )
-        if self.state.in_fight and fight is not None:
-            t_txt = tr("timer_placement") if fight.placement_phase else fmt_stopwatch(fight.combat_duration(now_wall))
-            self.module_cards["timer"].set_preview(f'<b style="color:#ffb9aa;">⚔ {t_txt}</b>')
-            self.module_cards["combat"].set_preview(
-                f'{_format_damage_html(fmt_compact(fight.damage_dealt), fight.dominant_element(), show_light_badge=False)} '
-                f'<span style="color:#35a7d8;">({fmt_int(fight.dps(now_wall))}/s)</span>'
+            glb = self.state.global_session_summary(now_wall)
+            self.combat_detail.update_fight(fight, self.state.session, rebuild_lists, now_wall)
+            self.session_view.update_session(
+                self.state.session, rebuild_lists, now_wall, fight_history=self.state.fight_history
             )
-        else:
-            d_txt = fmt_stopwatch(self.stopwatch.elapsed(now_wall), include_hours=True)
-            self.module_cards["timer"].set_preview(f'<span style="color:#e5c86b;">🏰 {d_txt}</span>')
-            if fight is not None:
+            self.global_session_view.update_global(self.state, now_wall, rebuild=rebuild_lists)
+            self.loot_view.update_loot(
+                fight,
+                self.state.session,
+                glb,
+                rebuild=rebuild_lists,
+                farm_goal=self.cfg.get("farm_goal"),
+            )
+            self.party_view.update_party(
+                fight,
+                self.state.session,
+                now_wall,
+                rebuild=rebuild_lists,
+                history=self.state.fight_history,
+                local_name=str(self.state.player_name or ""),
+                only_self=bool(self.cfg.get("states_only_self", False)),
+            )
+            self.splits_view.update_splits(
+                self.state,
+                recs,
+                self.stopwatch,
+                now_wall,
+                last_pb_fight_num=self._last_pb_fight_num,
+                rebuild=rebuild_lists,
+            )
+            self.history_view.update_history(self.state, rebuild_lists, now_wall)
+            self.states_view.update_states(self.state, self.cfg, fight, force=rebuild_lists)
+
+            # Update dock module card titles & compact previews
+            ses = self.state.session
+            st_cnt = len(fight.active_states) if (fight and fight.active) else 0
+            self.module_cards["history"].set_title(
+                f"{tr('tab_history')} ({len(self.state.fight_history)})"
+            )
+            self.module_cards["states"].set_title(
+                f"{tr('cat_states')} ({st_cnt})" if st_cnt else tr("cat_states")
+            )
+            self.module_cards["loot"].set_title(
+                f"{tr('tab_loot')} ({ses.drops_count})" if ses.drops_count else tr("mod_loot")
+            )
+            p_cnt = len(fight.party_members) if fight else 0
+            self.module_cards["party"].set_title(
+                f"{tr('tab_party')} ({p_cnt})" if p_cnt > 1 else tr("mod_party")
+            )
+            self.module_cards["splits"].set_title(
+                f"{tr('tab_records')} ({len(recs)})" if recs else tr("mod_splits")
+            )
+            self.module_cards["global_session"].set_title(
+                f"{tr('tab_global_session')} ({tr_chars_count(glb.characters_count)})"
+                if glb.characters_count > 1
+                else tr("mod_global_session")
+            )
+
+            self.module_cards["art"].set_preview(
+                html.escape(breed_name(self.state.player_breed) or tr("adventurer"))
+            )
+            if self.state.in_fight and fight is not None:
+                t_txt = tr("timer_placement") if fight.placement_phase else fmt_stopwatch(fight.combat_duration(now_wall))
+                self.module_cards["timer"].set_preview(f'<b style="color:#ffb9aa;">⚔ {t_txt}</b>')
                 self.module_cards["combat"].set_preview(
-                    f'{html.escape(tr("last_word"))}: {_format_damage_html(fmt_compact(fight.damage_dealt), fight.dominant_element(), show_light_badge=False)}'
+                    f'{_format_damage_html(fmt_compact(fight.damage_dealt), _single_element_or_empty(fight.by_element), show_light_badge=False)} '
+                    f'<span style="color:#35a7d8;">({fmt_int(fight.dps(now_wall))}/s)</span>'
                 )
             else:
-                self.module_cards["combat"].set_preview(
-                    f'<span style="color:#76868f;">{html.escape(tr("no_combat"))}</span>'
+                d_txt = fmt_stopwatch(self.stopwatch.elapsed(now_wall), include_hours=True)
+                self.module_cards["timer"].set_preview(f'<span style="color:#e5c86b;">🏰 {d_txt}</span>')
+                if fight is not None:
+                    self.module_cards["combat"].set_preview(
+                        f'{html.escape(tr("last_word"))}: {_format_damage_html(fmt_compact(fight.damage_dealt), _single_element_or_empty(fight.by_element), show_light_badge=False)}'
+                    )
+                else:
+                    self.module_cards["combat"].set_preview(
+                        f'<span style="color:#76868f;">{html.escape(tr("no_combat"))}</span>'
+                    )
+            self.module_cards["states"].set_preview(
+                f'<b style="color:#7ad4e4;">{html.escape(tr("states_active_n", n=st_cnt))}</b>'
+                if st_cnt
+                else f'<span style="color:#76868f;">{html.escape(tr("summary_no_states"))}</span>'
+            )
+            self.module_cards["session"].set_preview(
+                f'<b style="color:#7ab839;">{ses.wins}{tr("win_short")}</b> · +{fmt_compact(ses.xp)} XP'
+            )
+            gk_sign = "+" if glb.kamas >= 0 else ""
+            self.module_cards["global_session"].set_preview(
+                f'<b style="color:#8fd0da;">{html.escape(tr_chars_count(glb.characters_count))}</b> · '
+                f'<span style="color:#e5b55c;">{gk_sign}{fmt_compact(glb.kamas)}K</span> · '
+                f'<span style="color:#9be0b0;">{glb.drops_count} {html.escape(tr("obj_short"))}</span>'
+            )
+            self.module_cards["history"].set_preview(
+                html.escape(localized_enemy_summary(self.state.fight_history[-1]))
+                if self.state.fight_history
+                else f'<span style="color:#76868f;">—</span>'
+            )
+            if ses.recent_drops:
+                qd, nd = ses.recent_drops[0]
+                self.module_cards["loot"].set_preview(
+                    f'<b style="color:#9be0b0;">{qd}x {html.escape(item_display_name(nd))}</b>'
                 )
-        self.module_cards["states"].set_preview(
-            f'<b style="color:#7ad4e4;">{html.escape(tr("states_active_n", n=st_cnt))}</b>'
-            if st_cnt
-            else f'<span style="color:#76868f;">{html.escape(tr("summary_no_states"))}</span>'
-        )
-        self.module_cards["session"].set_preview(
-            f'<b style="color:#7ab839;">{ses.wins}{tr("win_short")}</b> · +{fmt_compact(ses.xp)} XP'
-        )
-        gk_sign = "+" if glb.kamas >= 0 else ""
-        self.module_cards["global_session"].set_preview(
-            f'<b style="color:#8fd0da;">{html.escape(tr_chars_count(glb.characters_count))}</b> · '
-            f'<span style="color:#e5b55c;">{gk_sign}{fmt_compact(glb.kamas)}K</span> · '
-            f'<span style="color:#9be0b0;">{glb.drops_count} {html.escape(tr("obj_short"))}</span>'
-        )
-        self.module_cards["history"].set_preview(
-            html.escape(localized_enemy_summary(self.state.fight_history[-1]))
-            if self.state.fight_history
-            else f'<span style="color:#76868f;">—</span>'
-        )
-        if ses.recent_drops:
-            qd, nd = ses.recent_drops[0]
-            self.module_cards["loot"].set_preview(
-                f'<b style="color:#9be0b0;">{qd}x {html.escape(item_display_name(nd))}</b>'
+            else:
+                self.module_cards["loot"].set_preview(f'<span style="color:#76868f;">0 {html.escape(tr("obj_short"))}</span>')
+            if fight and fight.party_members:
+                top_pm = fight.party_ranking()[0]
+                self.module_cards["party"].set_preview(
+                    f'<b style="color:#f2dc7e;">{html.escape(top_pm.name)}</b> {fmt_compact(top_pm.damage_dealt)}'
+                )
+            else:
+                self.module_cards["party"].set_preview(
+                    f'<span style="color:#76868f;">{html.escape(tr("party_none"))}</span>'
+                )
+            self.module_cards["splits"].set_preview(
+                f'<b style="color:#e5c86b;">{len(recs)} PB</b>' if recs else '<span style="color:#76868f;">0 PB</span>'
             )
-        else:
-            self.module_cards["loot"].set_preview(f'<span style="color:#76868f;">0 {html.escape(tr("obj_short"))}</span>')
-        if fight and fight.party_members:
-            top_pm = fight.party_ranking()[0]
-            self.module_cards["party"].set_preview(
-                f'<b style="color:#f2dc7e;">{html.escape(top_pm.name)}</b> {fmt_compact(top_pm.damage_dealt)}'
-            )
-        else:
-            self.module_cards["party"].set_preview(
-                f'<span style="color:#76868f;">{html.escape(tr("party_none"))}</span>'
-            )
-        self.module_cards["splits"].set_preview(
-            f'<b style="color:#e5c86b;">{len(recs)} PB</b>' if recs else '<span style="color:#76868f;">0 PB</span>'
-        )
 
         for win in list(self.child_windows.values()):
             if hasattr(win, "refresh"):
                 win.refresh(rebuild_lists, now_wall)  # type: ignore[attr-defined]
 
-        if self._transparent_mode and rebuild_lists:
+        if overlay_vis and self._transparent_mode and rebuild_lists:
             self._apply_transparent_children()
 
         dkey = str(self.cfg.get("hub_dofus", "emeraude"))
@@ -11836,12 +12601,12 @@ class OverlayWindow(WakfuWindow):
             else:
                 self.hub_btn.setText("❖")
 
-        if hasattr(self, "hub_window"):
+        if hasattr(self, "hub_window") and self.hub_window.isVisible():
             self.hub_window.refresh()
-        if hasattr(self, "orb_window"):
+        if hasattr(self, "orb_window") and self.orb_window.isVisible():
             self.orb_window.update()
         if self.dashboard_window is not None and self.dashboard_window.isVisible():
-            self.dashboard_window.refresh(rebuild_lists, now_wall)
+            self.dashboard_window.refresh(rebuild_lists, now_wall, defer_hidden_tabs=True)
 
         if rebuild_lists:
             self._rendered_version = self.state.version
@@ -11859,7 +12624,7 @@ class OverlayWindow(WakfuWindow):
                 f'<span style="color:#8fa0a8;">{html.escape(tr("dmg_word"))}</span> '
                 + _format_damage_html(
                     fmt_int(fight.damage_dealt),
-                    fight.dominant_element(),
+                    _single_element_or_empty(fight.by_element),
                 ),
                 _mini_pill("DPS", dps_txt, "#35a7d8"),
                 _mini_pill(tr("rec_word"), fmt_int(fight.damage_taken), "#c94f59"),
@@ -11873,7 +12638,7 @@ class OverlayWindow(WakfuWindow):
                     f'<span style="color:#8fa0a8;">{html.escape(tr("last_word"))}</span> '
                     + _format_damage_html(
                         fmt_compact(fight.damage_dealt),
-                        fight.dominant_element(),
+                        _single_element_or_empty(fight.by_element),
                         show_light_badge=False,
                     )
                 )
@@ -12422,6 +13187,12 @@ class OverlayWindow(WakfuWindow):
             self.narrator_toast.close()
         if hasattr(self, "pill_hud"):
             self.pill_hud.close()
+        if hasattr(self, "delta_overlay"):
+            self.delta_overlay.close()
+        if hasattr(self, "screen_vignette"):
+            self.screen_vignette.close()
+        if hasattr(self, "xp_banner"):
+            self.xp_banner.close()
         for win in list(self.child_windows.values()):
             win._closing_app = True
             win.close()

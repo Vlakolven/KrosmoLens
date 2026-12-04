@@ -54,17 +54,25 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "narrator_popup_enabled": True,
     "narrator_only_self": False,
     "narrator_screen_index": 0,
-    "narrator_popup_position": "top",
+    "narrator_popup_position": "bottom",
     "pills_enabled": True,
-    "pills_behavior": "reactive",  # "reactive" | "combat_fixed"
+    "pills_behavior": "combat_fixed",  # "reactive" | "combat_fixed"
     "pills_screen_index": 0,
     "pills_position": "left",  # "bottom_right" | "top_right" | "bottom_left" | "left"
     "pills_min_rarity": "all",  # "all" | "rare" | "mythic"
     "pills_hold_in_combat": False,
     "pills_vip_sound": True,
     "pills_ranking_only_self": False,
+    "states_only_self": False,
+    "only_self_universal": False,
+    "start_with_windows": False,
     "pills_only_when_wakfu_focused": True,
-    "pills_metrics": ["states", "farm", "alerts", "turns"],
+    "pills_metrics": ["farm", "alerts", "turns", "states"],
+    "delta_overlay_enabled": True,
+    "delta_overlay_side": "top",  # "left" | "right" | "top"
+    "delta_overlay_pos": {},
+    "screen_flash_enabled": True,
+    "xp_banner_enabled": True,
     "farm_goal": {},
     "friend_watchlist": [],
     "active_build_tag": "",

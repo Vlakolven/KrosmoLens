@@ -28,6 +28,7 @@ from PyQt5.QtCore import (
     QPointF,
     QRect,
     QRectF,
+    QSize,
     Qt,
     QThread,
     QTimer,
@@ -416,6 +417,16 @@ class NarratorToastWindow(QWidget):
         self._fade_anim.finished.connect(self._on_fade_finished)
         self._fading_out = False
 
+        self._glint_t: float = -1.0
+        self._glint_anim = QVariantAnimation(self)
+        self._glint_anim.setDuration(460)
+        self._glint_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._glint_anim.valueChanged.connect(self._on_glint)
+
+    def _on_glint(self, val: Any) -> None:
+        self._glint_t = float(val)
+        self.update()
+
     def _apply_medallion_icon(self, icon_name: str, accent: str) -> None:
         self._icon_name = icon_name
         tint = None if icon_name.startswith("elem_") else accent
@@ -496,6 +507,10 @@ class NarratorToastWindow(QWidget):
             self._fade_anim.setStartValue(start_op)
             self._fade_anim.setEndValue(0.97)
             self._fade_anim.start()
+            self._glint_anim.stop()
+            self._glint_anim.setStartValue(0.0)
+            self._glint_anim.setEndValue(1.0)
+            self._glint_anim.start()
         self.update()
         self._hide_timer.start(self.HOLD_MS)
 
@@ -524,110 +539,110 @@ class NarratorToastWindow(QWidget):
 
         w, h = float(self.width()), float(self.height())
         outer = QRectF(4.0, 5.0, max(1.0, w - 8.0), max(1.0, h - 10.0))
-        inner = outer.adjusted(3.0, 3.0, -3.0, -3.0)
 
-        # 1. Chamfered Wakfu plaque silhouette
-        cut = 9.0
+        # 1. Signature Smash Bros. Ultimate x Wakfu chamfered announcement silhouette
+        cut = 13.0
         plaque = QPainterPath()
-        plaque.moveTo(outer.left() + cut, outer.top())
+        plaque.moveTo(outer.left(), outer.top())
         plaque.lineTo(outer.right() - cut, outer.top())
         plaque.lineTo(outer.right(), outer.top() + cut)
-        plaque.lineTo(outer.right(), outer.bottom() - cut)
-        plaque.lineTo(outer.right() - cut, outer.bottom())
+        plaque.lineTo(outer.right(), outer.bottom())
         plaque.lineTo(outer.left() + cut, outer.bottom())
         plaque.lineTo(outer.left(), outer.bottom() - cut)
-        plaque.lineTo(outer.left(), outer.top() + cut)
         plaque.closeSubpath()
+
+        # Crisp drop shadow
+        p.save()
+        p.translate(0.0, 2.5)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 115))
+        p.drawPath(plaque)
+        p.restore()
 
         p.save()
         p.setClipPath(plaque)
 
-        # Rich Wakfu warm obsidian + bronze base gradient
-        bg = QLinearGradient(0, outer.top(), 0, outer.bottom())
-        bg.setColorAt(0.0, QColor(36, 40, 48, 244))
-        bg.setColorAt(0.5, QColor(24, 27, 34, 246))
-        bg.setColorAt(1.0, QColor(17, 20, 26, 248))
+        # Deep obsidian Smash backdrop gradient
+        bg = QLinearGradient(outer.left(), outer.top(), outer.right(), outer.bottom())
+        bg.setColorAt(0.0, QColor(32, 38, 52, 248))
+        bg.setColorAt(0.55, QColor(20, 24, 33, 250))
+        bg.setColorAt(1.0, QColor(12, 15, 22, 252))
         p.fillPath(plaque, bg)
 
-        # Official Wakfu stone texture overlay (NP-window-1.tga)
-        stone = load_texture_qpixmap("np_window")
-        if stone is not None and not stone.isNull():
-            p.setOpacity(0.18)
-            p.drawPixmap(
-                outer.toRect(),
-                stone.scaled(
-                    max(1, int(outer.width())),
-                    max(1, int(outer.height())),
-                    Qt.IgnoreAspectRatio,
-                    Qt.SmoothTransformation,
-                ),
-            )
-            p.setOpacity(1.0)
-
-        # Left medallion radiant event aura + subtle top metallic sheen
         acc = QColor(self._accent)
-        aura = QRadialGradient(40.0, h * 0.5, 130.0)
-        aura.setColorAt(0.0, QColor(acc.red(), acc.green(), acc.blue(), 86))
-        aura.setColorAt(0.5, QColor(acc.red(), acc.green(), acc.blue(), 26))
+        # Energetic Smash diagonal speed-slash bands
+        p.setPen(Qt.NoPen)
+        for x_frac, width_px, alpha_s, col_s in (
+            (0.24, 52.0, 26, acc),
+            (0.36, 14.0, 36, QColor("#fae492")),
+            (0.74, 58.0, 18, acc),
+            (0.84, 10.0, 24, QColor("#fae492")),
+        ):
+            sl = QPainterPath()
+            x0 = outer.left() + outer.width() * x_frac
+            sl.moveTo(x0, outer.top())
+            sl.lineTo(x0 + width_px, outer.top())
+            sl.lineTo(x0 + width_px - outer.height() * 0.62, outer.bottom())
+            sl.lineTo(x0 - outer.height() * 0.62, outer.bottom())
+            sl.closeSubpath()
+            p.fillPath(sl, QColor(col_s.red(), col_s.green(), col_s.blue(), alpha_s))
+
+        # Bold slanted left Smash emblem slash
+        left_sl = QPainterPath()
+        left_sl.moveTo(outer.left(), outer.top())
+        left_sl.lineTo(outer.left() + 16.0, outer.top())
+        left_sl.lineTo(outer.left() + 6.0, outer.bottom())
+        left_sl.lineTo(outer.left(), outer.bottom())
+        left_sl.closeSubpath()
+        lg = QLinearGradient(0, outer.top(), 0, outer.bottom())
+        lg.setColorAt(0.0, QColor("#fff2b4"))
+        lg.setColorAt(0.45, acc)
+        lg.setColorAt(1.0, acc.darker(125))
+        p.fillPath(left_sl, lg)
+
+        # Left medallion radiant event aura
+        aura = QRadialGradient(42.0, h * 0.5, 138.0)
+        aura.setColorAt(0.0, QColor(acc.red(), acc.green(), acc.blue(), 105))
+        aura.setColorAt(0.55, QColor(acc.red(), acc.green(), acc.blue(), 28))
         aura.setColorAt(1.0, QColor(0, 0, 0, 0))
         p.fillPath(plaque, aura)
 
-        top_sheen = QLinearGradient(0, outer.top(), 0, outer.top() + 20.0)
-        top_sheen.setColorAt(0.0, QColor(238, 218, 152, 48))
-        top_sheen.setColorAt(1.0, QColor(238, 218, 152, 0))
-        p.fillRect(QRectF(outer.left(), outer.top(), outer.width(), 20.0), top_sheen)
+        # Animated diagonal entrance glint sweep
+        if 0.0 <= self._glint_t < 1.0:
+            sx = -50.0 + (w + 100.0) * self._glint_t
+            gl = QLinearGradient(sx - 38.0, 0.0, sx + 38.0, h)
+            gl.setColorAt(0.0, QColor(255, 255, 255, 0))
+            gl.setColorAt(0.5, QColor(255, 248, 220, 74))
+            gl.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.fillRect(outer, gl)
 
-        # Authentic Wakfu ornate corner filigree if available
-        orn = load_texture_qpixmap("ornate_frame")
-        if orn is not None and not orn.isNull():
-            p.setOpacity(0.28)
-            p.drawPixmap(
-                outer.toRect(),
-                orn.scaled(
-                    max(1, int(outer.width())),
-                    max(1, int(outer.height())),
-                    Qt.IgnoreAspectRatio,
-                    Qt.SmoothTransformation,
-                ),
-            )
-            p.setOpacity(1.0)
+        # Top specular sheen
+        top_sheen = QLinearGradient(0, outer.top(), 0, outer.top() + 18.0)
+        top_sheen.setColorAt(0.0, QColor(255, 246, 214, 52))
+        top_sheen.setColorAt(1.0, QColor(255, 246, 214, 0))
+        p.fillRect(QRectF(outer.left(), outer.top(), outer.width(), 18.0), top_sheen)
         p.restore()
 
-        # 2. Outer metallic champagne-gold chamfered frame + inner hairline bronze bevel
+        # 2. Outer metallic dual-tone Smash border
         p.setBrush(Qt.NoBrush)
-        frame_grad = QLinearGradient(0, outer.top(), 0, outer.bottom())
-        frame_grad.setColorAt(0.0, QColor(244, 224, 152, 230))
-        frame_grad.setColorAt(0.5, QColor(168, 146, 98, 200))
-        frame_grad.setColorAt(1.0, QColor(112, 98, 70, 215))
-        p.setPen(QPen(frame_grad, 1.8))
+        frame_grad = QLinearGradient(outer.left(), outer.top(), outer.right(), outer.bottom())
+        frame_grad.setColorAt(0.0, QColor("#fff2b4"))
+        frame_grad.setColorAt(0.45, acc)
+        frame_grad.setColorAt(1.0, QColor(246, 220, 126, 210))
+        p.setPen(QPen(frame_grad, 1.9))
         p.drawPath(plaque)
 
-        p.setPen(QPen(QColor(acc.red(), acc.green(), acc.blue(), 110), 1.0))
-        p.drawRoundedRect(inner, 4.0, 4.0)
-
-        # 3. Top & bottom centered Wakfu diamond gem crests + golden filigree rays
+        # 3. Top & bottom centered diamond emblem crests
         cx = w * 0.5
-        for cy, sz in ((outer.top(), 5.0), (outer.bottom(), 4.0)):
-            ray_l = QLinearGradient(cx - 95.0, cy, cx - 10.0, cy)
-            ray_l.setColorAt(0.0, QColor(232, 209, 137, 0))
-            ray_l.setColorAt(1.0, QColor(246, 228, 162, 225))
-            p.setPen(QPen(ray_l, 1.4))
-            p.drawLine(QPointF(cx - 95.0, cy), QPointF(cx - sz - 2.0, cy))
-
-            ray_r = QLinearGradient(cx + 10.0, cy, cx + 95.0, cy)
-            ray_r.setColorAt(0.0, QColor(246, 228, 162, 225))
-            ray_r.setColorAt(1.0, QColor(232, 209, 137, 0))
-            p.setPen(QPen(ray_r, 1.4))
-            p.drawLine(QPointF(cx + sz + 2.0, cy), QPointF(cx + 95.0, cy))
-
+        for cy, sz in ((outer.top(), 5.0), (outer.bottom(), 4.2)):
             gem = QPainterPath()
             gem.moveTo(cx, cy - sz)
-            gem.lineTo(cx + sz * 1.35, cy)
+            gem.lineTo(cx + sz * 1.4, cy)
             gem.lineTo(cx, cy + sz)
-            gem.lineTo(cx - sz * 1.35, cy)
+            gem.lineTo(cx - sz * 1.4, cy)
             gem.closeSubpath()
             p.setBrush(acc)
-            p.setPen(QPen(QColor("#fbf0c4"), 1.0))
+            p.setPen(QPen(QColor("#fff6d0"), 1.1))
             p.drawPath(gem)
 
 
@@ -654,24 +669,23 @@ def _is_wakfu_or_krosmolens_foreground() -> bool:
 def _passes_min_rarity(rars: tuple[int, ...], min_rarity: str) -> bool:
     """Filter drops against configured minimum rarity ('all' | 'rare' | 'mythic').
 
-    The log never records the exact rarity of a drop, so `rars` is the full range
-    of rarities the item CAN roll as. Filters therefore test the BEST possible
-    rarity (max) — an item that can drop as Mythic passes the 'mythic' filter.
+    The log never records the rolled rarity of multi-rarity gear, so filters only pass
+    items GUARANTEED to be at least Rare (min >= 2) or Mythic (min >= 3).
     """
     if min_rarity == "rare":
-        return bool(rars) and max(rars) >= 2
+        return bool(rars) and min(rars) >= 2
     if min_rarity == "mythic":
-        return bool(rars) and max(rars) >= 3
+        return bool(rars) and min(rars) >= 3
     return True
 
 
 def _is_vip_rarity(rars: tuple[int, ...]) -> bool:
-    """Return True when the item CAN drop as Mythic (3) or better (up to Epic 7).
+    """Return True ONLY when the item is 100% unambiguously Mythic (3) or higher.
 
-    Exact drop rarity is not present in wakfu.log, so any item whose possible
-    range reaches Mythic+ counts as VIP-worthy (badge + optional chime).
+    Multi-rarity gear (e.g. Normal..Legendary under the same name) never triggers
+    false VIP chimes or golden hype.
     """
-    return bool(rars) and max(rars) >= 3
+    return len(rars) == 1 and rars[0] >= 3
 
 
 def _chat_channel_style(channel: str, reason: str) -> tuple[str, str, str]:
@@ -725,7 +739,12 @@ class _CountdownCardBase(QWidget):
         self._is_pinned = is_pinned
         self._flip_x = False
         self._progress = 1.0
+        self._glint_t = 1.0
         self.setFixedWidth(self.CARD_WIDTH)
+
+    def set_glint_t(self, t: float) -> None:
+        self._glint_t = max(0.0, min(1.0, float(t)))
+        self.update()
 
     def set_flip_x(self, flip: bool) -> None:
         """Mirror the chamfered chrome horizontally (flat side outward on right-edge placements)."""
@@ -747,70 +766,120 @@ class _CountdownCardBase(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing, True)
         w, h = float(self.width()), float(self.height())
-        rect = QRectF(0.5, 0.5, max(1.0, w - 1.0), max(1.0, h - 1.0))
-        cut = 8.0
+        rect = QRectF(1.0, 1.0, max(1.0, w - 2.0), max(1.0, h - 2.0))
+        cut = 11.0
         path = QPainterPath()
         if self._flip_x:
-            path.moveTo(rect.right() - 2.0, rect.top())
+            # Right-edge pill: chamfered top-left & bottom-right (pointing inward left)
+            path.moveTo(rect.right(), rect.top())
             path.lineTo(rect.left() + cut, rect.top())
             path.lineTo(rect.left(), rect.top() + cut)
-            path.lineTo(rect.left(), rect.bottom() - cut)
-            path.lineTo(rect.left() + cut, rect.bottom())
-            path.lineTo(rect.right() - 2.0, rect.bottom())
+            path.lineTo(rect.left(), rect.bottom())
+            path.lineTo(rect.right() - cut, rect.bottom())
+            path.lineTo(rect.right(), rect.bottom() - cut)
         else:
-            path.moveTo(rect.left() + 2.0, rect.top())
+            # Left-edge pill: chamfered top-right & bottom-left (pointing inward right)
+            path.moveTo(rect.left(), rect.top())
             path.lineTo(rect.right() - cut, rect.top())
             path.lineTo(rect.right(), rect.top() + cut)
-            path.lineTo(rect.right(), rect.bottom() - cut)
-            path.lineTo(rect.right() - cut, rect.bottom())
-            path.lineTo(rect.left() + 2.0, rect.bottom())
+            path.lineTo(rect.right(), rect.bottom())
+            path.lineTo(rect.left() + cut, rect.bottom())
+            path.lineTo(rect.left(), rect.bottom() - cut)
         path.closeSubpath()
 
         p.save()
         p.setClipPath(path)
         bg = QLinearGradient(0, 0, w, h)
-        bg.setColorAt(0.0, QColor(24, 29, 38, 248))
-        bg.setColorAt(0.65, QColor(18, 22, 29, 246))
-        bg.setColorAt(1.0, QColor(14, 17, 24, 242))
+        bg.setColorAt(0.0, QColor(30, 36, 48, 250))
+        bg.setColorAt(0.55, QColor(19, 23, 32, 248))
+        bg.setColorAt(1.0, QColor(13, 16, 23, 248))
         p.fillPath(path, bg)
 
-        # Subtle top glass highlight for Wakfu plaque depth
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(255, 246, 218, 22))
-        p.drawRect(QRectF(4.0, 1.0, max(0.0, w - cut - 6.0), 1.5))
-
         acc = QColor(self._accent)
-        c0 = QColor(acc.red(), acc.green(), acc.blue(), 72)
+        # Signature Smash diagonal speed-slash bands
+        p.setPen(Qt.NoPen)
+        for x_frac, width_px, alpha_s, col_s in (
+            (0.42, 34.0, 18, acc),
+            (0.54, 10.0, 26, QColor("#fae492")),
+            (0.80, 42.0, 12, acc),
+        ):
+            sl = QPainterPath()
+            x0 = w * x_frac
+            dx = -h * 0.42 if not self._flip_x else h * 0.42
+            sl.moveTo(x0, 0.0)
+            sl.lineTo(x0 + width_px, 0.0)
+            sl.lineTo(x0 + width_px + dx, h)
+            sl.lineTo(x0 + dx, h)
+            sl.closeSubpath()
+            p.fillPath(sl, QColor(col_s.red(), col_s.green(), col_s.blue(), alpha_s))
+
+        # Directional accent wash from outer anchor edge
+        c0 = QColor(acc.red(), acc.green(), acc.blue(), 86)
         c1 = QColor(acc.red(), acc.green(), acc.blue(), 0)
         if self._flip_x:
-            glow = QLinearGradient(w, 0, w - 96.0, 0)
+            glow = QLinearGradient(w, 0, w - 120.0, 0)
             glow.setColorAt(0.0, c0)
             glow.setColorAt(1.0, c1)
-            p.fillRect(QRectF(w - 96.0, 0, 96.0, h), glow)
+            p.fillRect(QRectF(w - 120.0, 0, 120.0, h), glow)
         else:
-            glow = QLinearGradient(0, 0, 96.0, 0)
+            glow = QLinearGradient(0, 0, 120.0, 0)
             glow.setColorAt(0.0, c0)
             glow.setColorAt(1.0, c1)
-            p.fillRect(QRectF(0, 0, 96.0, h), glow)
+            p.fillRect(QRectF(0, 0, 120.0, h), glow)
 
-        # Outer-edge accent bar (left normally, right when mirrored)
-        p.setBrush(QColor(acc.red(), acc.green(), acc.blue(), 248))
+        # Bold slanted outer-edge Smash slash bar
+        slash = QPainterPath()
         if self._flip_x:
-            p.drawRect(QRectF(w - 4.5, 2.0, 4.0, max(2.0, h - 4.0)))
+            slash.moveTo(rect.right(), rect.top())
+            slash.lineTo(rect.right() - 10.0, rect.top())
+            slash.lineTo(rect.right() - 4.0, rect.bottom())
+            slash.lineTo(rect.right(), rect.bottom())
         else:
-            p.drawRect(QRectF(0.5, 2.0, 4.0, max(2.0, h - 4.0)))
+            slash.moveTo(rect.left(), rect.top())
+            slash.lineTo(rect.left() + 10.0, rect.top())
+            slash.lineTo(rect.left() + 4.0, rect.bottom())
+            slash.lineTo(rect.left(), rect.bottom())
+        slash.closeSubpath()
+        sg = QLinearGradient(0, 0, 0, h)
+        sg.setColorAt(0.0, QColor("#fff0b4"))
+        sg.setColorAt(0.45, acc)
+        sg.setColorAt(1.0, acc.darker(120))
+        p.fillPath(slash, sg)
 
-        # Bottom 3px live countdown progress bar
+        # Crisp top specular edge
+        p.setBrush(QColor(255, 248, 224, 34))
+        p.drawRect(QRectF(8.0, 1.0, max(0.0, w - 20.0), 1.5))
+
+        # Animated diagonal entrance glint sweep (matches FloatingDeltaOverlayWindow)
+        if 0.0 <= self._glint_t < 1.0:
+            sx = rect.left() - 36.0 + (rect.width() + 72.0) * self._glint_t
+            gl = QLinearGradient(sx - 28.0, rect.top(), sx + 28.0, rect.bottom())
+            gl.setColorAt(0.0, QColor(255, 255, 255, 0))
+            gl.setColorAt(0.5, QColor(255, 250, 226, 86))
+            gl.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.fillRect(rect, gl)
+
+        # Bottom 3.5px live countdown bar with glowing tip
         if not self._is_pinned and self._expires > self._created_at:
-            bar_w = max(0.0, (w - 12.0) * self._progress)
-            p.setBrush(QColor(acc.red(), acc.green(), acc.blue(), 48))
-            p.drawRoundedRect(QRectF(6.0, h - 4.5, max(0.0, w - 12.0), 2.8), 1.4, 1.4)
-            p.setBrush(QColor(acc.red(), acc.green(), acc.blue(), 235))
-            p.drawRoundedRect(QRectF(6.0, h - 4.5, bar_w, 2.8), 1.4, 1.4)
+            track_w = max(0.0, w - 20.0)
+            bar_w = max(0.0, track_w * self._progress)
+            p.setBrush(QColor(acc.red(), acc.green(), acc.blue(), 46))
+            p.drawRoundedRect(QRectF(10.0, h - 5.5, track_w, 3.2), 1.6, 1.6)
+            if bar_w > 1.0:
+                bg_bar = QLinearGradient(10.0, 0, 10.0 + bar_w, 0)
+                bg_bar.setColorAt(0.0, acc)
+                bg_bar.setColorAt(1.0, QColor("#fff0b4"))
+                p.setBrush(bg_bar)
+                p.drawRoundedRect(QRectF(10.0, h - 5.5, bar_w, 3.2), 1.6, 1.6)
         p.restore()
 
+        # Metallic dual-tone Smash border
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(222, 198, 134, 165), 1.0))
+        trim = QLinearGradient(rect.left(), rect.top(), rect.right(), rect.bottom())
+        trim.setColorAt(0.0, QColor(246, 220, 126, 225))
+        trim.setColorAt(0.5, QColor(acc.red(), acc.green(), acc.blue(), 200))
+        trim.setColorAt(1.0, QColor(246, 220, 126, 155))
+        p.setPen(QPen(trim, 1.4))
         p.drawPath(path)
 
 
@@ -1039,7 +1108,7 @@ class _WakfuLootBundleCard(_CountdownCardBase):
 
 
 class _WakfuRankingPillCard(_CountdownCardBase):
-    """Live temporary combat ranking card (top damage + best crit/hit/heal/armor, allies & monsters)."""
+    """Redesigned, animated, pure-QPainter live combat ranking card with in-place 60 FPS bar glides."""
 
     def __init__(
         self,
@@ -1049,119 +1118,338 @@ class _WakfuRankingPillCard(_CountdownCardBase):
         is_pinned: bool = False,
     ) -> None:
         super().__init__("#f0c869", created_at, expires, is_pinned=is_pinned)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 8, 12, 9 if is_pinned else 12)
-        lay.setSpacing(5)
+        self._ranking: dict[str, Any] = {}
+        self._bar_vals: dict[str, float] = {}
+        self._target_bars: dict[str, float] = {}
+        self._top_leader: str = ""
+        self._flash_t: float = 0.0
+        self._intro_t: float = 0.0
+        self._last_tick: float | None = None
+        self._trophy_pm = load_game_qpixmap("trophy", 15, "#f8df84")
+        self._rec_icons: dict[str, QPixmap | None] = {
+            "crit": load_game_qpixmap("crit", 12, "#ffd85c"),
+            "damage": load_game_qpixmap("damage", 12, "#ffae52"),
+            "heal": load_game_qpixmap("heal", 12, "#6be09a"),
+            "armor": load_game_qpixmap("armor", 12, "#6ce0f2"),
+        }
 
-        # Header: Trophy + "RANKING DEL COMBATE" + Turn badge
-        hdr = QHBoxLayout()
-        hdr.setSpacing(6)
-        ico_l = QLabel()
-        ico_l.setFixedSize(16, 16)
-        ico_l.setStyleSheet("background: transparent; border: none;")
-        pm = load_game_qpixmap("trophy", 16, "#f4d67c")
-        if pm is not None and not pm.isNull():
-            ico_l.setPixmap(pm)
-        hdr.addWidget(ico_l)
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setTimerType(Qt.PreciseTimer)
+        self._anim_timer.setInterval(16)
+        self._anim_timer.timeout.connect(self._tick_anim)
 
-        title_l = QLabel(tr("pills_ranking_title"))
-        title_l.setStyleSheet(
-            "color: #f6e29c; font-size: 10px; font-weight: bold; "
-            "letter-spacing: 0.4px; background: transparent; border: none;"
-        )
-        hdr.addWidget(title_l, 1)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.update_ranking(ranking, created_at=created_at, expires=expires, is_pinned=is_pinned, initial=True)
 
-        turn_badge = QLabel(
-            f"T{max(1, int(ranking.get('round_turn') or ranking.get('turns', 1)))}"
-        )
-        turn_badge.setStyleSheet(
-            "background: rgba(240, 200, 105, 36); color: #f6e29c; "
-            "border: 1px solid rgba(240, 200, 105, 130); border-radius: 3px; "
-            "padding: 1px 6px; font-size: 9px; font-weight: bold;"
-        )
-        hdr.addWidget(turn_badge)
-        lay.addLayout(hdr)
+    def sizeHint(self) -> QSize:
+        return QSize(self.CARD_WIDTH, self._compute_height())
 
-        def _actor_html(name: str, is_enemy: bool) -> str:
-            disp = monster_display_name(name) if is_enemy else name
-            esc = html.escape(disp[:22])
-            if is_enemy:
-                return f'<b style="color:#f28888;">☠ {esc}</b>'
-            return f'<b style="color:#6ee4d2;">{esc}</b>'
-
-        # Top Damage leaderboard (up to 3 combatants, allies + monsters)
-        top_dmg = list(ranking.get("top_damage") or ())[:3]
+    def _compute_height(self) -> int:
+        top_dmg = list(self._ranking.get("top_damage") or ())[:3]
+        recs = self._collect_records()
+        h = 34  # header row
         if top_dmg:
-            dmg_box = QFrame()
-            dmg_box.setStyleSheet(
-                "QFrame { background: rgba(25, 30, 40, 205); border: 1px solid #394252; border-radius: 4px; }"
-            )
-            dl = QVBoxLayout(dmg_box)
-            dl.setContentsMargins(7, 4, 7, 4)
-            dl.setSpacing(2)
-            for idx, (who, tot, is_en) in enumerate(top_dmg, start=1):
-                r_l = QHBoxLayout()
-                r_l.setSpacing(6)
-                rank_col = "#ffd85c" if idx == 1 else ("#cbd5e1" if idx == 2 else "#d49c6a")
-                lbl = QLabel(f'<b style="color:{rank_col};">#{idx}</b> {_actor_html(who, bool(is_en))}')
-                lbl.setTextFormat(Qt.RichText)
-                lbl.setStyleSheet("font-size: 10px; background: transparent; border: none;")
-                val = QLabel(f"{int(tot):,}".replace(",", "."))
-                val.setStyleSheet(
-                    "color: #fbf4e4; font-size: 10px; font-weight: bold; background: transparent; border: none;"
-                )
-                r_l.addWidget(lbl, 1)
-                r_l.addWidget(val)
-                dl.addLayout(r_l)
-            lay.addWidget(dmg_box)
+            h += len(top_dmg) * 26 + 10
+        if recs:
+            rec_rows = (len(recs) + 1) // 2
+            h += rec_rows * 26 + 8
+        h += 8 if self._is_pinned else 12
+        return max(58, h)
 
-        # Single-hit & support records
-        rec_rows: list[tuple[str, str, str, str]] = []
-        bc = ranking.get("best_crit") or (0, "", "", False)
+    def _collect_records(self) -> list[tuple[str, str, str, str, str]]:
+        out: list[tuple[str, str, str, str, str]] = []
+        bc = self._ranking.get("best_crit") or (0, "", "", False)
         if bc[0] > 0:
-            sp = f" ({html.escape(spell_display_name(str(bc[2]))[:18])})" if bc[2] else ""
-            rec_rows.append(
-                ("crit", tr("pills_rank_crit"), f"{_actor_html(str(bc[1]), bool(bc[3]))}{sp}", f"{int(bc[0]):,}".replace(",", "."))
-            )
-        bh = ranking.get("best_hit") or (0, "", "", False)
+            who = monster_display_name(str(bc[1])) if bc[3] else str(bc[1])
+            out.append(("crit", tr("pills_rank_crit"), who, fmt_compact(int(bc[0])), "#ffd85c"))
+        bh = self._ranking.get("best_hit") or (0, "", "", False)
         if bh[0] > 0:
-            sp = f" ({html.escape(spell_display_name(str(bh[2]))[:18])})" if bh[2] else ""
-            rec_rows.append(
-                ("damage", tr("pills_rank_hit"), f"{_actor_html(str(bh[1]), bool(bh[3]))}{sp}", f"{int(bh[0]):,}".replace(",", "."))
-            )
-        bhl = ranking.get("best_heal") or (0, "", False)
+            who = monster_display_name(str(bh[1])) if bh[3] else str(bh[1])
+            out.append(("damage", tr("pills_rank_hit"), who, fmt_compact(int(bh[0])), "#ffae52"))
+        bhl = self._ranking.get("best_heal") or (0, "", False)
         if bhl[0] > 0:
-            rec_rows.append(
-                ("heal", tr("pills_rank_heal"), _actor_html(str(bhl[1]), bool(bhl[2])), f"+{int(bhl[0]):,}".replace(",", "."))
-            )
-        ba = ranking.get("best_armor") or (0, "", False)
+            who = monster_display_name(str(bhl[1])) if bhl[2] else str(bhl[1])
+            out.append(("heal", tr("pills_rank_heal"), who, f"+{fmt_compact(int(bhl[0]))}", "#6be09a"))
+        ba = self._ranking.get("best_armor") or (0, "", False)
         if ba[0] > 0:
-            rec_rows.append(
-                ("armor", tr("pills_rank_armor"), _actor_html(str(ba[1]), bool(ba[2])), f"+{int(ba[0]):,}".replace(",", "."))
+            who = monster_display_name(str(ba[1])) if ba[2] else str(ba[1])
+            out.append(("armor", tr("pills_rank_armor"), who, f"+{fmt_compact(int(ba[0]))}", "#6ce0f2"))
+        return out
+
+    def update_ranking(
+        self,
+        ranking: dict[str, Any],
+        created_at: float = 0.0,
+        expires: float = 0.0,
+        is_pinned: bool = False,
+        initial: bool = False,
+    ) -> bool:
+        """Update ranking data in-place with smooth bar transitions; returns True if card height changed."""
+        prev_h = self.height() if not initial else -1
+        old_leader = self._top_leader
+        old_recs = (
+            self._ranking.get("best_crit"),
+            self._ranking.get("best_hit"),
+            self._ranking.get("best_heal"),
+            self._ranking.get("best_armor"),
+        )
+        self._ranking = dict(ranking or {})
+        self._created_at = float(created_at)
+        self._expires = float(expires)
+        self._is_pinned = bool(is_pinned)
+
+        top_dmg = list(self._ranking.get("top_damage") or ())[:3]
+        max_dmg = max((int(t[1]) for t in top_dmg), default=1) or 1
+        new_targets: dict[str, float] = {}
+        for nm, tot, _en in top_dmg:
+            frac = max(0.06, min(1.0, float(tot) / float(max_dmg)))
+            new_targets[str(nm)] = frac
+            if str(nm) not in self._bar_vals:
+                self._bar_vals[str(nm)] = 0.12 if initial else 0.05
+        self._target_bars = new_targets
+
+        new_leader = str(top_dmg[0][0]) if top_dmg else ""
+        new_recs = (
+            self._ranking.get("best_crit"),
+            self._ranking.get("best_hit"),
+            self._ranking.get("best_heal"),
+            self._ranking.get("best_armor"),
+        )
+        if initial:
+            self._intro_t = 0.0
+            self._flash_t = 0.75
+        elif new_leader != old_leader or new_recs != old_recs:
+            self._flash_t = 1.0
+        self._top_leader = new_leader
+
+        new_h = self._compute_height()
+        if new_h != self.minimumHeight() or new_h != self.maximumHeight():
+            self.setFixedHeight(new_h)
+
+        self._last_tick = None
+        if not self._anim_timer.isActive():
+            self._anim_timer.start()
+        self.update()
+        return new_h != prev_h
+
+    def _tick_anim(self) -> None:
+        now = time.monotonic()
+        if self._last_tick is None:
+            self._last_tick = now
+            self.update()
+            return
+        dt = min(0.035, max(0.0, now - self._last_tick))
+        self._last_tick = now
+
+        still_moving = False
+        if self._intro_t < 1.0:
+            self._intro_t = min(1.0, self._intro_t + dt / 0.24)
+            still_moving = True
+        if self._flash_t > 0.0:
+            self._flash_t = max(0.0, self._flash_t - dt / 0.68)
+            still_moving = True
+
+        # Smooth exponential glide toward target bar widths
+        step = min(1.0, dt * 11.5)
+        for nm, tgt in self._target_bars.items():
+            cur = self._bar_vals.get(nm, 0.0)
+            diff = tgt - cur
+            if abs(diff) > 0.004:
+                self._bar_vals[nm] = cur + diff * step
+                still_moving = True
+            else:
+                self._bar_vals[nm] = tgt
+
+        if not still_moving:
+            self._anim_timer.stop()
+            self._last_tick = None
+        self.update()
+
+    def closeEvent(self, event) -> None:
+        self._anim_timer.stop()
+        super().closeEvent(event)
+
+    def paintEvent(self, event) -> None:
+        super().paintEvent(event)
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+
+        # Gentle entrance fade-in (kept >=0.85 on frame 0 for crisp initial grab/display)
+        e_in = 1.0 - (1.0 - self._intro_t) ** 3
+        p.setOpacity(0.85 + 0.15 * e_in)
+
+        w = float(self.width())
+        pad_l = 12.0 if not self._flip_x else 10.0
+        pad_r = 12.0 if not self._flip_x else 14.0
+        inner_w = w - pad_l - pad_r
+
+        # 1. Header: Crown/Trophy icon + Title + Turn pill badge
+        y = 8.0
+        x_t = pad_l
+        if self._trophy_pm is not None and not self._trophy_pm.isNull():
+            p.drawPixmap(int(x_t), int(y + 1), self._trophy_pm)
+            x_t += 20.0
+
+        f_hdr = QFont("Segoe UI", 9, QFont.Bold)
+        p.setFont(f_hdr)
+        p.setPen(QColor("#f7e39c"))
+        p.drawText(QRectF(x_t, y, inner_w - 64.0, 18.0), Qt.AlignLeft | Qt.AlignVCenter, tr("pills_ranking_title").upper())
+
+        trn = max(1, int(self._ranking.get("round_turn") or self._ranking.get("turns", 1)))
+        t_txt = f"T{trn}"
+        f_b = QFont("Segoe UI", 8, QFont.Bold)
+        p.setFont(f_b)
+        bw = max(30.0, float(p.fontMetrics().horizontalAdvance(t_txt)) + 12.0)
+        b_rect = QRectF(w - pad_r - bw, y + 1.0, bw, 17.0)
+        p.setBrush(QColor(240, 200, 105, 42))
+        p.setPen(QPen(QColor(240, 200, 105, 165), 1.0))
+        p.drawRoundedRect(b_rect, 8.5, 8.5)
+        p.setPen(QColor("#fbe7a4"))
+        p.drawText(b_rect, Qt.AlignCenter, t_txt)
+
+        # Subtle gold header divider
+        y += 23.0
+        div_g = QLinearGradient(pad_l, y, pad_l + inner_w, y)
+        div_g.setColorAt(0.0, QColor(232, 209, 137, 110))
+        div_g.setColorAt(0.7, QColor(232, 209, 137, 35))
+        div_g.setColorAt(1.0, QColor(232, 209, 137, 0))
+        p.setPen(QPen(div_g, 1.0))
+        p.drawLine(QPointF(pad_l, y), QPointF(pad_l + inner_w, y))
+        y += 6.0
+
+        # 2. Top-3 Podium rows with animated proportional damage bars
+        top_dmg = list(self._ranking.get("top_damage") or ())[:3]
+        total_top = sum(int(t[1]) for t in top_dmg) or 1
+        medal_cols = (("#ffd95e", "#594414"), ("#d7e0ea", "#333d4a"), ("#df9d65", "#4c311b"))
+
+        f_name = QFont("Segoe UI", 9, QFont.Bold)
+        f_val = QFont("Segoe UI", 9, QFont.Bold)
+        f_med = QFont("Segoe UI", 7, QFont.Bold)
+
+        for idx, (who, tot, is_en) in enumerate(top_dmg):
+            nm_key = str(who)
+            disp = monster_display_name(nm_key) if is_en else nm_key
+            row_r = QRectF(pad_l, y, inner_w, 23.0)
+
+            # Recessed row backdrop
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(24, 30, 40, 205 if idx == 0 else 160))
+            p.drawRoundedRect(row_r, 5.0, 5.0)
+
+            # Animated proportional bar inside row
+            bar_frac = max(0.05, min(1.0, float(self._bar_vals.get(nm_key, self._target_bars.get(nm_key, 0.5)))))
+            bar_w = max(8.0, (row_r.width() - 2.0) * bar_frac)
+            bar_r = QRectF(row_r.left() + 1.0, row_r.bottom() - 4.5, bar_w, 3.5)
+            bg_bar = QLinearGradient(bar_r.left(), bar_r.top(), bar_r.right(), bar_r.top())
+            if is_en:
+                bg_bar.setColorAt(0.0, QColor("#b8434a"))
+                bg_bar.setColorAt(1.0, QColor("#f28b74"))
+            elif idx == 0:
+                bg_bar.setColorAt(0.0, QColor("#2fa89c"))
+                bg_bar.setColorAt(0.65, QColor("#7be684"))
+                bg_bar.setColorAt(1.0, QColor("#f7dc7e"))
+            elif idx == 1:
+                bg_bar.setColorAt(0.0, QColor("#2a7594"))
+                bg_bar.setColorAt(1.0, QColor("#7cc9e8"))
+            else:
+                bg_bar.setColorAt(0.0, QColor("#5c4a38"))
+                bg_bar.setColorAt(1.0, QColor("#d9a16c"))
+            p.setBrush(bg_bar)
+            p.drawRoundedRect(bar_r, 1.7, 1.7)
+
+            # Golden shimmer sweep across #1 on lead change / record hit
+            if idx == 0 and self._flash_t > 0.01:
+                s_u = 1.0 - self._flash_t
+                sx = row_r.left() - 35.0 + (row_r.width() + 70.0) * s_u
+                sh = QLinearGradient(sx - 28.0, row_r.top(), sx + 28.0, row_r.bottom())
+                a_mid = int(round(95 * self._flash_t))
+                sh.setColorAt(0.0, QColor(255, 240, 170, 0))
+                sh.setColorAt(0.5, QColor(255, 240, 170, a_mid))
+                sh.setColorAt(1.0, QColor(255, 240, 170, 0))
+                p.save()
+                clip = QPainterPath()
+                clip.addRoundedRect(row_r, 5.0, 5.0)
+                p.setClipPath(clip)
+                p.setBrush(sh)
+                p.drawRect(row_r)
+                p.restore()
+
+            # Circular medal badge (#1 / #2 / #3)
+            m_fg, m_bg = medal_cols[min(idx, 2)]
+            med_c = QPointF(row_r.left() + 11.0, row_r.top() + 9.5)
+            p.setBrush(QColor(m_bg))
+            p.setPen(QPen(QColor(m_fg), 1.2))
+            p.drawEllipse(med_c, 7.2, 7.2)
+            p.setFont(f_med)
+            p.setPen(QColor(m_fg))
+            p.drawText(QRectF(med_c.x() - 7.0, med_c.y() - 7.0, 14.0, 14.0), Qt.AlignCenter, str(idx + 1))
+
+            # Value + share % (right)
+            val_txt = fmt_int(int(tot))
+            pct_i = int(round((int(tot) * 100.0) / total_top))
+            val_full = f"{val_txt}  ({pct_i}%)" if len(top_dmg) > 1 else val_txt
+            p.setFont(f_val)
+            vw = float(p.fontMetrics().horizontalAdvance(val_full)) + 4.0
+            p.setPen(QColor("#fff4d4" if idx == 0 else "#e6dfd0"))
+            p.drawText(
+                QRectF(row_r.right() - vw - 6.0, row_r.top() + 1.0, vw, 17.0),
+                Qt.AlignRight | Qt.AlignVCenter,
+                val_full,
             )
 
-        color_map = {"crit": "#ffd85c", "damage": "#ffae52", "heal": "#6be09a", "armor": "#7cc6f5"}
-        for ico_k, tag_txt, who_html, val_txt in rec_rows:
-            row = QHBoxLayout()
-            row.setSpacing(5)
-            ic = QLabel()
-            ic.setFixedSize(13, 13)
-            ic.setStyleSheet("background: transparent; border: none;")
-            ipm = load_game_qpixmap(ico_k, 13, color_map.get(ico_k, "#f0e6d2"))
-            if ipm is not None and not ipm.isNull():
-                ic.setPixmap(ipm)
-            row.addWidget(ic)
-            tl = QLabel(f'<b style="color:{color_map.get(ico_k, "#e8d189")};">{html.escape(tag_txt)}</b> · {who_html}')
-            tl.setTextFormat(Qt.RichText)
-            tl.setStyleSheet("color: #cfd6e0; font-size: 10px; background: transparent; border: none;")
-            vl = QLabel(val_txt)
-            vl.setStyleSheet(
-                f"color: {color_map.get(ico_k, '#fbf4e4')}; font-size: 10px; font-weight: bold; "
-                "background: transparent; border: none;"
+            # Name (left, elided cleanly so it never collides with damage number)
+            p.setFont(f_name)
+            prefix = "☠ " if is_en else ""
+            avail_nm = max(40.0, row_r.width() - 26.0 - vw - 12.0)
+            elided = p.fontMetrics().elidedText(f"{prefix}{disp}", Qt.ElideRight, int(avail_nm))
+            p.setPen(QColor("#f48c8c" if is_en else ("#84f2dc" if idx == 0 else "#6ed8d0")))
+            p.drawText(
+                QRectF(row_r.left() + 23.0, row_r.top() + 1.0, avail_nm, 17.0),
+                Qt.AlignLeft | Qt.AlignVCenter,
+                elided,
             )
-            row.addWidget(tl, 1)
-            row.addWidget(vl)
-            lay.addLayout(row)
+            y += 26.0
+
+        # 3. Compact 2-column Record Chips (Best Crit / Best Hit / Best Heal / Best Armor)
+        recs = self._collect_records()
+        if recs:
+            y += 4.0
+            gap = 5.0
+            chip_w = (inner_w - gap) * 0.5
+            f_rt = QFont("Segoe UI", 7, QFont.Bold)
+            f_rv = QFont("Segoe UI", 8, QFont.Bold)
+            for idx, (ico_k, tag_txt, who_txt, val_txt, col_hex) in enumerate(recs):
+                col_i = idx % 2
+                row_i = idx // 2
+                cx = pad_l + col_i * (chip_w + gap)
+                cy = y + row_i * 26.0
+                # If odd number of chips and last item, span full width cleanly
+                cw = inner_w if (idx == len(recs) - 1 and len(recs) % 2 == 1) else chip_w
+                cr = QRectF(cx, cy, cw, 22.0)
+                c_acc = QColor(col_hex)
+                p.setBrush(QColor(22, 27, 36, 210))
+                p.setPen(QPen(QColor(c_acc.red(), c_acc.green(), c_acc.blue(), 110), 1.0))
+                p.drawRoundedRect(cr, 5.0, 5.0)
+
+                ix = cr.left() + 5.0
+                ipm = self._rec_icons.get(ico_k)
+                if ipm is not None and not ipm.isNull():
+                    p.drawPixmap(int(ix), int(cr.top() + 5.0), ipm)
+                    ix += 15.0
+
+                p.setFont(f_rv)
+                vw = float(p.fontMetrics().horizontalAdvance(val_txt)) + 4.0
+                p.setPen(c_acc)
+                p.drawText(QRectF(cr.right() - vw - 5.0, cr.top(), vw, cr.height()), Qt.AlignRight | Qt.AlignVCenter, val_txt)
+
+                p.setFont(f_rt)
+                avail_w = max(24.0, cr.right() - vw - 9.0 - ix)
+                lbl = p.fontMetrics().elidedText(f"{tag_txt}: {who_txt}", Qt.ElideRight, int(avail_w))
+                p.setPen(QColor("#d8dfe8"))
+                p.drawText(QRectF(ix, cr.top(), avail_w, cr.height()), Qt.AlignLeft | Qt.AlignVCenter, lbl)
+
+        p.end()
 
 
 class PillHudWindow(QWidget):
@@ -1201,10 +1489,92 @@ class PillHudWindow(QWidget):
         self._force_visible_until: float = 0.0
         self._last_position: str = "left"
         self._cards: list[_CountdownCardBase] = []
+        self._target_geom: QRect = QRect()
+        self._sliding_out: bool = False
+
+        self._slide_anim = QVariantAnimation(self)
+        self._slide_anim.valueChanged.connect(self._on_slide_step)
+        self._slide_anim.finished.connect(self._on_slide_finished)
+
+        self._glint_anim = QVariantAnimation(self)
+        self._glint_anim.setDuration(360)
+        self._glint_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._glint_anim.valueChanged.connect(self._on_glint_step)
 
         self._progress_timer = QTimer(self)
         self._progress_timer.setInterval(120)
         self._progress_timer.timeout.connect(self._tick_progress_bars)
+
+    def _slide_dx_px(self) -> int:
+        w = max(160, self._target_geom.width() or _CountdownCardBase.CARD_WIDTH)
+        dist = int(w * 0.65)
+        return dist if self._last_position in ("bottom_right", "top_right") else -dist
+
+    def _on_slide_step(self, val: Any) -> None:
+        if self._target_geom.isEmpty():
+            return
+        u = max(0.0, min(1.0, float(val)))
+        dx = int(round(self._slide_dx_px() * (1.0 - u)))
+        self.move(self._target_geom.x() + dx, self._target_geom.y())
+        self.setWindowOpacity(max(0.0, min(0.96, 0.14 + 0.82 * u if not self._sliding_out else 0.96 * u)))
+
+    def _on_slide_finished(self) -> None:
+        if self._sliding_out:
+            self._sliding_out = False
+            self.hide()
+            return
+        if not self._target_geom.isEmpty():
+            self.move(self._target_geom.topLeft())
+        self.setWindowOpacity(0.96)
+
+    def _on_glint_step(self, val: Any) -> None:
+        t = float(val)
+        for card in self._cards:
+            card.set_glint_t(t)
+
+    def _start_slide_in(self, full_entry: bool = True) -> None:
+        self._sliding_out = False
+        self._slide_anim.stop()
+        if not _animations_enabled() or self._target_geom.isEmpty():
+            if not self._target_geom.isEmpty():
+                self.setGeometry(self._target_geom)
+            self.setWindowOpacity(0.96)
+            if not self.isVisible():
+                self.show()
+            self.raise_()
+            return
+        start_u = 0.0 if full_entry else 0.68
+        self._slide_anim.setDuration(220 if full_entry else 170)
+        self._slide_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._slide_anim.setStartValue(start_u)
+        self._slide_anim.setEndValue(1.0)
+        self._on_slide_step(start_u)
+        if not self.isVisible():
+            self.show()
+        self.raise_()
+        self._slide_anim.start()
+        self._glint_anim.stop()
+        self._glint_anim.setStartValue(0.0)
+        self._glint_anim.setEndValue(1.0)
+        self._glint_anim.start()
+
+    def _start_slide_out(self) -> None:
+        if not self.isVisible():
+            return
+        if not _animations_enabled() or self._target_geom.isEmpty():
+            self._sliding_out = False
+            self._slide_anim.stop()
+            self.hide()
+            return
+        if self._sliding_out:
+            return
+        self._sliding_out = True
+        self._slide_anim.stop()
+        self._slide_anim.setDuration(220)
+        self._slide_anim.setEasingCurve(QEasingCurve.InCubic)
+        self._slide_anim.setStartValue(1.0)
+        self._slide_anim.setEndValue(0.0)
+        self._slide_anim.start()
 
     @staticmethod
     def _empty_pending_loot() -> dict[str, Any]:
@@ -1223,6 +1593,9 @@ class PillHudWindow(QWidget):
         super().hideEvent(event)
 
     def reset_tracking(self) -> None:
+        self._slide_anim.stop()
+        self._glint_anim.stop()
+        self._sliding_out = False
         self._last_snap.clear()
         self._reactive_items.clear()
         self._queued_items.clear()
@@ -1278,7 +1651,13 @@ class PillHudWindow(QWidget):
         x = max(avail.left() + 8, min(x, avail.right() - w - 8))
         y = max(avail.top() + 12, min(y, avail.bottom() - h - 12))
         geom = QRect(x, y, w, h)
-        self.setGeometry(geom)
+        self._target_geom = geom
+        if self._slide_anim.state() != QVariantAnimation.Running:
+            if self.geometry() != geom:
+                self.setGeometry(geom)
+        else:
+            if self.size() != geom.size():
+                self.resize(geom.size())
         return geom
 
     def trigger_sample(
@@ -1338,15 +1717,7 @@ class PillHudWindow(QWidget):
                         "pixmap": load_item_qpixmap("Capacterro", size=18),
                     },
                 ],
-                "xp_block": {
-                    "xp_gain": 12_256_000,
-                    "xph": 148_000_000.0,
-                    "xp_to_next": 110_000_000,
-                    "avg_xp_fight": 13_750_000,
-                    "fights_left": 8,
-                    "mins_left": 6,
-                    "progress_pct": 54,
-                },
+                "xp_block": None,
                 "footer_parts": [
                     "+420 K",
                     "Split 01:12 (-0:08 PB)",
@@ -1437,9 +1808,10 @@ class PillHudWindow(QWidget):
         )[:5]
         if not ordered:
             if self.isVisible():
-                self.hide()
+                self._start_slide_out()
             self._rendered_sig = ()
-            self._cards = []
+            if not self._sliding_out:
+                self._cards = []
             return
 
         sig_parts: list[Any] = []
@@ -1490,53 +1862,100 @@ class PillHudWindow(QWidget):
                     )
                 )
         sig = (screen_index, pos, tuple(sig_parts))
-        if sig != self._rendered_sig:
+        sig_changed = sig != self._rendered_sig
+        can_inplace = False
+        if sig_changed:
+            # Fast in-place path: if card layout/non-ranking cards are unchanged, animate ranking card in-place!
+            can_inplace = (
+                bool(self._rendered_sig)
+                and len(self._rendered_sig) == 3
+                and self._rendered_sig[0] == screen_index
+                and self._rendered_sig[1] == pos
+                and len(self._rendered_sig[2]) == len(sig_parts)
+                and len(self._cards) == len(ordered)
+                and all(
+                    (
+                        ordered[i].get("kind") == "ranking"
+                        and isinstance(self._cards[i], _WakfuRankingPillCard)
+                    )
+                    or (self._rendered_sig[2][i] == sig_parts[i])
+                    for i in range(len(ordered))
+                )
+            )
             self._rendered_sig = sig
-            _clear_layout(self._lay)
-            self._cards = []
-            for it in ordered:
-                if it.get("kind") == "ranking":
-                    card: _CountdownCardBase = _WakfuRankingPillCard(
-                        it.get("ranking") or {},
-                        created_at=float(it.get("created_at", 0.0)),
-                        expires=float(it.get("expires", 0.0)),
-                        is_pinned=bool(it.get("is_pinned", False)),
+            if can_inplace:
+                height_changed = False
+                for i, it in enumerate(ordered):
+                    if it.get("kind") == "ranking":
+                        rc = self._cards[i]
+                        assert isinstance(rc, _WakfuRankingPillCard)
+                        if rc.update_ranking(
+                            it.get("ranking") or {},
+                            created_at=float(it.get("created_at", 0.0)),
+                            expires=float(it.get("expires", 0.0)),
+                            is_pinned=bool(it.get("is_pinned", False)),
+                        ):
+                            height_changed = True
+                if height_changed or not self.isVisible() or screen_rects_override is not None:
+                    self.position_on_screen(
+                        screen_index, position=pos, screen_rects_override=screen_rects_override
                     )
-                elif it.get("kind") == "loot_bundle":
-                    card = _WakfuLootBundleCard(
-                        it["accent"],
-                        it["rows"],
-                        it["footer_parts"],
-                        int(it["total_items"]),
-                        created_at=float(it.get("created_at", 0.0)),
-                        expires=float(it.get("expires", 0.0)),
-                        xp_block=it.get("xp_block"),
+            else:
+                self.setUpdatesEnabled(False)
+                try:
+                    _clear_layout(self._lay)
+                    self._cards = []
+                    for it in ordered:
+                        if it.get("kind") == "ranking":
+                            card: _CountdownCardBase = _WakfuRankingPillCard(
+                                it.get("ranking") or {},
+                                created_at=float(it.get("created_at", 0.0)),
+                                expires=float(it.get("expires", 0.0)),
+                                is_pinned=bool(it.get("is_pinned", False)),
+                            )
+                        elif it.get("kind") == "loot_bundle":
+                            card = _WakfuLootBundleCard(
+                                it["accent"],
+                                it["rows"],
+                                it["footer_parts"],
+                                int(it["total_items"]),
+                                created_at=float(it.get("created_at", 0.0)),
+                                expires=float(it.get("expires", 0.0)),
+                                xp_block=it.get("xp_block"),
+                            )
+                        else:
+                            card = _WakfuStatPill(
+                                it.get("icon", "bell"),
+                                it["accent"],
+                                it.get("title", ""),
+                                it.get("subtitle", ""),
+                                it.get("badge", ""),
+                                it.get("badge_color", ""),
+                                body=it.get("body", ""),
+                                pixmap=it.get("pixmap"),
+                                created_at=float(it.get("created_at", 0.0)),
+                                expires=float(it.get("expires", 0.0)),
+                                is_pinned=bool(it.get("is_pinned", False)),
+                            )
+                        card.set_flip_x(pos in ("bottom_right", "top_right"))
+                        self._cards.append(card)
+                        self._lay.addWidget(card)
+                    self.position_on_screen(
+                        screen_index, position=pos, screen_rects_override=screen_rects_override
                     )
-                else:
-                    card = _WakfuStatPill(
-                        it.get("icon", "bell"),
-                        it["accent"],
-                        it.get("title", ""),
-                        it.get("subtitle", ""),
-                        it.get("badge", ""),
-                        it.get("badge_color", ""),
-                        body=it.get("body", ""),
-                        pixmap=it.get("pixmap"),
-                        created_at=float(it.get("created_at", 0.0)),
-                        expires=float(it.get("expires", 0.0)),
-                        is_pinned=bool(it.get("is_pinned", False)),
-                    )
-                card.set_flip_x(pos in ("bottom_right", "top_right"))
-                self._cards.append(card)
-                self._lay.addWidget(card)
+                finally:
+                    self.setUpdatesEnabled(True)
+                    self.update()
+        elif not self.isVisible() or screen_rects_override is not None:
+            self.position_on_screen(
+                screen_index, position=pos, screen_rects_override=screen_rects_override
+            )
 
-        self.position_on_screen(
-            screen_index, position=pos, screen_rects_override=screen_rects_override
-        )
-        if not self.isVisible():
-            self.setWindowOpacity(0.96)
-            self.show()
-            self.raise_()
+        was_hidden = (not self.isVisible()) or self._sliding_out
+        if was_hidden:
+            self._start_slide_in(full_entry=True)
+        elif sig_changed and not can_inplace:
+            self._start_slide_in(full_entry=False)
         if not self._progress_timer.isActive():
             self._progress_timer.start()
 
@@ -1638,20 +2057,6 @@ class PillHudWindow(QWidget):
             )
         rows.sort(key=lambda r: (-int(r["rank"]), r["name"].lower()))
 
-        xp_gain = int(pending.get("xp_gain", 0))
-        xp_block: dict[str, Any] | None = None
-        if xp_gain > 0:
-            eta = state.level_up_eta(now_wall, recent_xp_hint=xp_gain)
-            xp_block = {
-                "xp_gain": xp_gain,
-                "xph": eta["xph"],
-                "xp_to_next": eta["xp_to_next"],
-                "avg_xp_fight": eta["avg_xp_fight"],
-                "fights_left": eta["fights_left"],
-                "mins_left": eta["mins_left"],
-                "progress_pct": eta["progress_pct"],
-            }
-
         footer: list[str] = []
         k_gain = int(pending.get("kamas_gain", 0))
         if k_gain != 0:
@@ -1660,7 +2065,7 @@ class PillHudWindow(QWidget):
         if pending.get("split_text"):
             footer.append(str(pending["split_text"]))
 
-        if not rows and not footer and xp_block is None:
+        if not rows and not footer:
             return (None, vip_hit)
 
         card_item = {
@@ -1668,7 +2073,7 @@ class PillHudWindow(QWidget):
             "order": 10,
             "accent": best_color,
             "rows": rows,
-            "xp_block": xp_block,
+            "xp_block": None,
             "footer_parts": footer,
             "total_items": total_qty,
             "created_at": now_wall,
@@ -1867,8 +2272,6 @@ class PillHudWindow(QWidget):
                     self._pending_loot["items"][item_name] = (
                         int(self._pending_loot["items"].get(item_name, 0)) + diff_qty
                     )
-            if xp > prev.get("xp", 0):
-                self._pending_loot["xp_gain"] += xp - prev.get("xp", 0)
             if kamas != prev.get("kamas", 0):
                 self._pending_loot["kamas_gain"] += kamas - prev.get("kamas", 0)
             if fights_done > prev.get("fights_done", 0) and state.fight_history:
@@ -1909,20 +2312,13 @@ class PillHudWindow(QWidget):
                     pend_q = int(self._pending_loot["items"].get(item_name, 0))
                     if already + pend_q < int(qty):
                         self._pending_loot["items"][item_name] = int(qty) - already
-                if lf.xp > 0:
-                    already_xp = (
-                        int(self._active_loot_state["xp_gain"]) if still_active_bundle else 0
-                    )
-                    if already_xp + int(self._pending_loot["xp_gain"]) < lf.xp:
-                        self._pending_loot["xp_gain"] = lf.xp - already_xp
 
             has_pending_loot = bool(
                 self._pending_loot["items"]
-                or self._pending_loot["xp_gain"]
                 or self._pending_loot["kamas_gain"]
                 or self._pending_loot["split_text"]
             )
-            # Merge into active bundle (prevents XP/Split 2s later from erasing combat drops!)
+            # Merge into active bundle (prevents Kamas/Split 2s later from erasing combat drops!)
             if has_pending_loot and (not state.in_fight or not hold_in_combat):
                 new_vip = self._pending_has_vip(self._pending_loot)
                 if still_active_bundle:
@@ -1931,7 +2327,6 @@ class PillHudWindow(QWidget):
                     merged = self._empty_pending_loot()
                 for item_name, qty in self._pending_loot["items"].items():
                     merged["items"][item_name] = int(merged["items"].get(item_name, 0)) + int(qty)
-                merged["xp_gain"] = int(merged["xp_gain"]) + int(self._pending_loot["xp_gain"])
                 merged["kamas_gain"] = int(merged["kamas_gain"]) + int(self._pending_loot["kamas_gain"])
                 if self._pending_loot["split_text"]:
                     merged["split_text"] = self._pending_loot["split_text"]
@@ -2086,5 +2481,1754 @@ class PillHudWindow(QWidget):
         )
         for old_k in alert_keys[:-max_alerts]:
             self._reactive_items.pop(old_k, None)
+
+
+_DELTA_LANES: dict[str, tuple[float, str, str, str, str]] = {
+    # kind -> (default_x_frac, main_hex, top_highlight_hex, glow_hex, suffix)
+    "damage_taken": (0.20, "#f25464", "#ffdce0", "#d8263c", " Daño"),
+    "heal": (0.50, "#86f572", "#e4ffdc", "#2cd44c", " PdV"),
+    "armor": (0.80, "#5eece0", "#dcfffb", "#1ebfb5", " Arm."),
+}
+_DELTA_KIND_ORDER: tuple[str, ...] = ("damage_taken", "heal", "armor")
+
+
+def _render_delta_pixmap(text: str, col_hex: str, hi_hex: str) -> QPixmap:
+    """Pre-render crisp shadowed vector text + soft dark shadow cushion once for silky 60 FPS compositing."""
+    font = QFont("Segoe UI", 15, QFont.Bold)
+    font.setStyleStrategy(QFont.PreferAntialias)
+    from PyQt5.QtGui import QFontMetrics
+
+    fm = QFontMetrics(font)
+    tw = float(fm.horizontalAdvance(text))
+    th = float(fm.ascent())
+    w = max(96, int(tw + 64))
+    h = 74
+    pm = QPixmap(w, h)
+    pm.fill(Qt.transparent)
+
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing, True)
+    p.setRenderHint(QPainter.TextAntialiasing, True)
+    cx = w * 0.5
+    cy = h * 0.52
+
+    # 1. Soft feathered elliptical dark shadow cushion underneath
+    sh_rx = max(36.0, tw * 0.66)
+    p.save()
+    p.translate(cx, cy + 7.0)
+    p.scale(1.0, 0.34)
+    sh_grad = QRadialGradient(QPointF(0.0, 0.0), sh_rx)
+    sh_grad.setColorAt(0.0, QColor(4, 6, 10, 178))
+    sh_grad.setColorAt(0.55, QColor(4, 6, 10, 92))
+    sh_grad.setColorAt(1.0, QColor(4, 6, 10, 0))
+    p.setPen(Qt.NoPen)
+    p.setBrush(sh_grad)
+    p.drawEllipse(QPointF(0.0, 0.0), sh_rx, sh_rx)
+    p.restore()
+
+    # 2. Vector text path: drop shadow + crisp dark outline + luminous gradient fill
+    path = QPainterPath()
+    path.addText(cx - tw * 0.5, cy + th * 0.34, font, text)
+
+    p.save()
+    p.translate(0.0, 3.0)
+    p.setPen(QPen(QColor(0, 0, 0, 195), 3.4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(QColor(0, 0, 0, 195))
+    p.drawPath(path)
+    p.restore()
+
+    p.setPen(QPen(QColor(8, 10, 14, 242), 2.8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.setBrush(Qt.NoBrush)
+    p.drawPath(path)
+
+    txt_grad = QLinearGradient(0.0, cy - th * 0.62, 0.0, cy + th * 0.44)
+    c_hi = QColor(hi_hex)
+    c_main = QColor(col_hex)
+    txt_grad.setColorAt(0.0, c_hi)
+    txt_grad.setColorAt(0.55, c_main)
+    txt_grad.setColorAt(1.0, c_main.darker(110))
+    p.setPen(Qt.NoPen)
+    p.setBrush(txt_grad)
+    p.drawPath(path)
+    p.end()
+    return pm
+
+
+_DELTA_STAT_ICONS: dict[str, str] = {
+    "damage_taken": "damage",
+    "heal": "heal",
+    "armor": "armor",
+}
+
+_DELTA_PREVIEW_SAMPLES: dict[str, tuple[str, str]] = {
+    "damage_taken": ("-1.450", "🛡 600 Arm. · ❤ 850 PdV"),
+    "heal": ("+1.250 PdV", ""),
+    "armor": ("+650 Arm.", ""),
+}
+
+_VALID_DELTA_SIDES: tuple[str, ...] = ("right", "left", "top")
+
+
+def _norm_delta_side(side: str | None) -> str:
+    s = str(side or "right").lower()
+    return s if s in _VALID_DELTA_SIDES else "right"
+
+
+def _paint_delta_pill_body(
+    p: QPainter,
+    kind: str,
+    side: str,
+    text: str,
+    subtext: str,
+    stat_pm: QPixmap | None,
+    w: float,
+    h: float,
+    hold_rem: float = 0.85,
+    glint_t: float = 1.0,
+    edit_mode: bool = False,
+) -> None:
+    """Shared Smash Bros. combat pill painter used by live lanes AND real-pill calibration handles."""
+    _, col_hex, hi_hex, glow_hex, _suf = _DELTA_LANES[kind]
+    acc = QColor(col_hex)
+    hi = QColor(hi_hex)
+    is_left = side == "left"
+    is_top = side == "top"
+
+    rect = QRectF(4.0, 4.0, w - 8.0, h - 8.0)
+    cut = 11.0
+    path = QPainterPath()
+    if is_top:
+        # Anchored to top edge: flat top, chamfered bottom-left & bottom-right pointing down
+        path.moveTo(rect.left(), rect.top())
+        path.lineTo(rect.right(), rect.top())
+        path.lineTo(rect.right(), rect.bottom() - cut)
+        path.lineTo(rect.right() - cut, rect.bottom())
+        path.lineTo(rect.left() + cut, rect.bottom())
+        path.lineTo(rect.left(), rect.bottom() - cut)
+    elif is_left:
+        # Anchored to left edge, chamfered pointing right
+        path.moveTo(rect.left(), rect.top())
+        path.lineTo(rect.right() - cut, rect.top())
+        path.lineTo(rect.right(), rect.top() + cut)
+        path.lineTo(rect.right(), rect.bottom())
+        path.lineTo(rect.left() + cut, rect.bottom())
+        path.lineTo(rect.left(), rect.bottom() - cut)
+    else:
+        # Anchored to right edge, chamfered pointing left
+        path.moveTo(rect.right(), rect.top())
+        path.lineTo(rect.left() + cut, rect.top())
+        path.lineTo(rect.left(), rect.top() + cut)
+        path.lineTo(rect.left(), rect.bottom())
+        path.lineTo(rect.right() - cut, rect.bottom())
+        path.lineTo(rect.right(), rect.bottom() - cut)
+    path.closeSubpath()
+
+    # Soft drop shadow
+    p.save()
+    p.translate(0.0, 2.0)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(0, 0, 0, 125))
+    p.drawPath(path)
+    p.restore()
+
+    p.save()
+    p.setClipPath(path)
+
+    # Deep Smash obsidian backdrop
+    bg = QLinearGradient(rect.left(), rect.top(), rect.right(), rect.bottom())
+    bg.setColorAt(0.0, QColor(32, 38, 52, 248))
+    bg.setColorAt(0.6, QColor(19, 23, 33, 250))
+    bg.setColorAt(1.0, QColor(12, 16, 23, 252))
+    p.fillPath(path, bg)
+
+    # Accent directional glow from anchor edge
+    if is_top:
+        wash = QLinearGradient(0.0, rect.top(), 0.0, rect.top() + 36.0)
+    else:
+        g_x0 = rect.left() if is_left else rect.right()
+        g_x1 = rect.left() + 115.0 if is_left else rect.right() - 115.0
+        wash = QLinearGradient(g_x0, 0.0, g_x1, 0.0)
+    wash.setColorAt(0.0, QColor(acc.red(), acc.green(), acc.blue(), 108))
+    wash.setColorAt(1.0, QColor(acc.red(), acc.green(), acc.blue(), 0))
+    p.fillPath(path, wash)
+
+    # Diagonal Smash speed-slash accent stripe
+    p.setPen(Qt.NoPen)
+    sl = QPainterPath()
+    x0 = rect.left() + rect.width() * 0.58
+    sl.moveTo(x0, rect.top())
+    sl.lineTo(x0 + 22.0, rect.top())
+    sl.lineTo(x0 + 22.0 - 16.0, rect.bottom())
+    sl.lineTo(x0 - 16.0, rect.bottom())
+    sl.closeSubpath()
+    p.fillPath(sl, QColor(acc.red(), acc.green(), acc.blue(), 34))
+
+    # Bold outer-edge Smash accent bar
+    edge_sl = QPainterPath()
+    if is_top:
+        edge_sl.moveTo(rect.left(), rect.top())
+        edge_sl.lineTo(rect.right(), rect.top())
+        edge_sl.lineTo(rect.right() - 6.0, rect.top() + 5.5)
+        edge_sl.lineTo(rect.left() + 6.0, rect.top() + 5.5)
+        eg = QLinearGradient(rect.left(), 0, rect.right(), 0)
+    elif is_left:
+        edge_sl.moveTo(rect.left(), rect.top())
+        edge_sl.lineTo(rect.left() + 11.0, rect.top())
+        edge_sl.lineTo(rect.left() + 5.0, rect.bottom())
+        edge_sl.lineTo(rect.left(), rect.bottom())
+        eg = QLinearGradient(0, rect.top(), 0, rect.bottom())
+    else:
+        edge_sl.moveTo(rect.right(), rect.top())
+        edge_sl.lineTo(rect.right() - 11.0, rect.top())
+        edge_sl.lineTo(rect.right() - 5.0, rect.bottom())
+        edge_sl.lineTo(rect.right(), rect.bottom())
+        eg = QLinearGradient(0, rect.top(), 0, rect.bottom())
+    edge_sl.closeSubpath()
+    eg.setColorAt(0.0, hi)
+    eg.setColorAt(0.5, acc)
+    eg.setColorAt(1.0, QColor(glow_hex))
+    p.fillPath(edge_sl, eg)
+
+    # Animated diagonal glint sweep on entry / refresh
+    if 0.0 <= glint_t < 1.0:
+        sx = rect.left() - 30.0 + (rect.width() + 60.0) * glint_t
+        gl = QLinearGradient(sx - 24.0, rect.top(), sx + 24.0, rect.bottom())
+        gl.setColorAt(0.0, QColor(255, 255, 255, 0))
+        gl.setColorAt(0.5, QColor(255, 250, 226, 86))
+        gl.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.fillRect(rect, gl)
+
+    # Bottom 3px 3-second countdown bar
+    track_w = rect.width() - 28.0
+    bx = rect.left() + 14.0
+    by = rect.bottom() - 4.5
+    p.setBrush(QColor(acc.red(), acc.green(), acc.blue(), 46))
+    p.drawRoundedRect(QRectF(bx, by, track_w, 2.8), 1.4, 1.4)
+    if hold_rem > 0.01:
+        bw = track_w * hold_rem
+        bar_x = bx if (is_left or is_top) else (bx + track_w - bw)
+        bg_b = QLinearGradient(bar_x, 0, bar_x + bw, 0)
+        bg_b.setColorAt(0.0, acc)
+        bg_b.setColorAt(1.0, hi)
+        p.setBrush(bg_b)
+        p.drawRoundedRect(QRectF(bar_x, by, bw, 2.8), 1.4, 1.4)
+    p.restore()
+
+    # Metallic dual-tone outer trim (dashed champagne-gold highlight in edit mode)
+    p.setBrush(Qt.NoBrush)
+    if edit_mode:
+        p.setPen(QPen(QColor("#fae492"), 1.8, Qt.DashLine))
+        p.drawPath(path)
+    else:
+        trim = QLinearGradient(rect.left(), rect.top(), rect.right(), rect.bottom())
+        trim.setColorAt(0.0, hi)
+        trim.setColorAt(0.5, acc)
+        trim.setColorAt(1.0, QColor(246, 220, 126, 180))
+        p.setPen(QPen(trim, 1.5))
+        p.drawPath(path)
+
+    # Glowing circular stat icon medallion + BIG BOLD stat gain text
+    med_r = 14.0
+    med_left = is_left or is_top
+    med_cx = (rect.left() + 31.0) if med_left else (rect.right() - 31.0)
+    med_cy = rect.center().y() + (1.0 if is_top else -1.0)
+    p.setBrush(QColor(14, 18, 26, 238))
+    p.setPen(QPen(acc, 1.6))
+    p.drawEllipse(QPointF(med_cx, med_cy), med_r, med_r)
+    if stat_pm is not None and not stat_pm.isNull():
+        p.drawPixmap(
+            int(med_cx - stat_pm.width() * 0.5),
+            int(med_cy - stat_pm.height() * 0.5),
+            stat_pm,
+        )
+
+    txt_rect = (
+        QRectF(rect.left() + 52.0, rect.top() + (4.0 if is_top else 2.0), rect.width() - 64.0, rect.height() - 10.0)
+        if med_left
+        else QRectF(rect.left() + 14.0, rect.top() + 2.0, rect.width() - 66.0, rect.height() - 8.0)
+    )
+    align_h = Qt.AlignLeft if med_left else Qt.AlignRight
+    if subtext:
+        top_r = QRectF(txt_rect.left(), txt_rect.top() + 1.0, txt_rect.width(), 24.0)
+        bot_r = QRectF(txt_rect.left(), txt_rect.top() + 24.0, txt_rect.width(), 19.0)
+        p.setFont(QFont("Segoe UI", 13, QFont.Bold))
+        p.setPen(QColor(4, 6, 10, 210))
+        p.drawText(top_r.translated(1.2, 1.4), align_h | Qt.AlignVCenter, text)
+        p.setPen(hi)
+        p.drawText(top_r, align_h | Qt.AlignVCenter, text)
+        p.setFont(QFont("Segoe UI", 9, QFont.Bold))
+        p.setPen(QColor(4, 6, 10, 200))
+        p.drawText(bot_r.translated(1.0, 1.0), align_h | Qt.AlignVCenter, subtext)
+        p.setPen(QColor("#e2f4ff"))
+        p.drawText(bot_r, align_h | Qt.AlignVCenter, subtext)
+    else:
+        p.setFont(QFont("Segoe UI", 14, QFont.Bold))
+        p.setPen(QColor(4, 6, 10, 210))
+        p.drawText(txt_rect.translated(1.2, 1.5), align_h | Qt.AlignVCenter, text)
+        p.setPen(hi)
+        p.drawText(txt_rect, align_h | Qt.AlignVCenter, text)
+
+    if edit_mode:
+        # Subtle drag grip corner badge so users know the real pill itself is directly draggable
+        gx = rect.right() - 22.0 if med_left else rect.left() + 6.0
+        gy = rect.top() + (8.0 if is_top else 5.0)
+        grip_r = QRectF(gx, gy, 16.0, 16.0)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(12, 16, 24, 210))
+        p.drawRoundedRect(grip_r, 4.0, 4.0)
+        p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        p.setPen(QColor("#fae492"))
+        p.drawText(grip_r, Qt.AlignCenter, "✥")
+
+
+class _DeltaHandleWindow(QWidget):
+    """Draggable 1:1 real-pill preview showing the exact size, style & anchor where the stat pill appears."""
+
+    HANDLE_W = 268
+    HANDLE_H = 62
+
+    def __init__(
+        self,
+        kind: str,
+        col_hex: str,
+        label: str,
+        on_moved: Callable[[str, int, int], None],
+        on_done: Callable[[], None],
+        on_drag_delta: Callable[[str, int, int], bool] | None = None,
+    ) -> None:
+        super().__init__(
+            None,
+            Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool,
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setFixedSize(self.HANDLE_W, self.HANDLE_H)
+        self.setCursor(Qt.OpenHandCursor)
+        self.kind = kind
+        self._col_hex = col_hex
+        self._label = label
+        self._side: str = "right"
+        self._on_moved = on_moved
+        self._on_done = on_done
+        self._on_drag_delta = on_drag_delta
+        self._drag_offset: QPoint | None = None
+        self._last_global: QPoint | None = None
+        ico_nm = _DELTA_STAT_ICONS.get(kind, "spell")
+        self._stat_pm = load_game_qpixmap(ico_nm, 20, col_hex) or load_game_qpixmap("spell", 18, col_hex)
+
+    def set_side(self, side: str) -> None:
+        norm = _norm_delta_side(side)
+        if norm != self._side:
+            self._side = norm
+            self.update()
+
+    def set_anchor(self, ax: int, ay: int) -> None:
+        self.move(int(ax) - self.HANDLE_W // 2, int(ay) - self.HANDLE_H // 2)
+
+    def anchor_pos(self) -> tuple[int, int]:
+        pos = self.pos()
+        return (int(pos.x()) + self.HANDLE_W // 2, int(pos.y()) + self.HANDLE_H // 2)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._drag_offset = event.globalPos() - self.frameGeometry().topLeft()
+            self._last_global = event.globalPos()
+            self.setCursor(Qt.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._drag_offset is not None and (event.buttons() & Qt.LeftButton):
+            cur_g = event.globalPos()
+            if self._on_drag_delta is not None and self._last_global is not None:
+                d = cur_g - self._last_global
+                self._last_global = cur_g
+                if self._on_drag_delta(self.kind, int(d.x()), int(d.y())):
+                    event.accept()
+                    return
+            self._last_global = cur_g
+            self.move(cur_g - self._drag_offset)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._drag_offset is not None:
+            self._drag_offset = None
+            self._last_global = None
+            self.setCursor(Qt.OpenHandCursor)
+            ax, ay = self.anchor_pos()
+            self._on_moved(self.kind, ax, ay)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter):
+            self._on_done()
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        txt, sub = _DELTA_PREVIEW_SAMPLES.get(self.kind, (self._label, ""))
+        _paint_delta_pill_body(
+            p,
+            self.kind,
+            self._side,
+            txt,
+            sub,
+            self._stat_pm,
+            float(self.HANDLE_W),
+            float(self.HANDLE_H),
+            hold_rem=0.82,
+            glint_t=1.0,
+            edit_mode=True,
+        )
+        p.end()
+
+
+class _DeltaGroupContainerWindow(QWidget):
+    """Draggable translucent container frame that wraps and moves all 3 pills together evenly spaced."""
+
+    PAD_X = 12
+    PAD_TOP = 24
+    PAD_BOT = 12
+
+    def __init__(
+        self,
+        on_drag_delta: Callable[[int, int], None],
+        on_released: Callable[[], None],
+        on_done: Callable[[], None],
+    ) -> None:
+        super().__init__(
+            None,
+            Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool,
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setCursor(Qt.OpenHandCursor)
+        self._on_drag_delta = on_drag_delta
+        self._on_released = on_released
+        self._on_done = on_done
+        self._last_global: QPoint | None = None
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self._last_global = event.globalPos()
+            self.setCursor(Qt.ClosedHandCursor)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._last_global is not None and (event.buttons() & Qt.LeftButton):
+            cur = event.globalPos()
+            d = cur - self._last_global
+            self._last_global = cur
+            self._on_drag_delta(int(d.x()), int(d.y()))
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._last_global is not None:
+            self._last_global = None
+            self.setCursor(Qt.OpenHandCursor)
+            self._on_released()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter):
+            self._on_done()
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+        r = QRectF(2.0, 2.0, max(1.0, self.width() - 4.0), max(1.0, self.height() - 4.0))
+        p.setBrush(QColor(13, 18, 28, 138))
+        p.setPen(QPen(QColor("#6ee4f2"), 1.6, Qt.DashLine))
+        p.drawRoundedRect(r, 10.0, 10.0)
+        # Compact top grip label
+        p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        p.setPen(QColor("#f6e5a8"))
+        p.drawText(QRectF(12.0, 4.0, max(1.0, self.width() - 24.0), 18.0), Qt.AlignLeft | Qt.AlignVCenter, f"✥ {tr('delta_calib_group_hdr')}")
+        p.end()
+
+
+class _DeltaSaveBarWindow(QWidget):
+    """Compact floating toolbar shown while positioning pills (toggle Grouped vs Separate + Save)."""
+
+    def __init__(
+        self,
+        on_done: Callable[[], None],
+        on_toggle_group: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(
+            None,
+            Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool,
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self._on_done = on_done
+        self._on_toggle_group = on_toggle_group
+        self._group_mode = True
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(12, 7, 10, 7)
+        lay.setSpacing(8)
+        self._lbl = QLabel(tr("delta_calib_save_bar"))
+        self._lbl.setStyleSheet(
+            "color: #f6e5a8; font-size: 10px; font-weight: bold; background: transparent; border: none;"
+        )
+        lay.addWidget(self._lbl)
+
+        self._mode_btn = QPushButton(tr("delta_calib_mode_group"))
+        self._mode_btn.setCursor(Qt.PointingHandCursor)
+        self._mode_btn.setFixedHeight(24)
+        self._mode_btn.clicked.connect(self._handle_toggle_group)
+        lay.addWidget(self._mode_btn)
+
+        self._btn = QPushButton(tr("delta_calib_save"))
+        self._btn.setCursor(Qt.PointingHandCursor)
+        self._btn.setFixedHeight(24)
+        self._btn.setStyleSheet(
+            "QPushButton { background: rgba(102, 88, 54, 240); color: #fff6dc; "
+            "border: 1px solid #e8d189; border-radius: 4px; font-size: 10px; font-weight: bold; padding: 0 10px; }"
+            "QPushButton:hover { background: rgba(140, 120, 72, 250); }"
+        )
+        self._btn.clicked.connect(self._on_done)
+        lay.addWidget(self._btn)
+        self._style_mode_btn()
+
+    def _handle_toggle_group(self) -> None:
+        if self._on_toggle_group is not None:
+            self._on_toggle_group()
+
+    def _style_mode_btn(self) -> None:
+        if self._group_mode:
+            self._mode_btn.setText(tr("delta_calib_mode_group"))
+            self._mode_btn.setStyleSheet(
+                "QPushButton { background: rgba(28, 86, 102, 240); color: #e8fcff; "
+                "border: 1px solid #6ee4f2; border-radius: 4px; font-size: 10px; font-weight: bold; padding: 0 10px; }"
+                "QPushButton:hover { background: rgba(40, 114, 134, 250); }"
+            )
+        else:
+            self._mode_btn.setText(tr("delta_calib_mode_separate"))
+            self._mode_btn.setStyleSheet(
+                "QPushButton { background: rgba(34, 42, 56, 235); color: #e4eaf2; "
+                "border: 1px solid #6c7c94; border-radius: 4px; font-size: 10px; font-weight: bold; padding: 0 10px; }"
+                "QPushButton:hover { background: rgba(50, 62, 82, 245); border-color: #e8d189; }"
+            )
+
+    def set_group_mode(self, grouped: bool) -> None:
+        self._group_mode = bool(grouped)
+        self._style_mode_btn()
+        self._lbl.setText(tr("delta_calib_save_bar_group") if self._group_mode else tr("delta_calib_save_bar"))
+        self.adjustSize()
+
+    def refresh_text(self) -> None:
+        self._lbl.setText(tr("delta_calib_save_bar_group") if self._group_mode else tr("delta_calib_save_bar"))
+        self._style_mode_btn()
+        self._btn.setText(tr("delta_calib_save"))
+        self.adjustSize()
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter):
+            self._on_done()
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        r = self.rect().adjusted(1, 1, -1, -1)
+        p.setBrush(QColor(16, 20, 28, 238))
+        p.setPen(QPen(QColor("#e8d189"), 1.4))
+        p.drawRoundedRect(r, 8, 8)
+        p.end()
+
+
+class _SingleDeltaLaneWindow(QWidget):
+    """Permanently click-through 60 FPS Smash Bros. sliding combat pill (left, right, or top drop-in, 3s hold)."""
+
+    LANE_W = 268
+    LANE_H = 62
+    SLIDE_IN_S = 0.22
+    HOLD_S = 3.00
+    SLIDE_OUT_S = 0.22
+    DURATION_S = SLIDE_IN_S + HOLD_S + SLIDE_OUT_S
+    COALESCE_S = 0.16
+
+    def __init__(self, kind: str) -> None:
+        super().__init__(
+            None,
+            Qt.FramelessWindowHint
+            | Qt.WindowStaysOnTopHint
+            | Qt.Tool
+            | Qt.WindowTransparentForInput
+            | Qt.WindowDoesNotAcceptFocus,
+        )
+        self.kind = kind
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setFixedSize(self.LANE_W, self.LANE_H)
+        self._items: list[dict[str, Any]] = []
+        self._anchor: tuple[int, int] = (400, 500)
+        self._side: str = "right"
+        self._last_tick: float | None = None
+        ico_nm = _DELTA_STAT_ICONS.get(kind, "spell")
+        _, col_hex, _, _, _ = _DELTA_LANES[kind]
+        self._stat_pm = load_game_qpixmap(ico_nm, 20, col_hex) or load_game_qpixmap("spell", 18, col_hex)
+
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setTimerType(Qt.PreciseTimer)
+        self._anim_timer.setInterval(16)
+        self._anim_timer.timeout.connect(self._tick_anim)
+
+    def set_side(self, side: str) -> None:
+        norm = _norm_delta_side(side)
+        if norm != self._side:
+            self._side = norm
+            self.set_anchor(*self._anchor)
+            self.update()
+
+    def set_anchor(self, ax: int, ay: int) -> None:
+        self._anchor = (int(ax), int(ay))
+        self.move(int(ax) - self.LANE_W // 2, int(ay) - self.LANE_H // 2)
+
+    def _format_texts(self, amount: int, armor_dmg: int = 0, hp_dmg: int = 0) -> tuple[str, str]:
+        _, _col_hex, _hi_hex, _glow, suf = _DELTA_LANES[self.kind]
+        if self.kind == "damage_taken":
+            tot_s = fmt_int(amount) if amount >= 1000 else str(amount)
+            if armor_dmg > 0:
+                arm_s = fmt_int(armor_dmg) if armor_dmg >= 1000 else str(armor_dmg)
+                hp_s = fmt_int(hp_dmg) if hp_dmg >= 1000 else str(hp_dmg)
+                return f"-{tot_s}", f"🛡 {arm_s} Arm. · ❤ {hp_s} PdV"
+            return f"-{tot_s} PdV", ""
+        return f"+{fmt_int(amount) if amount >= 1000 else amount}{suf}", ""
+
+    def push(
+        self,
+        amount: int,
+        now_wall: float | None = None,
+        armor_dmg: int = 0,
+        hp_dmg: int = 0,
+    ) -> None:
+        if amount <= 0:
+            return
+        now = time.monotonic() if now_wall is None else float(now_wall)
+        arm_v = max(0, int(armor_dmg))
+        hp_v = max(0, int(hp_dmg)) if (armor_dmg > 0 or hp_dmg > 0) else int(amount)
+        for it in reversed(self._items):
+            if (now - float(it["created_wall"])) <= self.COALESCE_S:
+                it["amount"] = int(it["amount"]) + int(amount)
+                it["armor_dmg"] = int(it.get("armor_dmg", 0)) + arm_v
+                it["hp_dmg"] = int(it.get("hp_dmg", 0)) + hp_v
+                it["created_wall"] = now
+                it["age"] = 0.0
+                it["started"] = False
+                it["glint_t"] = 0.0
+                txt, sub = self._format_texts(int(it["amount"]), int(it["armor_dmg"]), int(it["hp_dmg"]))
+                it["text"] = txt
+                it["subtext"] = sub
+                self.update()
+                return
+        # Keep ONE crisp pill per lane: if re-triggered while visible, smoothly pop-refresh & hold 3s!
+        txt, sub = self._format_texts(int(amount), arm_v, hp_v)
+        if self._items:
+            it = self._items[-1]
+            already_in = float(it.get("age", 0.0)) >= self.SLIDE_IN_S and float(it.get("age", 0.0)) < (self.SLIDE_IN_S + self.HOLD_S)
+            it["amount"] = int(amount)
+            it["armor_dmg"] = arm_v
+            it["hp_dmg"] = hp_v
+            it["created_wall"] = now
+            it["age"] = self.SLIDE_IN_S if already_in else 0.0
+            it["started"] = already_in
+            it["glint_t"] = 0.0
+            it["text"] = txt
+            it["subtext"] = sub
+        else:
+            self._items = [
+                {
+                    "kind": self.kind,
+                    "amount": int(amount),
+                    "armor_dmg": arm_v,
+                    "hp_dmg": hp_v,
+                    "created_wall": now,
+                    "age": 0.0,
+                    "started": False,
+                    "glint_t": 0.0,
+                    "text": txt,
+                    "subtext": sub,
+                }
+            ]
+        self.set_anchor(*self._anchor)
+        if not self.isVisible():
+            self._last_tick = None
+            self.show()
+        self.raise_()
+        if not self._anim_timer.isActive():
+            self._last_tick = None
+            self._anim_timer.start()
+        self.update()
+
+    def clear_items(self) -> None:
+        self._items.clear()
+        self._anim_timer.stop()
+        self._last_tick = None
+        self.hide()
+
+    def _tick_anim(self) -> None:
+        now = time.monotonic()
+        if self._last_tick is None:
+            self._last_tick = now
+            self.update()
+            return
+        # Cap dt to 35ms so DWM first-show never skips or teleports the slide animation
+        dt = min(0.035, max(0.0, now - self._last_tick))
+        self._last_tick = now
+        alive: list[dict[str, Any]] = []
+        for it in self._items:
+            if not it["started"]:
+                it["started"] = True
+                alive.append(it)
+                continue
+            it["age"] = float(it["age"]) + dt
+            it["glint_t"] = min(1.0, float(it.get("glint_t", 1.0)) + dt / 0.36)
+            if it["age"] < self.DURATION_S:
+                alive.append(it)
+        self._items = alive
+        if not self._items:
+            self._anim_timer.stop()
+            self._last_tick = None
+            self.hide()
+            return
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        if not self._items:
+            return
+        it = self._items[-1]
+        age = max(0.0, float(it["age"]))
+        if age >= self.DURATION_S:
+            return
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+        p.setRenderHint(QPainter.SmoothPixmapTransform, True)
+
+        w, h = float(self.LANE_W), float(self.LANE_H)
+
+        # Fast Smash slide-in (0.22s OutCubic) -> 3.0s solid hold -> Fast slide-out (0.22s InCubic)
+        if age < self.SLIDE_IN_S:
+            u = age / self.SLIDE_IN_S
+            e = 1.0 - (1.0 - u) ** 3
+            slide_frac = 1.0 - e
+            alpha = 0.20 + 0.80 * e
+            hold_rem = 1.0
+        elif age < (self.SLIDE_IN_S + self.HOLD_S):
+            slide_frac = 0.0
+            alpha = 1.0
+            hold_rem = max(0.0, 1.0 - (age - self.SLIDE_IN_S) / self.HOLD_S)
+        else:
+            u = min(1.0, (age - self.SLIDE_IN_S - self.HOLD_S) / self.SLIDE_OUT_S)
+            e = u ** 3
+            slide_frac = e
+            alpha = max(0.0, 1.0 - e * 0.85)
+            hold_rem = 0.0
+
+        if self._side == "top":
+            dx, dy = 0.0, -h * slide_frac
+        elif self._side == "left":
+            dx, dy = -w * slide_frac, 0.0
+        else:
+            dx, dy = w * slide_frac, 0.0
+
+        p.save()
+        p.setOpacity(alpha)
+        p.translate(dx, dy)
+        _paint_delta_pill_body(
+            p,
+            self.kind,
+            self._side,
+            str(it.get("text", "")),
+            str(it.get("subtext", "")),
+            self._stat_pm,
+            w,
+            h,
+            hold_rem=hold_rem,
+            glint_t=float(it.get("glint_t", 1.0)),
+            edit_mode=False,
+        )
+        p.restore()
+        p.end()
+
+
+class FloatingDeltaOverlayWindow(QObject):
+    """Coordinator for Smash sliding combat pills (left, right, or top drop-in) with real-pill grouped/separate calibration."""
+
+    DURATION_S = _SingleDeltaLaneWindow.DURATION_S
+    COALESCE_S = _SingleDeltaLaneWindow.COALESCE_S
+    GROUP_GAP_V = 10
+    GROUP_GAP_H = 14
+
+    def __init__(
+        self,
+        on_position_saved: Callable[[dict[str, dict[str, int]]], None] | None = None,
+        on_calibration_closed: Callable[[], None] | None = None,
+    ) -> None:
+        super().__init__(None)
+        self._on_position_saved = on_position_saved
+        self._on_calibration_closed = on_calibration_closed
+        self._calibrating: bool = False
+        self._group_mode: bool = True
+        self._screen_index: int = 0
+        self._side: str = "right"
+        self._custom_positions: dict[str, tuple[int, int]] = {}
+        self._sample_timers: list[QTimer] = []
+
+        self._lanes: dict[str, _SingleDeltaLaneWindow] = {
+            k: _SingleDeltaLaneWindow(k) for k in _DELTA_KIND_ORDER
+        }
+        self._group_container = _DeltaGroupContainerWindow(
+            on_drag_delta=self._move_all_handles_by,
+            on_released=self._commit_all_handles,
+            on_done=lambda: self.set_calibrating(False),
+        )
+        self._group_container.hide()
+        self._handles: dict[str, _DeltaHandleWindow] = {
+            k: _DeltaHandleWindow(
+                k,
+                _DELTA_LANES[k][1],
+                _DELTA_LANES[k][4].strip(),
+                on_moved=self._on_handle_moved,
+                on_done=lambda: self.set_calibrating(False),
+                on_drag_delta=self._on_handle_drag_delta,
+            )
+            for k in _DELTA_KIND_ORDER
+        }
+        for h in self._handles.values():
+            h.hide()
+        self._save_bar = _DeltaSaveBarWindow(
+            on_done=lambda: self.set_calibrating(False),
+            on_toggle_group=self.toggle_group_mode,
+        )
+        self._save_bar.hide()
+        self._apply_positions()
+
+    @property
+    def _items(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for k in _DELTA_KIND_ORDER:
+            out.extend(self._lanes[k]._items)
+        return out
+
+    def _screen_rect(self) -> QRect:
+        screens = QApplication.screens()
+        if screens:
+            idx = max(0, min(self._screen_index, len(screens) - 1))
+            return screens[idx].availableGeometry()
+        return QRect(0, 0, 1280, 720)
+
+    def _default_anchor(self, kind: str) -> tuple[int, int]:
+        rect = self._screen_rect()
+        lane_idx = _DELTA_KIND_ORDER.index(kind) if kind in _DELTA_KIND_ORDER else 0
+        n = len(_DELTA_KIND_ORDER)
+        if self._side == "top":
+            step_x = _SingleDeltaLaneWindow.LANE_W + self.GROUP_GAP_H
+            total_w = n * _SingleDeltaLaneWindow.LANE_W + (n - 1) * self.GROUP_GAP_H
+            start_cx = rect.left() + (rect.width() - total_w) // 2 + _SingleDeltaLaneWindow.LANE_W // 2
+            ax = start_cx + lane_idx * step_x
+            ay = rect.top() + _SingleDeltaLaneWindow.LANE_H // 2 + 12
+            return (ax, ay)
+        half_w = _SingleDeltaLaneWindow.LANE_W // 2
+        if self._side == "left":
+            ax = rect.left() + half_w + 8
+        else:
+            ax = rect.right() - half_w - 8
+        ay = rect.top() + int(rect.height() * 0.34) + lane_idx * (_SingleDeltaLaneWindow.LANE_H + self.GROUP_GAP_V)
+        return (ax, ay)
+
+    def _anchor_for(self, kind: str) -> tuple[int, int]:
+        return self._custom_positions.get(kind) or self._default_anchor(kind)
+
+    def positions_dict(self) -> dict[str, dict[str, int]]:
+        return {
+            k: {"x": int(self._anchor_for(k)[0]), "y": int(self._anchor_for(k)[1])}
+            for k in _DELTA_KIND_ORDER
+        }
+
+    def _apply_positions(self) -> None:
+        for k in _DELTA_KIND_ORDER:
+            ax, ay = self._anchor_for(k)
+            self._lanes[k].set_side(self._side)
+            self._lanes[k].set_anchor(ax, ay)
+            self._handles[k].set_side(self._side)
+            if not self._calibrating:
+                self._handles[k].set_anchor(ax, ay)
+
+    def _sync_group_container_geometry(self) -> None:
+        if not self._calibrating:
+            return
+        if not self._group_mode:
+            self._group_container.hide()
+            return
+        hw = _DeltaHandleWindow.HANDLE_W // 2
+        hh = _DeltaHandleWindow.HANDLE_H // 2
+        pts = [self._handles[k].anchor_pos() for k in _DELTA_KIND_ORDER]
+        min_x = min(ax - hw for ax, _ in pts) - _DeltaGroupContainerWindow.PAD_X
+        max_x = max(ax + hw for ax, _ in pts) + _DeltaGroupContainerWindow.PAD_X
+        min_y = min(ay - hh for _, ay in pts) - _DeltaGroupContainerWindow.PAD_TOP
+        max_y = max(ay + hh for _, ay in pts) + _DeltaGroupContainerWindow.PAD_BOT
+        self._group_container.setGeometry(min_x, min_y, max(60, max_x - min_x), max(60, max_y - min_y))
+        if not self._group_container.isVisible():
+            self._group_container.show()
+        self._group_container.raise_()
+        for k in _DELTA_KIND_ORDER:
+            self._handles[k].raise_()
+        self._save_bar.raise_()
+
+    def _arrange_grouped_around_current_center(self) -> None:
+        """Align all 3 pills into a cleanly spaced horizontal (top) or vertical (left/right) container."""
+        pts = [self._handles[k].anchor_pos() if self._calibrating else self._anchor_for(k) for k in _DELTA_KIND_ORDER]
+        cx = int(round(sum(x for x, _ in pts) / max(1, len(pts))))
+        cy = int(round(sum(y for _, y in pts) / max(1, len(pts))))
+        n = len(_DELTA_KIND_ORDER)
+        mid = (n - 1) / 2.0
+        for idx, k in enumerate(_DELTA_KIND_ORDER):
+            if self._side == "top":
+                ax = int(round(cx + (idx - mid) * (_SingleDeltaLaneWindow.LANE_W + self.GROUP_GAP_H)))
+                ay = cy
+            else:
+                ax = cx
+                ay = int(round(cy + (idx - mid) * (_SingleDeltaLaneWindow.LANE_H + self.GROUP_GAP_V)))
+            self._custom_positions[k] = (ax, ay)
+            self._lanes[k].set_anchor(ax, ay)
+            self._handles[k].set_anchor(ax, ay)
+
+    def _move_all_handles_by(self, dx: int, dy: int) -> None:
+        if dx == 0 and dy == 0:
+            return
+        for k in _DELTA_KIND_ORDER:
+            ax, ay = self._handles[k].anchor_pos()
+            nax, nay = ax + dx, ay + dy
+            self._handles[k].set_anchor(nax, nay)
+            self._custom_positions[k] = (nax, nay)
+            self._lanes[k].set_anchor(nax, nay)
+        if self._group_container.isVisible():
+            self._group_container.move(self._group_container.x() + dx, self._group_container.y() + dy)
+
+    def _on_handle_drag_delta(self, _kind: str, dx: int, dy: int) -> bool:
+        if not self._group_mode:
+            return False
+        self._move_all_handles_by(dx, dy)
+        return True
+
+    def _commit_all_handles(self) -> None:
+        for k in _DELTA_KIND_ORDER:
+            ax, ay = self._handles[k].anchor_pos()
+            self._custom_positions[k] = (ax, ay)
+            self._lanes[k].set_anchor(ax, ay)
+        if self._on_position_saved is not None:
+            self._on_position_saved(self.positions_dict())
+
+    def is_group_mode(self) -> bool:
+        return self._group_mode
+
+    def set_group_mode(self, grouped: bool) -> None:
+        flag = bool(grouped)
+        self._group_mode = flag
+        self._save_bar.set_group_mode(flag)
+        if self._calibrating:
+            if flag:
+                self._arrange_grouped_around_current_center()
+                self._commit_all_handles()
+            self._sync_group_container_geometry()
+            self._position_save_bar()
+
+    def toggle_group_mode(self) -> None:
+        self.set_group_mode(not self._group_mode)
+
+    def _position_save_bar(self) -> None:
+        pts = [self._handles[k].anchor_pos() for k in _DELTA_KIND_ORDER]
+        hw = _DeltaHandleWindow.HANDLE_W // 2
+        hh = _DeltaHandleWindow.HANDLE_H // 2
+        cx = int(sum(ax for ax, _ in pts) / len(pts))
+        top_y = min(ay - hh for _, ay in pts) - (_DeltaGroupContainerWindow.PAD_TOP if self._group_mode else 0)
+        bot_y = max(ay + hh for _, ay in pts) + (_DeltaGroupContainerWindow.PAD_BOT if self._group_mode else 0)
+        rect = self._screen_rect()
+        sb_x = max(rect.left() + 8, min(cx - self._save_bar.width() // 2, rect.right() - self._save_bar.width() - 8))
+        # Prefer above the pills; if too close to top edge (e.g. side == "top"), place cleanly below!
+        if top_y - self._save_bar.height() - 12 >= rect.top() + 8:
+            sb_y = top_y - self._save_bar.height() - 12
+        else:
+            sb_y = min(rect.bottom() - self._save_bar.height() - 8, bot_y + 12)
+        self._save_bar.move(sb_x, sb_y)
+        self._save_bar.raise_()
+
+    def configure(
+        self,
+        screen_index: int = 0,
+        pos_cfg: dict[str, Any] | None = None,
+        side: str | None = None,
+    ) -> None:
+        self._screen_index = int(screen_index)
+        if side is not None:
+            self._side = _norm_delta_side(side)
+        parsed: dict[str, tuple[int, int]] = {}
+        if isinstance(pos_cfg, dict):
+            # Per-stat positions (new format)
+            for k in _DELTA_KIND_ORDER:
+                v = pos_cfg.get(k)
+                if isinstance(v, dict) and "x" in v and "y" in v:
+                    try:
+                        parsed[k] = (int(v["x"]), int(v["y"]))
+                    except (TypeError, ValueError):
+                        pass
+            # Backwards-compatible migration from legacy single {"x": ..., "y": ...}
+            if not parsed and "x" in pos_cfg and "y" in pos_cfg:
+                try:
+                    bx, by = int(pos_cfg["x"]), int(pos_cfg["y"])
+                    for k in _DELTA_KIND_ORDER:
+                        parsed[k] = (int(bx + 440 * _DELTA_LANES[k][0]), int(by + 110))
+                except (TypeError, ValueError):
+                    pass
+        self._custom_positions = parsed
+        self._apply_positions()
+
+    def set_lane_anchor(self, kind: str, ax: int, ay: int) -> None:
+        if kind not in _DELTA_LANES:
+            return
+        self._custom_positions[kind] = (int(ax), int(ay))
+        self._lanes[kind].set_anchor(int(ax), int(ay))
+        self._handles[kind].set_anchor(int(ax), int(ay))
+        if self._calibrating and self._group_mode:
+            self._sync_group_container_geometry()
+
+    def _on_handle_moved(self, kind: str, ax: int, ay: int) -> None:
+        if self._group_mode:
+            self._commit_all_handles()
+            return
+        self._custom_positions[kind] = (int(ax), int(ay))
+        self._lanes[kind].set_anchor(int(ax), int(ay))
+        if self._on_position_saved is not None:
+            self._on_position_saved(self.positions_dict())
+
+    def is_calibrating(self) -> bool:
+        return self._calibrating
+
+    def isVisible(self) -> bool:
+        return any(w.isVisible() for w in self._lanes.values()) or self._calibrating
+
+    def hide(self) -> None:
+        for w in self._lanes.values():
+            w.hide()
+
+    def grab(self, kind: str = "damage_taken") -> QPixmap:
+        return self._lanes.get(kind, next(iter(self._lanes.values()))).grab()
+
+    def set_calibrating(self, enabled: bool) -> None:
+        flag = bool(enabled)
+        if flag == self._calibrating:
+            return
+        self._calibrating = flag
+        if flag:
+            # Hide live animations while editing so the real draggable preview pills are unobstructed
+            for w in self._lanes.values():
+                w.clear_items()
+            for k in _DELTA_KIND_ORDER:
+                ax, ay = self._anchor_for(k)
+                h = self._handles[k]
+                h.set_side(self._side)
+                h.set_anchor(ax, ay)
+                h.show()
+            self._save_bar.set_group_mode(self._group_mode)
+            self._save_bar.refresh_text()
+            self._sync_group_container_geometry()
+            self._position_save_bar()
+            self._save_bar.show()
+            self._save_bar.raise_()
+        else:
+            for k in _DELTA_KIND_ORDER:
+                h = self._handles[k]
+                ax, ay = h.anchor_pos()
+                self._custom_positions[k] = (ax, ay)
+                self._lanes[k].set_anchor(ax, ay)
+                h.hide()
+            self._group_container.hide()
+            self._save_bar.hide()
+            if self._on_position_saved is not None:
+                self._on_position_saved(self.positions_dict())
+            if self._on_calibration_closed is not None:
+                self._on_calibration_closed()
+            self.push_delta("damage_taken", 1450, armor_dmg=600, hp_dmg=850)
+
+    def _cancel_sample_timers(self) -> None:
+        for t in self._sample_timers:
+            t.stop()
+            t.deleteLater()
+        self._sample_timers.clear()
+
+    def push_delta(
+        self,
+        kind: str,
+        amount: int,
+        now_wall: float | None = None,
+        armor_dmg: int = 0,
+        hp_dmg: int = 0,
+    ) -> None:
+        lane = self._lanes.get(kind)
+        if lane is None or amount <= 0:
+            return
+        lane.set_side(self._side)
+        lane.set_anchor(*self._anchor_for(kind))
+        lane.push(int(amount), now_wall=now_wall, armor_dmg=int(armor_dmg), hp_dmg=int(hp_dmg))
+
+    def trigger_sample(self, now_wall: float | None = None) -> None:
+        """Preview incoming hit (armor/HP split), heal, and armor pills sequentially."""
+        self._cancel_sample_timers()
+        if self._calibrating:
+            for h in self._handles.values():
+                h.hide()
+            self._group_container.hide()
+            self._save_bar.hide()
+            self._calibrating = False
+            if self._on_calibration_closed is not None:
+                self._on_calibration_closed()
+        seq = (
+            ("damage_taken", 1450, 600, 850),
+            ("heal", 1250, 0, 0),
+            ("armor", 650, 0, 0),
+        )
+        fk, fa, farm, fhp = seq[0]
+        self.push_delta(fk, fa, now_wall=now_wall, armor_dmg=farm, hp_dmg=fhp)
+        if now_wall is not None:
+            return
+        for idx, (kind, amt, arm_d, hp_d) in enumerate(seq[1:], start=1):
+            t = QTimer(self)
+            t.setSingleShot(True)
+            t.timeout.connect(lambda k=kind, a=amt, ad=arm_d, hd=hp_d: self.push_delta(k, a, armor_dmg=ad, hp_dmg=hd))
+            t.start(idx * 420)
+            self._sample_timers.append(t)
+
+    def clear_items(self) -> None:
+        self._cancel_sample_timers()
+        for w in self._lanes.values():
+            w.clear_items()
+
+    def close(self) -> None:
+        self._cancel_sample_timers()
+        for w in self._lanes.values():
+            w.clear_items()
+            w.close()
+        for h in self._handles.values():
+            h.close()
+        self._group_container.close()
+        self._save_bar.close()
+
+
+class ScreenVignetteOverlayWindow(QWidget):
+    """Subtle fullscreen click-through edge gradient flash for incoming hits (red), heals (green) and armor (cyan)."""
+
+    RAMP_IN_S = 0.07
+    FADE_OUT_S = 0.42
+    TOTAL_S = RAMP_IN_S + FADE_OUT_S
+    _PALETTE: dict[str, tuple[tuple[int, int, int], int]] = {
+        "damage_taken": ((232, 48, 66), 82),
+        "heal": ((72, 232, 118), 74),
+        "armor": ((64, 224, 214), 76),
+    }
+
+    def __init__(self) -> None:
+        super().__init__(
+            None,
+            Qt.FramelessWindowHint
+            | Qt.WindowStaysOnTopHint
+            | Qt.Tool
+            | Qt.WindowTransparentForInput
+            | Qt.WindowDoesNotAcceptFocus,
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._kind: str = "damage_taken"
+        self._age: float = self.TOTAL_S
+        self._started: bool = False
+        self._last_tick: float | None = None
+        self._screen_index: int = 0
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setTimerType(Qt.PreciseTimer)
+        self._anim_timer.setInterval(16)
+        self._anim_timer.timeout.connect(self._tick)
+
+    def _apply_click_through_win32(self) -> None:
+        if sys.platform != "win32":
+            return
+        try:
+            import ctypes
+
+            hwnd = int(self.winId())
+            GWL_EXSTYLE = -20
+            WS_EX_LAYERED = 0x00080000
+            WS_EX_TRANSPARENT = 0x00000020
+            WS_EX_NOACTIVATE = 0x08000000
+            u32 = ctypes.windll.user32
+            style = u32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            u32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE)
+        except Exception:
+            pass
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._apply_click_through_win32()
+
+    def flash(self, kind: str, screen_index: int = 0) -> None:
+        if kind not in self._PALETTE:
+            return
+        self._kind = kind
+        self._screen_index = int(screen_index)
+        screens = QApplication.screens()
+        if screens:
+            idx = max(0, min(self._screen_index, len(screens) - 1))
+            rect = screens[idx].geometry()
+        else:
+            rect = QRect(0, 0, 1280, 720)
+        if self.geometry() != rect:
+            self.setGeometry(rect)
+        self._age = 0.0
+        self._started = False
+        self._last_tick = None
+        if not self.isVisible():
+            self.show()
+        self.raise_()
+        if not self._anim_timer.isActive():
+            self._anim_timer.start()
+        self.update()
+
+    def stop(self) -> None:
+        self._anim_timer.stop()
+        self._age = self.TOTAL_S
+        self._last_tick = None
+        self.hide()
+
+    def _tick(self) -> None:
+        now = time.monotonic()
+        if self._last_tick is None:
+            self._last_tick = now
+            self.update()
+            return
+        dt = min(0.035, max(0.0, now - self._last_tick))
+        self._last_tick = now
+        if not self._started:
+            self._started = True
+            self.update()
+            return
+        self._age += dt
+        if self._age >= self.TOTAL_S:
+            self.stop()
+            return
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        if self._age >= self.TOTAL_S:
+            return
+        rgb, max_a = self._PALETTE.get(self._kind, ((232, 48, 66), 82))
+        if self._age < self.RAMP_IN_S:
+            strength = self._age / self.RAMP_IN_S
+        else:
+            u = min(1.0, (self._age - self.RAMP_IN_S) / self.FADE_OUT_S)
+            strength = (1.0 - u) ** 2
+        peak = int(round(max_a * max(0.0, min(1.0, strength))))
+        if peak <= 1:
+            return
+
+        w, h = float(self.width()), float(self.height())
+        if w <= 2 or h <= 2:
+            return
+        r, g, b = rgb
+        mid = int(peak * 0.36)
+        edge_x = max(56.0, min(190.0, w * 0.11))
+        edge_y = max(48.0, min(155.0, h * 0.13))
+
+        p = QPainter(self)
+        p.setPen(Qt.NoPen)
+
+        # 4 smooth inward edge gradients leaving the center 100% clear
+        for rect, x0, y0, x1, y1 in (
+            (QRectF(0.0, 0.0, w, edge_y), 0.0, 0.0, 0.0, edge_y),
+            (QRectF(0.0, h - edge_y, w, edge_y), 0.0, h, 0.0, h - edge_y),
+            (QRectF(0.0, 0.0, edge_x, h), 0.0, 0.0, edge_x, 0.0),
+            (QRectF(w - edge_x, 0.0, edge_x, h), w, 0.0, w - edge_x, 0.0),
+        ):
+            grad = QLinearGradient(x0, y0, x1, y1)
+            grad.setColorAt(0.0, QColor(r, g, b, peak))
+            grad.setColorAt(0.45, QColor(r, g, b, mid))
+            grad.setColorAt(1.0, QColor(r, g, b, 0))
+            p.fillRect(rect, grad)
+        p.end()
+
+
+class XpProgressBannerWindow(QWidget):
+    """Centered click-through post-combat XP progress bar banner with silky frame-stepped 60 FPS animation."""
+
+    BANNER_W = 508
+    BANNER_H = 92
+    TOTAL_S = 5.45
+
+    def __init__(self) -> None:
+        super().__init__(
+            None,
+            Qt.FramelessWindowHint
+            | Qt.WindowStaysOnTopHint
+            | Qt.Tool
+            | Qt.WindowTransparentForInput
+            | Qt.WindowDoesNotAcceptFocus,
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_ShowWithoutActivating, True)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setFixedSize(self.BANNER_W, self.BANNER_H)
+
+        self._xp_gained: int = 0
+        self._levels: int = 0
+        self._prev_pct: float = 0.0
+        self._target_pct: float = 0.0
+        self._anim_pct: float = 0.0
+        self._disp_xp: int = 0
+        self._right_text: str = ""
+        self._screen_index: int = 0
+        self._anim_t: float = 0.0
+        self._last_tick: float | None = None
+        self._painted_once: bool = False
+        self._base_pos: tuple[int, int] = (0, 0)
+        self._card_cache: dict[bool, QPixmap] = {}
+
+        self._anim_timer = QTimer(self)
+        self._anim_timer.setTimerType(Qt.PreciseTimer)
+        self._anim_timer.setInterval(16)
+        self._anim_timer.timeout.connect(self._tick_anim)
+
+    def _compute_anchor(self, screen_index: int) -> tuple[int, int]:
+        screens = QApplication.screens()
+        if screens:
+            idx = max(0, min(int(screen_index), len(screens) - 1))
+            rect = screens[idx].availableGeometry()
+        else:
+            rect = QRect(0, 0, 1280, 720)
+        x = rect.left() + (rect.width() - self.BANNER_W) // 2
+        y = rect.top() + int(rect.height() * 0.55)
+        return (x, y)
+
+    def show_xp_gain(
+        self,
+        xp_gained: int,
+        levels: int = 0,
+        prev_pct: float = 0.0,
+        new_pct: float = 0.0,
+        eta_fights: int | None = None,
+        eta_minutes: float | None = None,
+        xp_to_next: int = 0,
+        screen_index: int = 0,
+    ) -> None:
+        if xp_gained <= 0 and levels <= 0:
+            return
+        self._xp_gained = int(xp_gained)
+        self._levels = int(levels)
+        self._prev_pct = max(0.0, min(1.0, float(prev_pct)))
+        self._target_pct = max(self._prev_pct, min(1.0, float(new_pct)))
+        self._anim_pct = self._prev_pct
+        self._disp_xp = self._xp_gained
+        self._screen_index = int(screen_index)
+
+        if eta_fights is not None and eta_fights > 0:
+            if eta_minutes is not None and eta_minutes >= 1.0:
+                self._right_text = tr(
+                    "xp_banner_eta_fights_min",
+                    fights=int(eta_fights),
+                    mins=int(round(eta_minutes)),
+                )
+            else:
+                self._right_text = tr("xp_banner_eta_fights", fights=int(eta_fights))
+        elif xp_to_next > 0:
+            self._right_text = tr("xp_banner_remaining", xp=fmt_compact(xp_to_next))
+        else:
+            self._right_text = ""
+
+        self._base_pos = self._compute_anchor(screen_index)
+        self._anim_t = 0.0
+        self._last_tick = None
+        self._painted_once = False
+        self.move(self._base_pos[0], self._base_pos[1])
+        self.show()
+        self.raise_()
+        if not self._anim_timer.isActive():
+            self._anim_timer.start()
+        self.update()
+
+    def trigger_sample(self, screen_index: int = 0) -> None:
+        self.show_xp_gain(
+            xp_gained=18_450_000,
+            levels=0,
+            prev_pct=0.42,
+            new_pct=0.58,
+            eta_fights=6,
+            eta_minutes=11.0,
+            xp_to_next=78_000_000,
+            screen_index=screen_index,
+        )
+
+    def _tick_anim(self) -> None:
+        now = time.monotonic()
+        if not self._painted_once:
+            # Wait for the OS/DWM to paint frame 0 before advancing clock so entrance never starts halfway
+            self._last_tick = now
+            self.update()
+            return
+        if self._last_tick is None:
+            self._last_tick = now
+            self.update()
+            return
+        dt = min(0.035, max(0.0, now - self._last_tick))
+        self._last_tick = now
+        self._anim_t += dt
+        if self._anim_t >= self.TOTAL_S:
+            self._anim_timer.stop()
+            self._last_tick = None
+            self.hide()
+            return
+        self.update()
+
+    def _get_card_bg(self, lvlup: bool) -> QPixmap:
+        cached = self._card_cache.get(lvlup)
+        if cached is not None:
+            return cached
+        pm = QPixmap(self.BANNER_W, self.BANNER_H)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        card = QRectF(8.0, 8.0, self.BANNER_W - 16.0, self.BANNER_H - 18.0)
+        cut = 13.0
+
+        # Chamfered Smash Ultimate XP Victory plaque
+        path = QPainterPath()
+        path.moveTo(card.left(), card.top())
+        path.lineTo(card.right() - cut, card.top())
+        path.lineTo(card.right(), card.top() + cut)
+        path.lineTo(card.right(), card.bottom())
+        path.lineTo(card.left() + cut, card.bottom())
+        path.lineTo(card.left(), card.bottom() - cut)
+        path.closeSubpath()
+
+        # Soft drop shadow
+        p.save()
+        p.translate(0.0, 3.0)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 115))
+        p.drawPath(path)
+        p.restore()
+
+        p.save()
+        p.setClipPath(path)
+        bg = QLinearGradient(card.left(), card.top(), card.right(), card.bottom())
+        bg.setColorAt(0.0, QColor(32, 38, 52, 248))
+        bg.setColorAt(0.55, QColor(19, 23, 33, 250))
+        bg.setColorAt(1.0, QColor(12, 16, 22, 252))
+        p.fillPath(path, bg)
+
+        # Diagonal Smash energy slashes (Emerald/Teal for XP, Bright Gold for Level-Up!)
+        c_main = QColor("#ffd85c" if lvlup else "#5ee896")
+        c_sub = QColor("#fff0b4" if lvlup else "#56d4e6")
+        p.setPen(Qt.NoPen)
+        for x_frac, width_px, alpha_s, col_s in (
+            (0.28, 48.0, 22, c_main),
+            (0.40, 14.0, 32, c_sub),
+            (0.76, 56.0, 16, c_main),
+        ):
+            sl = QPainterPath()
+            x0 = card.left() + card.width() * x_frac
+            sl.moveTo(x0, card.top())
+            sl.lineTo(x0 + width_px, card.top())
+            sl.lineTo(x0 + width_px - card.height() * 0.65, card.bottom())
+            sl.lineTo(x0 - card.height() * 0.65, card.bottom())
+            sl.closeSubpath()
+            p.fillPath(sl, QColor(col_s.red(), col_s.green(), col_s.blue(), alpha_s))
+
+        # Bold slanted left Smash emblem slash
+        left_sl = QPainterPath()
+        left_sl.moveTo(card.left(), card.top())
+        left_sl.lineTo(card.left() + 14.0, card.top())
+        left_sl.lineTo(card.left() + 6.0, card.bottom())
+        left_sl.lineTo(card.left(), card.bottom())
+        left_sl.closeSubpath()
+        lg = QLinearGradient(0, card.top(), 0, card.bottom())
+        lg.setColorAt(0.0, c_sub)
+        lg.setColorAt(1.0, c_main)
+        p.fillPath(left_sl, lg)
+
+        p.setPen(QPen(QColor(255, 248, 220, 56 if not lvlup else 96), 1.2))
+        p.drawLine(QPointF(card.left() + 16, card.top() + 1.5), QPointF(card.right() - cut - 4, card.top() + 1.5))
+        p.restore()
+
+        border_grad = QLinearGradient(card.left(), card.top(), card.right(), card.bottom())
+        if lvlup:
+            border_grad.setColorAt(0.0, QColor("#fff4b2"))
+            border_grad.setColorAt(0.5, QColor("#f2c852"))
+            border_grad.setColorAt(1.0, QColor("#fff4b2"))
+        else:
+            border_grad.setColorAt(0.0, QColor("#f6dc7e"))
+            border_grad.setColorAt(0.5, QColor("#5ee896"))
+            border_grad.setColorAt(1.0, QColor("#56d4e6"))
+        p.setBrush(Qt.NoBrush)
+        p.setPen(QPen(border_grad, 1.7))
+        p.drawPath(path)
+        p.end()
+        self._card_cache[lvlup] = pm
+        return pm
+
+    def _draw_star_emblem(self, p: QPainter, cx: float, cy: float, radius: float, lvlup: bool, pulse: float) -> None:
+        halo_col = QColor("#ffdf70" if lvlup else "#62e88a")
+        halo_col.setAlpha(int(round(85 + 55 * pulse)))
+        halo_zero = QColor(halo_col)
+        halo_zero.setAlpha(0)
+        h_grad = QRadialGradient(QPointF(cx, cy), radius * 1.45)
+        h_grad.setColorAt(0.0, halo_col)
+        h_grad.setColorAt(1.0, halo_zero)
+        p.setPen(Qt.NoPen)
+        p.setBrush(h_grad)
+        p.drawEllipse(QPointF(cx, cy), radius * 1.45, radius * 1.45)
+
+        med_grad = QRadialGradient(QPointF(cx, cy - radius * 0.25), radius * 1.15)
+        med_grad.setColorAt(0.0, QColor("#39342a" if lvlup else "#24343c"))
+        med_grad.setColorAt(0.7, QColor("#181c24"))
+        med_grad.setColorAt(1.0, QColor("#0d1016"))
+        p.setBrush(med_grad)
+        p.setPen(QPen(QColor("#fae182" if lvlup else "#b89f63"), 1.7))
+        p.drawEllipse(QPointF(cx, cy), radius, radius)
+
+        s_out = radius * 0.62
+        s_in = radius * 0.22
+        star = QPainterPath()
+        pts = [
+            QPointF(cx, cy - s_out),
+            QPointF(cx + s_in, cy - s_in),
+            QPointF(cx + s_out, cy),
+            QPointF(cx + s_in, cy + s_in),
+            QPointF(cx, cy + s_out),
+            QPointF(cx - s_in, cy + s_in),
+            QPointF(cx - s_out, cy),
+            QPointF(cx - s_in, cy - s_in),
+        ]
+        star.moveTo(pts[0])
+        for pt in pts[1:]:
+            star.lineTo(pt)
+        star.closeSubpath()
+        st_grad = QLinearGradient(cx, cy - s_out, cx, cy + s_out)
+        if lvlup:
+            st_grad.setColorAt(0.0, QColor("#fffbe0"))
+            st_grad.setColorAt(0.5, QColor("#f7d96c"))
+            st_grad.setColorAt(1.0, QColor("#c89332"))
+        else:
+            st_grad.setColorAt(0.0, QColor("#e8ffe0"))
+            st_grad.setColorAt(0.5, QColor("#7cf086"))
+            st_grad.setColorAt(1.0, QColor("#32b898"))
+        p.setPen(Qt.NoPen)
+        p.setBrush(st_grad)
+        p.drawPath(star)
+
+    def paintEvent(self, _event) -> None:
+        self._painted_once = True
+        elapsed = max(0.0, self._anim_t)
+        if elapsed >= self.TOTAL_S:
+            return
+
+        # Smooth frame-stepped choreography starting cleanly at elapsed=0.0
+        if elapsed < 0.30:
+            t_in = elapsed / 0.30
+            e_in = 1.0 - (1.0 - t_in) ** 3
+            alpha = 0.08 + 0.92 * e_in
+            y_slide = (1.0 - e_in) * 12.0
+        elif elapsed < 4.82:
+            alpha = 1.0
+            y_slide = 0.0
+        else:
+            t_out = min(1.0, (elapsed - 4.82) / (self.TOTAL_S - 4.82))
+            e_out = t_out * t_out * t_out
+            alpha = max(0.0, 1.0 - e_out)
+            y_slide = -e_out * 9.0
+
+        if elapsed <= 0.22:
+            bar_t = 0.0
+            count_t = 0.0 if elapsed <= 0.02 else (elapsed / 0.22) * 0.18
+        elif elapsed < 1.34:
+            u = (elapsed - 0.22) / 1.12
+            bar_t = 1.0 - (1.0 - u) ** 3
+            count_t = min(1.0, 0.18 + 0.82 * bar_t)
+        else:
+            bar_t = 1.0
+            count_t = 1.0
+
+        self._anim_pct = self._prev_pct + (self._target_pct - self._prev_pct) * bar_t
+        self._disp_xp = (
+            max(1, int(round(self._xp_gained * max(0.05, count_t)))) if self._xp_gained > 0 else 0
+        )
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+        p.setOpacity(alpha)
+        p.translate(0.0, y_slide)
+
+        card = QRectF(8.0, 8.0, self.BANNER_W - 16.0, self.BANNER_H - 18.0)
+        lvlup = self._levels > 0
+
+        # 1-2. Cached obsidian Wakfu plaque + drop shadow
+        p.drawPixmap(0, 0, self._get_card_bg(lvlup))
+
+        # 3. Left Wakfu Star Medallion
+        pulse = max(0.0, 1.0 - abs(elapsed - 0.78) * 0.9) if elapsed < 1.9 else 0.15
+        self._draw_star_emblem(p, card.left() + 31.0, card.center().y(), 19.0, lvlup, pulse)
+
+        content_l = card.left() + 60.0
+        content_r = card.right() - 14.0
+        content_w = content_r - content_l
+
+        # 4. Header row: Animated XP gained (left) + ETA pill badge (right), guaranteed zero overlap
+        eta_w = 0.0
+        if self._right_text:
+            f_eta = QFont("Segoe UI", 8, QFont.Bold)
+            p.setFont(f_eta)
+            fm_eta = p.fontMetrics()
+            eta_w = fm_eta.horizontalAdvance(self._right_text) + 16.0
+            pill_r = QRectF(content_r - eta_w, card.top() + 11.0, eta_w, 20.0)
+            p.setBrush(QColor(255, 232, 168, 22))
+            p.setPen(QPen(QColor("#695d44"), 1.0))
+            p.drawRoundedRect(pill_r, 9.5, 9.5)
+            p.setPen(QColor("#efe5ca"))
+            p.drawText(pill_r, Qt.AlignCenter, self._right_text)
+
+        avail_left_w = max(80.0, content_w - (eta_w + 10.0 if eta_w > 0 else 0.0))
+        f_main = QFont("Segoe UI", 11, QFont.Bold)
+        p.setFont(f_main)
+        if lvlup:
+            left_txt = tr("xp_banner_lvlup", lvls=self._levels, xp=fmt_int(self._disp_xp))
+            if p.fontMetrics().horizontalAdvance(left_txt) > avail_left_w:
+                left_txt = tr("xp_banner_lvlup", lvls=self._levels, xp=fmt_compact(self._disp_xp))
+            if p.fontMetrics().horizontalAdvance(left_txt) > avail_left_w:
+                f_main.setPointSize(9)
+                p.setFont(f_main)
+            left_col = QColor("#fae38c")
+        else:
+            left_txt = f"+{fmt_int(self._disp_xp)} XP"
+            if p.fontMetrics().horizontalAdvance(left_txt) > avail_left_w:
+                f_main.setPointSize(10)
+                p.setFont(f_main)
+            left_col = QColor("#92f77e")
+
+        left_txt = p.fontMetrics().elidedText(left_txt, Qt.ElideRight, int(avail_left_w))
+        hdr_rect = QRectF(content_l, card.top() + 10.0, avail_left_w, 22.0)
+        p.setPen(QColor(0, 0, 0, 170))
+        p.drawText(hdr_rect.translated(0.0, 1.5), Qt.AlignLeft | Qt.AlignVCenter, left_txt)
+        p.setPen(left_col)
+        p.drawText(hdr_rect, Qt.AlignLeft | Qt.AlignVCenter, left_txt)
+
+        # 5. Polished Animated XP Capsule Bar
+        delta_pct = int(round((self._target_pct - self._prev_pct) * 100.0))
+        pct_col_w = 78.0 if delta_pct >= 1 else 44.0
+        bar_r = QRectF(content_l, card.top() + 40.0, content_w - pct_col_w - 8.0, 19.0)
+
+        track_bg = QLinearGradient(bar_r.left(), bar_r.top(), bar_r.left(), bar_r.bottom())
+        track_bg.setColorAt(0.0, QColor(8, 11, 16, 245))
+        track_bg.setColorAt(1.0, QColor(18, 23, 31, 240))
+        p.setBrush(track_bg)
+        p.setPen(QPen(QColor("#384452"), 1.1))
+        p.drawRoundedRect(bar_r, 9.0, 9.0)
+
+        inner = bar_r.adjusted(2.0, 2.0, -2.0, -2.0)
+        clip_path = QPainterPath()
+        clip_path.addRoundedRect(inner, 7.0, 7.0)
+
+        p.save()
+        p.setClipPath(clip_path)
+
+        if self._prev_pct > 0.001:
+            base_w = inner.width() * self._prev_pct
+            base_g = QLinearGradient(inner.left(), inner.top(), inner.left(), inner.bottom())
+            base_g.setColorAt(0.0, QColor("#39b9d4"))
+            base_g.setColorAt(0.5, QColor("#2589a3"))
+            base_g.setColorAt(1.0, QColor("#185e73"))
+            p.setPen(Qt.NoPen)
+            p.setBrush(base_g)
+            p.drawRect(QRectF(inner.left(), inner.top(), base_w, inner.height()))
+
+        if self._anim_pct > self._prev_pct + 0.001:
+            g_x0 = inner.left() + inner.width() * self._prev_pct
+            g_w = max(3.0, inner.width() * (self._anim_pct - self._prev_pct))
+            gain_g = QLinearGradient(g_x0, inner.top(), g_x0 + g_w, inner.top())
+            gain_g.setColorAt(0.0, QColor("#5ce680"))
+            gain_g.setColorAt(0.65, QColor("#e6d870"))
+            gain_g.setColorAt(1.0, QColor("#fff3b0"))
+            p.setPen(Qt.NoPen)
+            p.setBrush(gain_g)
+            p.drawRect(QRectF(g_x0, inner.top(), min(g_w, inner.right() - g_x0), inner.height()))
+
+        fill_w = inner.width() * self._anim_pct
+        if fill_w > 2.0:
+            gloss = QLinearGradient(inner.left(), inner.top(), inner.left(), inner.top() + inner.height() * 0.52)
+            gloss.setColorAt(0.0, QColor(255, 255, 255, 92))
+            gloss.setColorAt(1.0, QColor(255, 255, 255, 0))
+            p.setBrush(gloss)
+            p.drawRect(QRectF(inner.left(), inner.top(), fill_w, inner.height() * 0.52))
+
+            if 1.15 <= elapsed <= 2.05:
+                s_u = (elapsed - 1.15) / 0.90
+                sx = inner.left() - 40.0 + (fill_w + 80.0) * s_u
+                shim = QLinearGradient(sx - 28.0, inner.top(), sx + 28.0, inner.bottom())
+                shim.setColorAt(0.0, QColor(255, 255, 255, 0))
+                shim.setColorAt(0.5, QColor(255, 253, 232, 130))
+                shim.setColorAt(1.0, QColor(255, 255, 255, 0))
+                p.setBrush(shim)
+                p.drawRect(QRectF(inner.left(), inner.top(), fill_w, inner.height()))
+
+            if 0.22 <= elapsed <= 1.48:
+                tip_x = inner.left() + fill_w
+                spark_a = 1.0 if elapsed < 1.25 else max(0.0, 1.0 - (elapsed - 1.25) / 0.23)
+                sp = QRadialGradient(QPointF(tip_x, inner.center().y()), 14.0)
+                sp.setColorAt(0.0, QColor(255, 255, 235, int(round(240 * spark_a))))
+                sp.setColorAt(0.5, QColor(248, 224, 128, int(round(130 * spark_a))))
+                sp.setColorAt(1.0, QColor(248, 224, 128, 0))
+                p.setBrush(sp)
+                p.drawEllipse(QPointF(tip_x, inner.center().y()), 14.0, 12.0)
+
+        p.setPen(QPen(QColor(255, 255, 255, 26), 1.0))
+        for frac in (0.25, 0.50, 0.75):
+            tx = inner.left() + inner.width() * frac
+            p.drawLine(QPointF(tx, inner.top() + 2.0), QPointF(tx, inner.bottom() - 2.0))
+
+        p.restore()
+
+        pct_txt = f"{int(round(self._anim_pct * 100))}%"
+        f_pct = QFont("Segoe UI", 9, QFont.Bold)
+        p.setFont(f_pct)
+        p.setPen(QColor("#f6e5a8"))
+        pct_box = QRectF(bar_r.right() + 8.0, bar_r.top(), pct_col_w, bar_r.height())
+        if delta_pct >= 1:
+            p.drawText(pct_box, Qt.AlignLeft | Qt.AlignVCenter, pct_txt)
+            f_d = QFont("Segoe UI", 8, QFont.Bold)
+            p.setFont(f_d)
+            p.setPen(QColor("#80f088"))
+            p.drawText(pct_box, Qt.AlignRight | Qt.AlignVCenter, f"(+{delta_pct}%)")
+        else:
+            p.drawText(pct_box, Qt.AlignRight | Qt.AlignVCenter, pct_txt)
+
+        p.end()
+
 
 

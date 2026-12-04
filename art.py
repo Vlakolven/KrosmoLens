@@ -1401,6 +1401,54 @@ def resolve_launch_target(base_dir: Path) -> tuple[Path, str, Path]:
     return (launcher, f'"{script}"', base)
 
 
+_WINDOWS_RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def is_windows_startup_enabled(
+    app_name: str = "KrosmoLens",
+    reg_path: str = _WINDOWS_RUN_REG_PATH,
+) -> bool:
+    """Return True when KrosmoLens is registered in HKCU Run startup entries (Windows only)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, reg_path, 0, winreg.KEY_READ) as key:
+            val, _ = winreg.QueryValueEx(key, app_name)
+            return bool(str(val or "").strip())
+    except OSError:
+        return False
+
+
+def set_windows_startup_enabled(
+    enabled: bool,
+    base_dir: Path,
+    app_name: str = "KrosmoLens",
+    reg_path: str = _WINDOWS_RUN_REG_PATH,
+) -> bool:
+    """Register or remove KrosmoLens from current-user Windows startup (HKCU Run, no admin)."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import winreg
+
+        if enabled:
+            exe, args, _wd = resolve_launch_target(base_dir)
+            cmd = f'"{exe}" {args}'.strip() if args else f'"{exe}"'
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, reg_path) as key:
+                winreg.SetValueEx(key, app_name, 0, winreg.REG_SZ, cmd)
+            return True
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, reg_path, 0, winreg.KEY_SET_VALUE) as key:
+            try:
+                winreg.DeleteValue(key, app_name)
+            except FileNotFoundError:
+                pass
+        return True
+    except OSError:
+        return False
+
+
 def update_windows_shortcut_icon(
     target_path: Path,
     ico_path: Path,
@@ -1921,14 +1969,17 @@ def format_item_rarity(
     rarities: tuple[int, ...],
     tr_fn: Any,
 ) -> tuple[str, str]:
-    """Format Wakfu rarity tuple into (localized label, official hex color)."""
-    if not rarities:
-        return ("", "#9be0b0")
-    first_key, _first_color = ITEM_RARITY_META.get(rarities[0], ("rarity_1", "#dedad0"))
-    last_key, color = ITEM_RARITY_META.get(rarities[-1], ("rarity_1", "#dedad0"))
-    if len(rarities) == 1:
-        return (str(tr_fn(first_key)), color)
-    return (f"{tr_fn(first_key)} → {tr_fn(last_key)}", color)
+    """Format Wakfu rarity tuple into (localized label, official hex color).
+
+    Wakfu logs never record the rolled rarity of multi-rarity gear (e.g. a chestplate
+    that exists in Normal/Rare/Mythic/Legendary under the exact same name). To avoid
+    false hype or misleading colors, ONLY items with a single unambiguous rarity return
+    a badge and rarity color; ambiguous/unknown items return ("", neutral slate).
+    """
+    if len(rarities) != 1:
+        return ("", "#c8d4de")
+    key, color = ITEM_RARITY_META.get(rarities[0], ("rarity_1", "#dedad0"))
+    return (str(tr_fn(key)), color)
 
 
 class _WakfuDialogShell(QFrame):

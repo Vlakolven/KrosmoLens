@@ -371,14 +371,16 @@ class TestWakfuParser(unittest.TestCase):
 
         fview = krosmolens.FightDetailView(show_session_compare=True)
         fview.update_fight(fight, state.session, True, 0.0)
-        self.assertIn("#f2dc7e", fview.dmg_val.text())
+        # Multi-element total damage uses neutral ivory color and lists all contributing elements
+        self.assertIn("#f2ead9", fview.dmg_val.text())
         self.assertIn("#d96b43", fview.dmg_sub.text())
         self.assertIn("Fuego", fview.dmg_sub.text())
+        self.assertIn("Agua", fview.dmg_sub.text())
         self.assertIn("#f2dc7e", fview.best_val.text())
 
         sview = krosmolens.SessionTabView()
         sview.update_session(state.session, True, 0.0)
-        self.assertIn("#f2dc7e", sview.dmg_val.text())
+        self.assertIn("#f2ead9", sview.dmg_val.text())
         self.assertIn("#d96b43", sview.best_val.text())
         app.processEvents()
 
@@ -1749,6 +1751,52 @@ class TestWakfuParser(unittest.TestCase):
         self.assertIn("Turn #1/3", card.turn_title.text())
         i18n.set_language("es")
 
+    def test_per_turn_repeat_spell_casts_separate_damage(self) -> None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt5.QtWidgets import QApplication
+        import krosmolens
+        from parser import fight_from_dict, fight_to_dict
+
+        _ = QApplication.instance() or QApplication(sys.argv)
+        st = WakfuState()
+        for line in (
+            " INFO 16:40:00,000 [AWT] - CREATION DU COMBAT",
+            " INFO 16:40:00,010 [AWT] - [_FL_] fightId=711 Jalató breed : 5 [-1] isControlledByAI=true obstacleId : -1 join",
+            " INFO 16:40:00,020 [AWT] - [_FL_] fightId=711 PlayerOne breed : 8 [1] isControlledByAI=false obstacleId : -1 join",
+            " INFO 16:40:01,000 [AWT] - [Información (combate)] PlayerOne lanza el hechizo Espada de Yopuka.",
+            " INFO 16:40:01,100 [AWT] - [Información (combate)] Jalató: -1.200 PdV  (fuego)",
+            " INFO 16:40:02,000 [AWT] - [Información (combate)] PlayerOne lanza el hechizo Espada de Yopuka. (Crítico)",
+            " INFO 16:40:02,100 [AWT] - [Información (combate)] Jalató: -1.850 PdV  (fuego)",
+            " INFO 16:40:03,000 [AWT] - [Información (combate)] PlayerOne lanza el hechizo Espada de Yopuka.",
+            " INFO 16:40:03,100 [AWT] - [Información (combate)] Jalató: -1.100 PdV  (fuego)",
+            " INFO 16:40:05,000 [AWT] - [Información (combate)] 10 segundos devueltos para el siguiente turno.",
+            " INFO 16:40:10,000 [AWT] - [Información (combate)] PlayerOne lanza el hechizo Espada de Yopuka.",
+            " INFO 16:40:10,100 [AWT] - [Información (combate)] Jalató: -950 PdV  (fuego)",
+        ):
+            st.feed_line(line)
+
+        fight = st.current_fight
+        assert fight is not None
+        t1 = fight.turn_history[0]
+        t2 = fight.current_turn
+        self.assertEqual([c.damage for c in t1.cast_list], [1200, 1850, 1100])
+        self.assertEqual([c.is_crit for c in t1.cast_list], [False, True, False])
+        self.assertEqual([c.damage for c in t2.cast_list], [950])
+
+        # Serialization round-trip keeps per-turn cast breakdown
+        restored = fight_from_dict(fight_to_dict(fight))
+        self.assertEqual([c.damage for c in restored.turn_history[0].cast_list], [1200, 1850, 1100])
+
+        # TurnCardWidget shows Turn 1's 3 individual cast damages separately, and Turn 2 shows only 950
+        card = krosmolens.TurnCardWidget()
+        card.update_turn(fight)
+        self.assertIn("950", card.spells_lbl.text())
+        self.assertNotIn("1.850", card.spells_lbl.text())
+        card._select_turn(0)
+        self.assertIn("1.200", card.spells_lbl.text())
+        self.assertIn("1.850", card.spells_lbl.text())
+        self.assertIn("1.100", card.spells_lbl.text())
+
     def test_persistent_history_save_load_and_date_clear(self) -> None:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         from PyQt5.QtWidgets import QApplication
@@ -2022,9 +2070,9 @@ class TestWakfuParser(unittest.TestCase):
                 self.assertEqual(dash.main_stack.count(), 8)
                 self.assertTrue(dash.combat_view._landscape)
                 self.assertIs(dash.history_view._external_detail, dash.history_detail_view)
-                dash.main_tabs.set_current(3, animate=False, emit=True)
+                dash.main_tabs.set_current(2, animate=False, emit=True)
                 app.processEvents()
-                self.assertEqual(dash.main_stack.currentIndex(), 3)
+                self.assertEqual(dash.main_stack.currentIndex(), 2)
                 self.assertEqual(dash.history_view.currentIndex(), 0)
                 self.assertIn("#1", dash.history_detail_view.title_lbl.text())
             finally:
@@ -2399,8 +2447,9 @@ class TestWakfuParser(unittest.TestCase):
             lbl_m, col_m = art.format_item_rarity((3,), i18n.tr)
             self.assertEqual((lbl_m, col_m), ("Mítico", "#f28c28"))
             lbl_rng, col_rng = art.format_item_rarity(cap_rars, i18n.tr)
-            self.assertEqual(lbl_rng, "Raro → Legendario")
-            self.assertEqual(col_rng, "#f2d144")
+            # Multi-rarity gear cannot be identified from log name alone -> omit badge (no false Legendary hype)
+            self.assertEqual(lbl_rng, "")
+            self.assertEqual(col_rng, "#c8d4de")
 
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -2411,7 +2460,7 @@ class TestWakfuParser(unittest.TestCase):
                 encoding="utf-8",
             )
             migrated = audio.load_config(cfg_file)
-            self.assertEqual(migrated["pills_metrics"], ["states", "farm", "alerts", "turns"])
+            self.assertEqual(migrated["pills_metrics"], ["farm", "alerts", "turns", "states"])
 
             log_file = base / "wakfu.log"
             log_file.write_text("", encoding="utf-8")
@@ -2699,8 +2748,8 @@ class TestWakfuParser(unittest.TestCase):
                 merged_names = {r["name"] for r in merged_b["rows"]}
                 self.assertIn("Raíz sombría", merged_names)
                 self.assertIn("Abraknillo", merged_names)
-                self.assertIsNotNone(merged_b.get("xp_block"))
-                self.assertEqual(merged_b["xp_block"]["fights_left"], 10)
+                # XP gain now lives in the dedicated centered XP banner, NOT inside the Loot pill
+                self.assertIsNone(merged_b.get("xp_block"))
                 self.assertTrue(any("233 K" in f for f in merged_b["footer_parts"]))
                 dash.refresh(True, t0 + 53.0)
                 self.assertIn("10", dash.hero_xp_eta_lbl.text())
@@ -3029,9 +3078,9 @@ class TestWakfuParser(unittest.TestCase):
                 self.assertEqual(emp["top_turns"][0]["damage"], 5200)
                 self.assertEqual(emp["enemy_elements"][0]["enemy"], "Abráknido")
 
-                # Switch Dashboard to Tab 6 (Theorycraft) & exercise all 4 sub-tabs + calc persistence
-                dash.main_tabs.set_current(6, animate=False, emit=True)
-                self.assertEqual(dash.main_stack.currentIndex(), 6)
+                # Switch Dashboard to Tab 5 (Theorycraft) & exercise all 4 sub-tabs + calc persistence
+                dash.main_tabs.set_current(5, animate=False, emit=True)
+                self.assertEqual(dash.main_stack.currentIndex(), 5)
                 dash.refresh(rebuild_lists=True, now_wall=time.monotonic())
                 tc = dash.theorycraft_view
                 self.assertEqual(set(win.state.available_build_tags()), {"Agua/Dist", "Fuego/Crít"})
@@ -3683,6 +3732,375 @@ class TestWakfuParser(unittest.TestCase):
             self.assertTrue(len(art._LOADED_I18N_JARS) >= 1)
             self.assertIsNotNone(art._BDATA_INDEX_KEY)
             art.close_jar_caches()
+
+    def test_modes_redesign_settings_tab_universal_solo_filter_and_startup(self) -> None:
+        import time
+        from PyQt5.QtWidgets import QApplication
+        import art
+        import krosmolens as kl
+        import parser as wakfu_parser
+
+        app = QApplication.instance() or QApplication([])
+
+        # 1. Windows startup registry helper (isolated test key, never touches real Run key)
+        if sys.platform == "win32":
+            test_reg = r"Software\KrosmoLensTestStartup"
+            try:
+                self.assertFalse(art.is_windows_startup_enabled("KLTest", reg_path=test_reg))
+                self.assertTrue(
+                    art.set_windows_startup_enabled(True, Path("."), "KLTest", reg_path=test_reg)
+                )
+                self.assertTrue(art.is_windows_startup_enabled("KLTest", reg_path=test_reg))
+                self.assertTrue(
+                    art.set_windows_startup_enabled(False, Path("."), "KLTest", reg_path=test_reg)
+                )
+                self.assertFalse(art.is_windows_startup_enabled("KLTest", reg_path=test_reg))
+            finally:
+                try:
+                    import winreg
+
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, test_reg)
+                except OSError:
+                    pass
+
+        # 2. Integrated Global Session sub-tab, redesigned Modes, Settings tab & Universal/Individual Solo Filter
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            base = Path(tmp_dir)
+            log_file = base / "wakfu.log"
+            log_file.write_text("", encoding="utf-8")
+            win = kl.OverlayWindow(base_dir=base, log_path=log_file, enable_audio=False)
+            try:
+                dash = win.open_dashboard(hide_overlay=True)
+                self.assertEqual(dash.main_stack.count(), 8)
+
+                # Tab 1 merges Character/Loot and Global Session via sub-switch
+                dash.main_tabs.set_current(1, animate=False, emit=True)
+                self.assertEqual(dash.char_sub_stack.currentIndex(), 0)
+                dash._set_char_sub_tab(1)
+                self.assertEqual(dash.char_sub_stack.currentIndex(), 1)
+                dash._set_char_sub_tab(0)
+
+                # Universal Solo-Self button toggles all 3 individual flags, and individual flags remain independent
+                self.assertEqual(win.universal_only_self_state(), "none")
+                win.set_universal_only_self(True)
+                self.assertEqual(win.universal_only_self_state(), "all")
+                self.assertTrue(win.cfg["narrator_only_self"])
+                self.assertTrue(win.cfg["pills_ranking_only_self"])
+                self.assertTrue(win.cfg["states_only_self"])
+
+                win.set_narrator_only_self(False)
+                self.assertEqual(win.universal_only_self_state(), "custom")
+                self.assertFalse(win.cfg["narrator_only_self"])
+                self.assertTrue(win.cfg["pills_ranking_only_self"])
+                self.assertTrue(win.cfg["states_only_self"])
+
+                # States & Party filtering respects states_only_self
+                f = wakfu_parser.FightStats(number=1, active=True)
+                f.active_states[("Héroe", "Furia")] = wakfu_parser.ActiveState(
+                    target="Héroe", name="Furia", is_player=True, level=1, remaining_turns=2
+                )
+                f.active_states[("Jalató", "Lana")] = wakfu_parser.ActiveState(
+                    target="Jalató", name="Lana", is_player=False, level=1, remaining_turns=2
+                )
+                f.party_members["Héroe"] = wakfu_parser.PartyMemberStats(name="Héroe", is_local_player=True, damage_dealt=1200)
+                f.party_members["Aliado"] = wakfu_parser.PartyMemberStats(name="Aliado", is_local_player=False, damage_dealt=900)
+                win.state.player_name = "Héroe"
+                win.state.in_fight = True
+                win.state.current_fight = f
+                dash.states_view.update_states(win.state, win.cfg, f, force=True)
+                self.assertIn("1", dash.states_view.summary_lbl.text())
+                dash.party_view.update_party(f, win.state.session, time.monotonic(), rebuild=True, local_name="Héroe", only_self=True)
+                self.assertIn("1", dash.party_view.summary_lbl.text())
+
+                # Quick display presets & Settings controls
+                win.apply_display_preset("window_only")
+                self.assertFalse(win.cfg["narrator_popup_enabled"])
+                self.assertFalse(win.cfg["pills_enabled"])
+                win.apply_display_preset("streamer_solo")
+                self.assertEqual(win.universal_only_self_state(), "all")
+                win.apply_display_preset("full_hud")
+                self.assertEqual(win.universal_only_self_state(), "none")
+
+                dash.main_tabs.set_current(7, animate=False, emit=True)
+                dash.cfg_volume_slider.setValue(72)
+                self.assertAlmostEqual(win.cfg["volume"], 0.72, places=2)
+                app.processEvents()
+            finally:
+                app.processEvents()
+                win.close()
+
+    def test_rift_turn_sync_floating_deltas_and_xp_banner(self) -> None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import time
+        from PyQt5.QtWidgets import QApplication
+        import i18n
+        import krosmolens as kl
+        import parser as wakfu_parser
+
+        app = QApplication.instance() or QApplication(sys.argv)
+        i18n.set_language("es")
+
+        # 1. Dimensional Rift turn-sync: end-of-turn aura AP tick on another entity must NOT steal turn_actor,
+        # while an authoritative enemy spell cast still does NOT increment local_turn_ends.
+        st = wakfu_parser.WakfuState()
+        st.feed_line(" INFO 21:00:00,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT")
+        st.feed_line(
+            " INFO 21:00:00,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=901 "
+            "Abráknido Ancestral breed : 5 [-1] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (1, 1, 0)}"
+        )
+        st.feed_line(
+            " INFO 21:00:00,020 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=901 "
+            "Leunaam breed : 20 [1] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (2, 2, 0)}"
+        )
+        # Turn 1: local player casts, gets PA/PM/PW/heal/armor, aura ticks on enemy, then turn ends
+        for ln in (
+            " INFO 21:00:02,000 [AWT-EventQueue-0] - [Información (combate)] Leunaam lanza el hechizo Hidrólisis.",
+            " INFO 21:00:02,050 [AWT-EventQueue-0] - [Información (combate)] Leunaam: 2 PA (Asesino)",
+            " INFO 21:00:02,060 [AWT-EventQueue-0] - [Información (combate)] Leunaam: 1 PM",
+            " INFO 21:00:02,070 [AWT-EventQueue-0] - [Información (combate)] Leunaam: 1 PW",
+            " INFO 21:00:02,080 [AWT-EventQueue-0] - [Información (combate)] Leunaam: +1 250 PdV",
+            " INFO 21:00:02,090 [AWT-EventQueue-0] - [Información (combate)] Leunaam: 640 Armadura",
+            " INFO 21:00:02,100 [AWT-EventQueue-0] - [Información (combate)] Abráknido Ancestral: 2 PA (Belaura marfil)",
+            " INFO 21:00:05,000 [AWT-EventQueue-0] - [Información (combate)] 18 segundos devueltos para el siguiente turno.",
+        ):
+            st.feed_line(ln)
+        f = st.current_fight
+        self.assertIsNotNone(f)
+        self.assertEqual(f.turns, 2)
+        self.assertEqual(f.local_turn_ends, 1)
+        self.assertEqual(f.local_turn_ends + 1, f.turns)
+
+        # Enemy casts a spell before a turn-end line -> must NOT increment local_turn_ends
+        st.feed_line(
+            " INFO 21:00:06,000 [AWT-EventQueue-0] - [Información (combate)] Abráknido Ancestral lanza el hechizo Raíz."
+        )
+        st.feed_line(
+            " INFO 21:00:07,000 [AWT-EventQueue-0] - [Información (combate)] 10 segundos devueltos para el siguiente turno."
+        )
+        self.assertEqual(f.local_turn_ends, 1)
+
+        # Turn 2: local player idles/passes turn (turn_actor is None) -> fallback to local player increments
+        st.feed_line(
+            " INFO 21:00:10,000 [AWT-EventQueue-0] - [Información (combate)] 25 segundos devueltos para el siguiente turno."
+        )
+        self.assertEqual(f.local_turn_ends, 2)
+
+        # Floating deltas exclude PA/PM/PW and track heal, armor, and incoming damage (with Armor vs HP split)
+        kinds_amounts = [(d["kind"], d["amount"]) for d in st.floating_deltas]
+        self.assertEqual(
+            kinds_amounts,
+            [("heal", 1250), ("armor", 640)],
+        )
+        # Incoming hit exceeding local armor pool (640) splits into 640 armor + 360 HP (total 1000)
+        st.feed_line(
+            " INFO 21:00:11,000 [AWT-EventQueue-0] - [Información (combate)] Leunaam: -1.000 PdV  (tierra)"
+        )
+        ev_split = st.floating_deltas[-1]
+        self.assertEqual(ev_split["kind"], "damage_taken")
+        self.assertEqual(ev_split["amount"], 1000)
+        self.assertEqual(ev_split["armor_dmg"], 640)
+        self.assertEqual(ev_split["hp_dmg"], 360)
+        self.assertEqual(f.local_armor_pool, 0)
+        # Subsequent hit with 0 armor goes 100% to HP
+        st.feed_line(
+            " INFO 21:00:12,000 [AWT-EventQueue-0] - [Información (combate)] Leunaam: -450 PdV  (tierra)"
+        )
+        ev_hp = st.floating_deltas[-1]
+        self.assertEqual((ev_hp["amount"], ev_hp["armor_dmg"], ev_hp["hp_dmg"]), (450, 0, 450))
+        # New armor + smaller hit -> 100% absorbed by armor (0 HP lost, remaining armor tracked)
+        st.feed_line(
+            " INFO 21:00:13,000 [AWT-EventQueue-0] - [Información (combate)] Leunaam: 800 Armadura"
+        )
+        st.feed_line(
+            " INFO 21:00:13,500 [AWT-EventQueue-0] - [Información (combate)] Leunaam: -300 PdV  (tierra)"
+        )
+        ev_arm = st.floating_deltas[-1]
+        self.assertEqual((ev_arm["amount"], ev_arm["armor_dmg"], ev_arm["hp_dmg"]), (300, 300, 0))
+        self.assertEqual(f.local_armor_pool, 500)
+
+        # XP gain event emitted for centered XP banner
+        st.feed_line(
+            " INFO 21:00:15,000 [AWT-EventQueue-0] - [Información (combate)] "
+            "Leunaam: +18.000.000 puntos de XP.  Próximo nivel en: 90.000.000."
+        )
+        self.assertEqual(st.xp_gain_seq, 1)
+        self.assertIsNotNone(st.last_xp_event)
+        self.assertEqual(st.last_xp_event["xp"], 18_000_000)
+        self.assertGreater(st.last_xp_event["new_pct"], 0.0)
+
+        # 2. UI windows (FloatingDeltaOverlayWindow, XpProgressBannerWindow) & Modos controls
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            base = Path(tmp_dir)
+            log_file = base / "wakfu.log"
+            log_file.write_text("", encoding="utf-8")
+            win = kl.OverlayWindow(base_dir=base, log_path=log_file, enable_audio=False)
+            try:
+                dash = win.open_dashboard(hide_overlay=True)
+                t0 = time.monotonic()
+
+                # Coalescing within 0.16s (combining armor/HP breakdown) & paint verification
+                win.delta_overlay.push_delta("damage_taken", 1000, now_wall=t0, armor_dmg=640, hp_dmg=360)
+                win.delta_overlay.push_delta("damage_taken", 450, now_wall=t0 + 0.05, armor_dmg=0, hp_dmg=450)
+                self.assertEqual(len(win.delta_overlay._items), 1)
+                self.assertEqual(win.delta_overlay._items[0]["amount"], 1450)
+                self.assertEqual(win.delta_overlay._items[0]["armor_dmg"], 640)
+                self.assertEqual(win.delta_overlay._items[0]["hp_dmg"], 810)
+                self.assertIn("640", win.delta_overlay._items[0]["subtext"])
+                self.assertIn("810", win.delta_overlay._items[0]["subtext"])
+                win.delta_overlay.trigger_sample(now_wall=t0 + 0.5)
+                self.assertFalse(win.delta_overlay.grab().isNull())
+
+                # Screen-edge vignette flash renders for hit (red), heal (green) & armor (cyan)
+                for fk in ("damage_taken", "heal", "armor"):
+                    win.screen_vignette.flash(fk, screen_index=0)
+                    win.screen_vignette._age = win.screen_vignette.RAMP_IN_S
+                    self.assertTrue(win.screen_vignette.isVisible())
+                    self.assertFalse(win.screen_vignette.grab().isNull())
+                win.screen_vignette.stop()
+                self.assertFalse(win.screen_vignette.isVisible())
+
+                # Calibration mode opens 3 real-pill previews (268x62), supports Grouped container vs Separate toggle,
+                # saves coordinates, hides all handles + container cleanly on save, and supports top-down animation side
+                win.toggle_delta_overlay_calibrate()
+                self.assertTrue(win.delta_overlay.is_calibrating())
+                self.assertEqual(len(win.delta_overlay._handles), 3)
+                self.assertTrue(all(h.isVisible() for h in win.delta_overlay._handles.values()))
+                self.assertTrue(all((h.width(), h.height()) == (268, 62) for h in win.delta_overlay._handles.values()))
+                self.assertTrue(win.delta_overlay._save_bar.isVisible())
+                self.assertTrue(win.delta_overlay.is_group_mode())
+                self.assertTrue(win.delta_overlay._group_container.isVisible())
+                before_pts = {k: h.anchor_pos() for k, h in win.delta_overlay._handles.items()}
+                win.delta_overlay._move_all_handles_by(24, -18)
+                for k, (bx, by) in before_pts.items():
+                    self.assertEqual(win.delta_overlay._handles[k].anchor_pos(), (bx + 24, by - 18))
+                # Toggle to Separate mode -> container hides, individual anchors move freely
+                win.delta_overlay.toggle_group_mode()
+                self.assertFalse(win.delta_overlay.is_group_mode())
+                self.assertFalse(win.delta_overlay._group_container.isVisible())
+                win.delta_overlay.set_lane_anchor("damage_taken", 320, 610)
+                win.delta_overlay.set_lane_anchor("heal", 150, 590)
+                win.toggle_delta_overlay_calibrate()
+                self.assertFalse(win.delta_overlay.is_calibrating())
+                self.assertFalse(any(h.isVisible() for h in win.delta_overlay._handles.values()))
+                self.assertFalse(win.delta_overlay._group_container.isVisible())
+                self.assertFalse(win.delta_overlay._save_bar.isVisible())
+                self.assertEqual(win.cfg["delta_overlay_pos"]["damage_taken"], {"x": 320, "y": 610})
+                self.assertEqual(win.cfg["delta_overlay_pos"]["heal"], {"x": 150, "y": 590})
+                win.reset_delta_overlay_positions()
+                self.assertEqual(win.cfg["delta_overlay_pos"], {})
+
+                # Top-down floating pill side: horizontal top anchors + clean top-down render + cycle right->left->top->right
+                win.set_delta_overlay_side("top")
+                self.assertEqual(win.cfg["delta_overlay_side"], "top")
+                top_pos = win.delta_overlay.positions_dict()
+                self.assertEqual(top_pos["damage_taken"]["y"], top_pos["heal"]["y"])
+                self.assertLess(top_pos["damage_taken"]["x"], top_pos["heal"]["x"])
+                self.assertLess(top_pos["heal"]["x"], top_pos["armor"]["x"])
+                win.delta_overlay.push_delta("damage_taken", 980, now_wall=t0 + 1.0, armor_dmg=400, hp_dmg=580)
+                self.assertFalse(win.delta_overlay.grab("damage_taken").isNull())
+                win.set_delta_overlay_side("right")
+                dash._toggle_delta_side()
+                self.assertEqual(win.cfg["delta_overlay_side"], "left")
+                dash._toggle_delta_side()
+                self.assertEqual(win.cfg["delta_overlay_side"], "top")
+                dash._toggle_delta_side()
+                self.assertEqual(win.cfg["delta_overlay_side"], "right")
+
+                # Centered XP banner starts cleanly at frame 0 (never half-skipped) and renders cleanly
+                win.xp_banner.trigger_sample()
+                self.assertEqual(win.xp_banner._anim_t, 0.0)
+                self.assertIn("6", win.xp_banner._right_text)
+                self.assertFalse(win.xp_banner.grab().isNull())
+                win.xp_banner.show_xp_gain(xp_gained=50_000_000, levels=1, prev_pct=0.8, new_pct=1.0)
+                self.assertFalse(win.xp_banner.grab().isNull())
+
+                # Modos tab toggles persist settings cleanly
+                dash.main_tabs.set_current(6, animate=False, emit=True)
+                dash.modes_delta_toggle.click()
+                self.assertFalse(win.cfg["delta_overlay_enabled"])
+                dash.modes_delta_toggle.click()
+                self.assertTrue(win.cfg["delta_overlay_enabled"])
+                dash.modes_xp_banner_toggle.click()
+                self.assertFalse(win.cfg["xp_banner_enabled"])
+                dash.modes_xp_banner_toggle.click()
+                self.assertTrue(win.cfg["xp_banner_enabled"])
+
+                # Dedicated Ranking floating toggle syncs cleanly with pills_metrics['states']
+                self.assertIn("states", win.cfg["pills_metrics"])
+                dash.modes_ranking_toggle.click()
+                self.assertNotIn("states", win.cfg["pills_metrics"])
+                dash.modes_ranking_toggle.click()
+                self.assertIn("states", win.cfg["pills_metrics"])
+
+                # Redesigned animated Ranking pill updates IN-PLACE (zero widget teardown!)
+                win.pill_hud.reset_tracking()
+                r_snap1 = {
+                    "round_turn": 1,
+                    "top_damage": [("Leunaam", 4200, False), ("Aliado2", 2900, False), ("Aliado3", 1800, False)],
+                    "best_crit": (2100, "Leunaam", "Hidrólisis", False),
+                    "best_hit": (1600, "Aliado2", "Flecha", False),
+                    "best_heal": (950, "Aliado4", False),
+                    "best_armor": (1200, "Aliado5", False),
+                }
+                win.pill_hud._render_pills(
+                    [{"kind": "ranking", "order": 1, "accent": "#f0c869", "ranking": r_snap1, "created_at": t0, "expires": t0 + 12.0}],
+                    screen_index=0,
+                    position="left",
+                )
+                first_card = win.pill_hud._cards[0]
+                self.assertFalse(first_card.grab().isNull())
+                r_snap2 = dict(r_snap1)
+                r_snap2["round_turn"] = 2
+                r_snap2["top_damage"] = [("Aliado2", 6100, False), ("Leunaam", 4200, False), ("Aliado3", 2300, False)]
+                win.pill_hud._render_pills(
+                    [{"kind": "ranking", "order": 1, "accent": "#f0c869", "ranking": r_snap2, "created_at": t0, "expires": t0 + 12.0}],
+                    screen_index=0,
+                    position="left",
+                )
+                self.assertIs(win.pill_hud._cards[0], first_card)
+                # Non-floating HUD pills support Smash slide-in/out & glint animation cleanly
+                win.pill_hud._on_slide_step(0.5)
+                win.pill_hud._on_glint_step(0.5)
+                self.assertAlmostEqual(first_card._glint_t, 0.5, places=2)
+                win.pill_hud._on_slide_step(1.0)
+                self.assertFalse(win.pill_hud.grab().isNull())
+
+                # 6-player group fight podium + Winners history + JSON round-trip persistence
+                gf = wakfu_parser.FightStats(number=10, active=False, start_clock="21:30")
+                gf.enemies.add("Ogrest")
+                for nm, dmg, loc in (
+                    ("Leunaam", 18500, True),
+                    ("Kuro", 22400, False),
+                    ("Sora", 14200, False),
+                    ("Mina", 9100, False),
+                    ("Taro", 6300, False),
+                    ("Zed", 4100, False),
+                ):
+                    gf.players.add(nm)
+                    gf.party_members[nm] = wakfu_parser.PartyMemberStats(
+                        name=nm, is_local_player=loc, damage_dealt=dmg, healing_done=1200 if nm == "Mina" else 0
+                    )
+                    gf.record_ranking("damage", nm, dmg, spell="Golpe", is_crit=(nm == "Kuro"), is_enemy=False)
+                rt_gf = wakfu_parser.fight_from_dict(wakfu_parser.fight_to_dict(gf))
+                self.assertEqual(rt_gf.ranking_best_crit[1], "Kuro")
+                win.state.player_name = "Leunaam"
+                win.state.fight_history.append(rt_gf)
+                summary = win.state.ranking_history_summary(only_groups=True)
+                self.assertEqual(summary["total_fights"], 1)
+                self.assertEqual(summary["winners"][0]["name"], "Kuro")
+                self.assertEqual(summary["winners"][0]["wins"], 1)
+                self.assertEqual([e["name"] for e in summary["fights"][0]["top3"]], ["Kuro", "Leunaam", "Sora"])
+                self.assertEqual(len(summary["fights"][0]["all_ranked"]), 6)
+
+                # Dashboard Tab 2 -> Ranking & Winners sub-tab renders cleanly
+                dash.main_tabs.set_current(2, animate=False, emit=True)
+                dash._set_hist_sub_tab(1)
+                self.assertEqual(dash.hist_sub_stack.currentIndex(), 1)
+                self.assertIn("Kuro", dash.ranking_history_view.summary_lbl.text())
+                app.processEvents()
+            finally:
+                app.processEvents()
+                win.close()
 
 
 if __name__ == "__main__":

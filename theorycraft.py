@@ -24,7 +24,7 @@ from PyQt5.QtWidgets import (
 )
 
 from art import load_game_qpixmap, load_spell_qpixmap, monster_display_name, spell_display_name
-from i18n import tr, tr_element
+from i18n import get_language, tr, tr_element
 from parser import FightStats, WakfuState
 
 _ORIENTATION_MULTS: tuple[tuple[str, float], ...] = (
@@ -255,6 +255,9 @@ class TheorycraftView(QWidget):
             ELEM_COLORS,
             _FitWidthScrollArea,
             _SCROLLBAR_QSS,
+            _SMASH_BTN_NEUTRAL,
+            _SmashKpiTile,
+            _WakfuCopperBar,
             _bind_i18n,
             _clear_layout,
             fmt_compact,
@@ -271,6 +274,9 @@ class TheorycraftView(QWidget):
         self._fmt_stopwatch = fmt_stopwatch
         self._scroll_cls = _FitWidthScrollArea
         self._scrollbar_qss = _SCROLLBAR_QSS
+        self._smash_btn_css = _SMASH_BTN_NEUTRAL
+        self._smash_kpi_cls = _SmashKpiTile
+        self._copper_bar_cls = _WakfuCopperBar
         self._bind_i18n = _bind_i18n
 
         self._on_set_active_build = on_set_active_build
@@ -294,34 +300,29 @@ class TheorycraftView(QWidget):
         card = QFrame()
         card.setObjectName("tcCard")
         card.setStyleSheet(
-            "QFrame#tcCard { background: rgba(24, 28, 35, 232); "
-            "border: 1px solid #3c424d; border-radius: 6px; }"
+            "QFrame#tcCard { "
+            "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 rgba(27, 32, 42, 246), stop:1 rgba(16, 20, 27, 250)); "
+            "border: 1px solid #445062; border-top: 1px solid #c2a96e; border-radius: 7px; }"
         )
         lay = QVBoxLayout(card)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
 
-        hdr = QFrame()
-        hdr.setFixedHeight(26)
-        hdr.setStyleSheet(
-            "QFrame { background: rgba(34, 38, 46, 235); "
-            "border-bottom: 1px solid #484236; "
-            "border-top-left-radius: 5px; border-top-right-radius: 5px; }"
-        )
+        hdr = self._copper_bar_cls(height=28)
         hl = QHBoxLayout(hdr)
-        hl.setContentsMargins(8, 2, 8, 2)
+        hl.setContentsMargins(10, 2, 10, 2)
         hl.setSpacing(6)
         ico = QLabel()
         ico.setFixedSize(14, 14)
         ico.setStyleSheet("background: transparent; border: none;")
-        pm = load_game_qpixmap(icon_name, 13, accent)
+        pm = load_game_qpixmap(icon_name, 14, accent)
         if pm is not None and not pm.isNull():
             ico.setPixmap(pm)
         hl.addWidget(ico)
-        tl = self._bind_i18n(QLabel(tr(title_key).upper()), title_key)
+        tl = self._bind_i18n(QLabel(tr(title_key).upper()), title_key, upper=True)
         tl.setStyleSheet(
-            f"color: {accent}; font-size: 10px; font-weight: bold; "
-            "letter-spacing: 0.4px; background: transparent; border: none;"
+            f"color: #fff6dc; font-size: 11px; font-weight: bold; "
+            "letter-spacing: 0.7px; background: transparent; border: none;"
         )
         hl.addWidget(tl, 1)
         lay.addWidget(hdr)
@@ -329,8 +330,8 @@ class TheorycraftView(QWidget):
         body = QWidget()
         body.setStyleSheet("background: transparent;")
         bl = QVBoxLayout(body)
-        bl.setContentsMargins(8, 7, 8, 8)
-        bl.setSpacing(6)
+        bl.setContentsMargins(9, 8, 9, 9)
+        bl.setSpacing(7)
         lay.addWidget(body, 1)
         return card, bl
 
@@ -356,20 +357,17 @@ class TheorycraftView(QWidget):
             "QComboBox QAbstractItemView { background: #1d2128; color: #f5efe1; "
             "selection-background-color: #4c4435; border: 1px solid #756950; }"
         )
-        btn_css = (
-            "QPushButton { background: #232832; color: #ece5d5; border: 1px solid #524c3e; "
-            "border-radius: 4px; font-size: 10px; font-weight: bold; padding: 3px 9px; }"
-            "QPushButton:hover { background: #463f31; border-color: #e8d189; color: #ffffff; }"
-        )
+        btn_css = self._smash_btn_css
 
-        # --- Top Bar: 3 Sub-tab buttons + Active Build Tagger ---
+        # --- Top Bar: 4 Smash Sub-tab Plaques + Active Build Tagger ---
         top_bar = QFrame()
         top_bar.setStyleSheet(
-            "QFrame { background: rgba(24, 28, 35, 232); border: 1px solid #3c424d; border-radius: 6px; }"
+            "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(28, 34, 45, 244), stop:1 rgba(18, 22, 30, 248)); "
+            "border: 1px solid #445062; border-left: 3px solid #fae492; border-radius: 7px; }"
         )
         tl = QHBoxLayout(top_bar)
-        tl.setContentsMargins(8, 5, 8, 5)
-        tl.setSpacing(6)
+        tl.setContentsMargins(10, 6, 10, 6)
+        tl.setSpacing(7)
 
         self._sub_btns: list[QPushButton] = []
         for idx, (lbl_key, ico) in enumerate(
@@ -383,8 +381,8 @@ class TheorycraftView(QWidget):
             b = self._bind_i18n(QPushButton(tr(lbl_key)), lbl_key)
             b.setCheckable(True)
             b.setCursor(Qt.PointingHandCursor)
-            b.setFixedHeight(26)
-            pm = load_game_qpixmap(ico, 12, "#f0d998")
+            b.setFixedHeight(29)
+            pm = load_game_qpixmap(ico, 13, "#fae492")
             if pm is not None and not pm.isNull():
                 b.setIcon(QIcon(pm))
                 b.setIconSize(pm.size())
@@ -483,12 +481,14 @@ class TheorycraftView(QWidget):
             active = i == self._sub_idx
             b.setChecked(active)
             b.setStyleSheet(
-                "QPushButton { background: rgba(98, 86, 56, 228); color: #fff6dc; "
-                "border: 1px solid #e8d189; border-radius: 4px; font-size: 10px; font-weight: bold; padding: 3px 10px; }"
+                "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(132, 112, 66, 240), stop:1 rgba(64, 54, 34, 240)); "
+                "color: #fff9e6; border: 1px solid #fae492; border-left: 3px solid #ffffff; "
+                "border-radius: 5px; font-size: 10.5px; font-weight: bold; padding: 3px 12px; }"
                 if active
-                else "QPushButton { background: #1d2129; color: #a7aeb8; "
-                "border: 1px solid #353c48; border-radius: 4px; font-size: 10px; font-weight: bold; padding: 3px 10px; }"
-                "QPushButton:hover { border-color: #9e8d62; color: #f4efe0; }"
+                else "QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #242a34, stop:1 #171c23); "
+                "color: #a8b4c0; border: 1px solid #353f4d; border-left: 2px solid #495668; "
+                "border-radius: 5px; font-size: 10.5px; font-weight: bold; padding: 3px 12px; }"
+                "QPushButton:hover { background: #303744; border-color: #e8d189; border-left-color: #fae492; color: #ffffff; }"
             )
         if trigger_catalog and self._sub_idx == 0 and self.builder_view.catalog is None:
             self.builder_view.ensure_catalog_loaded(force_refresh=False)
@@ -513,23 +513,24 @@ class TheorycraftView(QWidget):
 
     # --- SUB-PAGE 0: EMPIRICAL ANALYSIS ---
     def _help_bar(self, key: str) -> QWidget:
-        """Small explainer strip shown at the top of each Theorycraft sub-page."""
+        """Sleek Smash explainer strip shown at the top of each Theorycraft sub-page."""
         w = QFrame()
         w.setStyleSheet(
-            "QFrame { background: rgba(30, 42, 50, 210); border: 1px solid #2f5a64; border-radius: 5px; }"
+            "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(22, 48, 58, 228), stop:1 rgba(18, 24, 32, 228)); "
+            "border: 1px solid #386e7a; border-left: 3px solid #68d8e6; border-radius: 5px; }"
         )
         hl = QHBoxLayout(w)
-        hl.setContentsMargins(9, 5, 9, 5)
+        hl.setContentsMargins(10, 5, 10, 5)
         hl.setSpacing(7)
         ico = QLabel("ℹ")
         ico.setStyleSheet(
-            "color: #8fd0da; font-size: 12px; font-weight: bold; background: transparent; border: none;"
+            "color: #7ee8f4; font-size: 12px; font-weight: bold; background: transparent; border: none;"
         )
         hl.addWidget(ico)
         txt = self._bind_i18n(QLabel(tr(key)), key)
         txt.setWordWrap(True)
         txt.setStyleSheet(
-            "color: #c4d4da; font-size: 9.5px; background: transparent; border: none;"
+            "color: #d6e4ea; font-size: 10px; background: transparent; border: none;"
         )
         hl.addWidget(txt, 1)
         return w
@@ -563,7 +564,7 @@ class TheorycraftView(QWidget):
         lay.addLayout(top_row)
 
         kpi_row = QHBoxLayout()
-        kpi_row.setSpacing(6)
+        kpi_row.setSpacing(9)
         self._emp_kpis: dict[str, tuple[QLabel, QLabel]] = {}
         for kkey, lbl_key, col in (
             ("dps", "tc_kpi_dps", "#6fc2e8"),
@@ -571,19 +572,17 @@ class TheorycraftView(QWidget):
             ("crit", "tc_kpi_crit", "#ffd85c"),
             ("peak", "tc_kpi_peak", "#9be0b0"),
         ):
-            box = QFrame()
-            box.setStyleSheet(
-                "QFrame { background: rgba(21, 25, 32, 232); border: 1px solid #39404c; border-radius: 5px; }"
-            )
+            box = self._smash_kpi_cls(col)
+            box.setMinimumHeight(74)
             bl = QVBoxLayout(box)
-            bl.setContentsMargins(9, 5, 9, 6)
-            bl.setSpacing(1)
+            bl.setContentsMargins(14, 7, 10, 7)
+            bl.setSpacing(2)
             kl = self._bind_i18n(QLabel(tr(lbl_key).upper()), lbl_key)
-            kl.setStyleSheet("color: #969fa9; font-size: 9px; font-weight: bold; background: transparent; border: none;")
+            kl.setStyleSheet("color: #b4c4ce; font-size: 9.5px; font-weight: bold; letter-spacing: 0.6px; background: transparent; border: none;")
             vl = QLabel("—")
-            vl.setStyleSheet(f"color: {col}; font-size: 14px; font-weight: bold; background: transparent; border: none;")
+            vl.setStyleSheet(f"color: {col}; font-size: 20px; font-weight: bold; background: transparent; border: none;")
             sl = QLabel("")
-            sl.setStyleSheet("color: #8f98a6; font-size: 9px; background: transparent; border: none;")
+            sl.setStyleSheet("color: #9cb0bc; font-size: 9.5px; background: transparent; border: none;")
             bl.addWidget(kl)
             bl.addWidget(vl)
             bl.addWidget(sl)
@@ -1238,10 +1237,17 @@ class TheorycraftView(QWidget):
             self._load_calc_from_cfg(cfg)
 
         active_tag = str(cfg.get("active_build_tag", "") or "")
+        hist = state.fight_history
+        last_f = hist[-1] if hist else None
         sig = (
-            state.version,
-            len(state.fight_history),
+            len(hist),
+            last_f.number if last_f is not None else 0,
+            last_f.damage_dealt if last_f is not None else 0,
             state.player_name,
+            state.player_breed,
+            state.player_sex,
+            state.character_switch_seq,
+            get_language(),
             active_tag,
             self._emp_scope,
             self._ab_a,
