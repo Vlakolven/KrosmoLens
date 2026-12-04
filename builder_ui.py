@@ -581,7 +581,7 @@ class _ItemCard(QFrame):
                     il.setFixedSize(12, 12)
                     il.setStyleSheet("background: transparent; border: none;")
                     if ico:
-                        pm = load_game_qpixmap(ico, 11, col)
+                        pm = load_game_qpixmap(ico, 11)
                         if pm is not None and not pm.isNull():
                             il.setPixmap(pm)
                     cl_lay.addWidget(il)
