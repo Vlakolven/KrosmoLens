@@ -466,6 +466,19 @@ _STAT_CARD_COLORS: dict[str, str] = {
     "elem_res": "#7ad0ff",
     "fire_res": "#ff9d6e", "water_res": "#6ec8ff", "earth_res": "#c8a86e", "air_res": "#b8f0d0",
 }
+_STAT_CARD_ICONS: dict[str, str] = {
+    "ap": "stat_ap", "wp": "stat_wp", "mp": "stat_mp", "hp": "hp",
+    "range": "stat_range", "crit_pct": "stat_crit_pct", "block": "block",
+    "elem_mastery": "stat_elem", "dist_mastery": "stat_dist", "melee_mastery": "stat_melee",
+    "crit_mastery": "crit", "rear_mastery": "stat_rear", "berserk_mastery": "stat_berserk",
+    "heal_mastery": "heal", "crit_res": "stat_res_crit", "rear_res": "stat_res_rear",
+    "dodge": "stat_dodge", "lock": "stat_lock", "init": "stat_init",
+    "willpower": "stat_will", "wisdom": "stat_wis",
+    "armor_given": "stat_armor_given", "armor_received": "stat_armor_recv",
+    "elem_res": "stat_res",
+    "fire_res": "stat_res_fire", "water_res": "stat_res_water",
+    "earth_res": "stat_res_earth", "air_res": "stat_res_air",
+}
 _STAT_CARD_ORDER: tuple[str, ...] = (
     "ap", "wp", "mp", "hp", "range", "crit_pct", "block",
     "elem_mastery", "dist_mastery", "melee_mastery", "crit_mastery",
@@ -476,25 +489,25 @@ _STAT_CARD_ORDER: tuple[str, ...] = (
 )
 
 
-def _item_stat_entries(item: dict[str, Any]) -> list[tuple[str, str, str]]:
-    """Return (label, value_text, color) triples for a picker card, stat-order preserved."""
+def _item_stat_entries(item: dict[str, Any]) -> list[tuple[str, str, str, str]]:
+    """Return (label, value_text, color, icon_name) tuples for a picker card."""
     s = item.get("s") or {}
-    entries: list[tuple[str, str, str]] = []
+    entries: list[tuple[str, str, str, str]] = []
     seen: set[str] = set()
     for k in _STAT_CARD_ORDER:
         val = int(s.get(k, 0))
         if val != 0:
             seen.add(k)
-            entries.append((_stat_short_label(k), f"{'+' if val > 0 else ''}{val}", _STAT_CARD_COLORS.get(k, "#cfd6e4")))
+            entries.append((_stat_short_label(k), f"{'+' if val > 0 else ''}{val}", _STAT_CARD_COLORS.get(k, "#cfd6e4"), _STAT_CARD_ICONS.get(k, "")))
     if item.get("re"):
         val, _n = item["re"]
-        entries.append((_stat_short_label("elem_mastery"), f"+{val}", _STAT_CARD_COLORS["elem_mastery"]))
+        entries.append((_stat_short_label("elem_mastery"), f"+{val}", _STAT_CARD_COLORS["elem_mastery"], "stat_elem"))
     if item.get("rr"):
         val, _n = item["rr"]
-        entries.append((_stat_short_label("elem_res"), f"+{val}", _STAT_CARD_COLORS["elem_res"]))
+        entries.append((_stat_short_label("elem_res"), f"+{val}", _STAT_CARD_COLORS["elem_res"], "stat_res"))
     for k, val in s.items():
         if k not in seen and int(val) != 0:
-            entries.append((_stat_short_label(k), f"{'+' if int(val) > 0 else ''}{int(val)}", _STAT_CARD_COLORS.get(k, "#cfd6e4")))
+            entries.append((_stat_short_label(k), f"{'+' if int(val) > 0 else ''}{int(val)}", _STAT_CARD_COLORS.get(k, "#cfd6e4"), _STAT_CARD_ICONS.get(k, "")))
     return entries
 
 
@@ -552,16 +565,33 @@ class _ItemCard(QFrame):
 
         stats = _item_stat_entries(item)
         if stats:
-            chips = QHBoxLayout()
-            chips.setContentsMargins(0, 0, 0, 0)
-            chips.setSpacing(10)
-            for lbl, val, col in stats[:10]:
-                cl = QLabel(f'<span style="color:{col};font-weight:bold;">{html.escape(val)}</span> <span style="color:#8d97a5;font-size:9px;">{html.escape(lbl)}</span>')
-                cl.setTextFormat(Qt.RichText)
-                cl.setStyleSheet("background: transparent; border: none;")
-                chips.addWidget(cl)
-            chips.addStretch(1)
-            right.addLayout(chips)
+            for chunk in (stats[:5], stats[5:10]):
+                if not chunk:
+                    continue
+                chips = QHBoxLayout()
+                chips.setContentsMargins(0, 0, 0, 0)
+                chips.setSpacing(8)
+                for lbl, val, col, ico in chunk:
+                    chip = QWidget()
+                    chip.setStyleSheet("background: transparent;")
+                    cl_lay = QHBoxLayout(chip)
+                    cl_lay.setContentsMargins(0, 0, 0, 0)
+                    cl_lay.setSpacing(3)
+                    il = QLabel()
+                    il.setFixedSize(12, 12)
+                    il.setStyleSheet("background: transparent; border: none;")
+                    if ico:
+                        pm = load_game_qpixmap(ico, 11, col)
+                        if pm is not None and not pm.isNull():
+                            il.setPixmap(pm)
+                    cl_lay.addWidget(il)
+                    tl = QLabel(f'<span style="color:{col};font-weight:bold;">{html.escape(val)}</span> <span style="color:#8d97a5;font-size:9px;">{html.escape(lbl)}</span>')
+                    tl.setTextFormat(Qt.RichText)
+                    tl.setStyleSheet("background: transparent; border: none;")
+                    cl_lay.addWidget(tl)
+                    chips.addWidget(chip)
+                chips.addStretch(1)
+                right.addLayout(chips)
         else:
             empty = QLabel("—")
             empty.setStyleSheet("color: #5c6470; font-size: 10px; background: transparent; border: none;")
