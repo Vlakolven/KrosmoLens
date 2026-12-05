@@ -4085,8 +4085,8 @@ class ScreenVignetteOverlayWindow(QWidget):
 class XpProgressBannerWindow(QWidget):
     """Bottom-right click-through vertical XP progress banner with silky frame-stepped 60 FPS animation."""
 
-    BANNER_W = 104
-    BANNER_H = 340
+    BANNER_W = 120
+    BANNER_H = 360
     TOTAL_S = 5.45
 
     def __init__(self) -> None:
@@ -4400,7 +4400,7 @@ class XpProgressBannerWindow(QWidget):
 
         # 3. Top-center Wakfu Star Medallion
         pulse = max(0.0, 1.0 - abs(elapsed - 0.78) * 0.9) if elapsed < 1.9 else 0.15
-        self._draw_star_emblem(p, card.center().x(), card.top() + 30.0, 16.0, lvlup, pulse)
+        self._draw_star_emblem(p, card.center().x(), card.top() + 32.0, 16.0, lvlup, pulse)
 
         # 4. Centered animated XP gained text, elided to card width
         f_main = QFont("Segoe UI", 10, QFont.Bold)
@@ -4418,27 +4418,31 @@ class XpProgressBannerWindow(QWidget):
             f_main.setPointSize(8)
             p.setFont(f_main)
         left_txt = p.fontMetrics().elidedText(left_txt, Qt.ElideRight, int(avail_w))
-        hdr_rect = QRectF(card.left(), card.top() + 50.0, card.width(), 20.0)
+        hdr_rect = QRectF(card.left(), card.top() + 56.0, card.width(), 20.0)
         p.setPen(QColor(0, 0, 0, 170))
         p.drawText(hdr_rect.translated(0.0, 1.5), Qt.AlignCenter, left_txt)
         p.setPen(left_col)
         p.drawText(hdr_rect, Qt.AlignCenter, left_txt)
 
-        # 5. ETA pill centered under the XP text
+        # 5. ETA pill centered under the XP text, capped to card width
         if self._right_text:
             f_eta = QFont("Segoe UI", 7, QFont.Bold)
             p.setFont(f_eta)
-            eta_w = p.fontMetrics().horizontalAdvance(self._right_text) + 14.0
-            pill_r = QRectF(card.center().x() - eta_w / 2.0, card.top() + 76.0, eta_w, 18.0)
+            max_eta = card.width() - 8.0
+            eta_txt = p.fontMetrics().elidedText(
+                self._right_text, Qt.ElideRight, int(max_eta - 14.0)
+            )
+            eta_w = min(p.fontMetrics().horizontalAdvance(eta_txt) + 14.0, max_eta)
+            pill_r = QRectF(card.center().x() - eta_w / 2.0, card.top() + 84.0, eta_w, 18.0)
             p.setBrush(QColor(255, 232, 168, 22))
             p.setPen(QPen(QColor("#695d44"), 1.0))
             p.drawRoundedRect(pill_r, 9.0, 9.0)
             p.setPen(QColor("#efe5ca"))
-            p.drawText(pill_r, Qt.AlignCenter, self._right_text)
+            p.drawText(pill_r, Qt.AlignCenter, eta_txt)
 
         # 6. Vertical XP capsule bar filling bottom-up
         delta_pct = int(round((self._target_pct - self._prev_pct) * 100.0))
-        bar_r = QRectF(card.center().x() - 8.0, card.top() + 108.0, 16.0, card.height() - 148.0)
+        bar_r = QRectF(card.center().x() - 9.0, card.top() + 112.0, 18.0, card.height() - 156.0)
 
         track_bg = QLinearGradient(bar_r.left(), bar_r.top(), bar_r.left(), bar_r.bottom())
         track_bg.setColorAt(0.0, QColor(18, 23, 31, 240))
@@ -4449,7 +4453,7 @@ class XpProgressBannerWindow(QWidget):
 
         inner = bar_r.adjusted(2.0, 2.0, -2.0, -2.0)
         clip_path = QPainterPath()
-        clip_path.addRoundedRect(inner, 6.0, 6.0)
+        clip_path.addRoundedRect(inner, 7.0, 7.0)
 
         def _fy(pct: float) -> float:
             return inner.bottom() - inner.height() * max(0.0, min(1.0, pct))
@@ -4471,9 +4475,9 @@ class XpProgressBannerWindow(QWidget):
             gy0 = _fy(self._anim_pct)
             gy1 = _fy(self._prev_pct)
             gain_g = QLinearGradient(inner.left(), gy1, inner.left(), gy0)
-            gain_g.setColorAt(0.0, QColor("#fff3b0"))
-            gain_g.setColorAt(0.35, QColor("#e6d870"))
-            gain_g.setColorAt(1.0, QColor("#5ce680"))
+            gain_g.setColorAt(0.0, QColor("#5ce680"))
+            gain_g.setColorAt(0.65, QColor("#e6d870"))
+            gain_g.setColorAt(1.0, QColor("#fff3b0"))
             p.setPen(Qt.NoPen)
             p.setBrush(gain_g)
             p.drawRect(QRectF(inner.left(), gy0, inner.width(), gy1 - gy0))
