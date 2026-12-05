@@ -4402,27 +4402,14 @@ class XpProgressBannerWindow(QWidget):
         pulse = max(0.0, 1.0 - abs(elapsed - 0.78) * 0.9) if elapsed < 1.9 else 0.15
         self._draw_star_emblem(p, card.center().x(), card.top() + 32.0, 16.0, lvlup, pulse)
 
-        # 4. Centered animated XP gained text, elided to card width
-        f_main = QFont("Segoe UI", 11, QFont.Bold)
-        p.setFont(f_main)
-        avail_w = card.width() - 8.0
+        # 4. XP gained label metrics (drawn diagonally across the bar below)
+        avail_w = card.width() - 14.0
         if lvlup:
             left_txt = tr("xp_banner_lvlup", lvls=self._levels, xp=fmt_compact(self._disp_xp))
             left_col = QColor("#fae38c")
         else:
-            left_txt = f"+{fmt_int(self._disp_xp)} XP"
-            if p.fontMetrics().horizontalAdvance(left_txt) > avail_w:
-                left_txt = f"+{fmt_compact(self._disp_xp)} XP"
+            left_txt = f"+{fmt_compact(self._disp_xp)} XP"
             left_col = QColor("#92f77e")
-        if p.fontMetrics().horizontalAdvance(left_txt) > avail_w:
-            f_main.setPointSize(9)
-            p.setFont(f_main)
-        left_txt = p.fontMetrics().elidedText(left_txt, Qt.ElideRight, int(avail_w))
-        hdr_rect = QRectF(card.left(), card.top() + 58.0, card.width(), 20.0)
-        p.setPen(QColor(0, 0, 0, 170))
-        p.drawText(hdr_rect.translated(0.0, 1.5), Qt.AlignCenter, left_txt)
-        p.setPen(left_col)
-        p.drawText(hdr_rect, Qt.AlignCenter, left_txt)
 
         # 5. ETA pill centered under the XP text, capped to card width
         if self._right_text:
@@ -4433,27 +4420,27 @@ class XpProgressBannerWindow(QWidget):
                 self._right_text, Qt.ElideRight, int(max_eta - 14.0)
             )
             eta_w = min(p.fontMetrics().horizontalAdvance(eta_txt) + 14.0, max_eta)
-            pill_r = QRectF(card.center().x() - eta_w / 2.0, card.top() + 88.0, eta_w, 18.0)
+            pill_r = QRectF(card.center().x() - eta_w / 2.0, card.top() + 56.0, eta_w, 18.0)
             p.setBrush(QColor(255, 232, 168, 22))
             p.setPen(QPen(QColor("#695d44"), 1.0))
             p.drawRoundedRect(pill_r, 9.0, 9.0)
             p.setPen(QColor("#efe5ca"))
             p.drawText(pill_r, Qt.AlignCenter, eta_txt)
 
-        # 6. Vertical XP capsule bar filling bottom-up, lower third of card
+        # 6. Vertical XP capsule bar filling bottom-up, lower two-thirds of card
         delta_pct = int(round((self._target_pct - self._prev_pct) * 100.0))
-        bar_r = QRectF(card.center().x() - 10.0, card.top() + 122.0, 20.0, card.height() - 166.0)
+        bar_r = QRectF(card.center().x() - 10.0, card.top() + 86.0, 20.0, card.height() - 128.0)
 
         track_bg = QLinearGradient(bar_r.left(), bar_r.top(), bar_r.left(), bar_r.bottom())
         track_bg.setColorAt(0.0, QColor(18, 23, 31, 240))
         track_bg.setColorAt(1.0, QColor(8, 11, 16, 245))
         p.setBrush(track_bg)
         p.setPen(QPen(QColor("#384452"), 1.1))
-        p.drawRoundedRect(bar_r, 9.0, 9.0)
+        p.drawRoundedRect(bar_r, 10.0, 10.0)
 
         inner = bar_r.adjusted(2.0, 2.0, -2.0, -2.0)
         clip_path = QPainterPath()
-        clip_path.addRoundedRect(inner, 7.0, 7.0)
+        clip_path.addRoundedRect(inner, 8.0, 8.0)
 
         def _fy(pct: float) -> float:
             return inner.bottom() - inner.height() * max(0.0, min(1.0, pct))
@@ -4517,7 +4504,23 @@ class XpProgressBannerWindow(QWidget):
 
         p.restore()
 
-        # 7. Percentage + delta centered below the bar
+        # 7. Big diagonal XP label crossing the bar center
+        f_diag = QFont("Segoe UI", 15, QFont.Bold)
+        p.setFont(f_diag)
+        left_txt = p.fontMetrics().elidedText(left_txt, Qt.ElideRight, int(avail_w))
+        txt_rect = QRectF(-avail_w / 2.0, -13.0, avail_w, 26.0)
+        p.save()
+        p.translate(bar_r.center().x(), bar_r.center().y())
+        p.rotate(-62.0)
+        p.setPen(QColor(0, 0, 0, 200))
+        p.drawText(txt_rect.translated(1.5, 2.0), Qt.AlignCenter, left_txt)
+        p.setPen(QColor(0, 0, 0, 120))
+        p.drawText(txt_rect.translated(-1.0, -0.6), Qt.AlignCenter, left_txt)
+        p.setPen(left_col)
+        p.drawText(txt_rect, Qt.AlignCenter, left_txt)
+        p.restore()
+
+        # 8. Percentage + delta centered below the bar
         pct_txt = f"{int(round(self._anim_pct * 100))}%"
         f_pct = QFont("Segoe UI", 10, QFont.Bold)
         p.setFont(f_pct)
