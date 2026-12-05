@@ -17,6 +17,8 @@
 | ![Tableau de bord](docs/screenshots/Dashboard.png) | Centre de commandement : combat en direct, session, butin, historique et panneau tactique du groupe |
 | ![Pilules HUD](docs/screenshots/Pills%20HUD.png) | Cartes flottantes dans les 4 coins de l'écran (classement, butin, états, tour passé) |
 | ![Theorycraft](docs/screenshots/Theorycraft.png) | Calculateur de dégâts Wakfu, analyse empirique et comparateur de builds |
+| ![PNG de combat partageable](docs/screenshots/Shared%20Combat%20PNG.png) | Carte de combat exportable en PNG (Discord, captures, réseaux) |
+| ![PNG theorycraft partageable](docs/screenshots/Shared%20Theorycraft%20PNG.png) | Carte comparative de builds theorycraft exportable en PNG |
 
 ## Architecture 100 % passive
 

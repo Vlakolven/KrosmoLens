@@ -17,6 +17,8 @@
 | ![Dashboard](docs/screenshots/Dashboard.png) | Command center: live combat, session, loot, history and the tactical party board |
 | ![Pills HUD](docs/screenshots/Pills%20HUD.png) | Floating cards on any of the 4 screen corners (ranking, loot, states, turn passed) |
 | ![Theorycraft](docs/screenshots/Theorycraft.png) | Wakfu damage calculator, empirical analysis and build comparator |
+| ![Shared Combat PNG](docs/screenshots/Shared%20Combat%20PNG.png) | Shareable combat card exported as PNG (Discord, screenshots, social) |
+| ![Shared Theorycraft PNG](docs/screenshots/Shared%20Theorycraft%20PNG.png) | Shareable theorycraft build comparison card exported as PNG |
 
 ## 100% Passive Architecture
 
