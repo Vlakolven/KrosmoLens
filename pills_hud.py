@@ -4082,6 +4082,14 @@ class ScreenVignetteOverlayWindow(QWidget):
         p.end()
 
 
+def _fmt_eta_minutes(mins: float) -> str:
+    if mins < 60.0:
+        return f"{int(round(mins))} min"
+    if mins < 1440.0:
+        return f"{int(round(mins / 60.0))} h"
+    return f"{int(round(mins / 1440.0))} d"
+
+
 class XpProgressBannerWindow(QWidget):
     """Bottom-right click-through vertical XP progress banner with silky frame-stepped 60 FPS animation."""
 
@@ -4154,19 +4162,14 @@ class XpProgressBannerWindow(QWidget):
         self._disp_xp = self._xp_gained
         self._screen_index = int(screen_index)
 
+        eta_parts: list[str] = []
         if eta_fights is not None and eta_fights > 0:
-            if eta_minutes is not None and eta_minutes >= 1.0:
-                self._right_text = tr(
-                    "xp_banner_eta_fights_min",
-                    fights=int(eta_fights),
-                    mins=int(round(eta_minutes)),
-                )
-            else:
-                self._right_text = tr("xp_banner_eta_fights", fights=int(eta_fights))
-        elif xp_to_next > 0:
-            self._right_text = tr("xp_banner_remaining", xp=fmt_compact(xp_to_next))
-        else:
-            self._right_text = ""
+            eta_parts.append(tr("xp_banner_eta_fights", fights=int(eta_fights)))
+        if eta_minutes is not None and eta_minutes >= 1.0:
+            eta_parts.append(_fmt_eta_minutes(eta_minutes))
+        if not eta_parts and xp_to_next > 0:
+            eta_parts.append(tr("xp_banner_remaining", xp=fmt_compact(xp_to_next)))
+        self._right_text = " · ".join(eta_parts)
 
         self._base_pos = self._compute_anchor(screen_index)
         self._anim_t = 0.0
@@ -4427,9 +4430,9 @@ class XpProgressBannerWindow(QWidget):
             p.setPen(QColor("#efe5ca"))
             p.drawText(pill_r, Qt.AlignCenter, eta_txt)
 
-        # 6. Vertical XP capsule bar filling bottom-up, lower two-thirds of card
+        # 6. Vertical XP capsule bar filling bottom-up, lower part of card
         delta_pct = int(round((self._target_pct - self._prev_pct) * 100.0))
-        bar_r = QRectF(card.center().x() - 10.0, card.top() + 86.0, 20.0, card.height() - 128.0)
+        bar_r = QRectF(card.center().x() - 10.0, card.top() + 102.0, 20.0, card.height() - 146.0)
 
         track_bg = QLinearGradient(bar_r.left(), bar_r.top(), bar_r.left(), bar_r.bottom())
         track_bg.setColorAt(0.0, QColor(18, 23, 31, 240))
@@ -4504,21 +4507,39 @@ class XpProgressBannerWindow(QWidget):
 
         p.restore()
 
-        # 7. Big diagonal XP label crossing the bar center
-        f_diag = QFont("Segoe UI", 15, QFont.Bold)
-        p.setFont(f_diag)
-        left_txt = p.fontMetrics().elidedText(left_txt, Qt.ElideRight, int(avail_w))
-        txt_rect = QRectF(-avail_w / 2.0, -13.0, avail_w, 26.0)
-        p.save()
-        p.translate(bar_r.center().x(), bar_r.center().y())
-        p.rotate(-62.0)
-        p.setPen(QColor(0, 0, 0, 200))
-        p.drawText(txt_rect.translated(1.5, 2.0), Qt.AlignCenter, left_txt)
-        p.setPen(QColor(0, 0, 0, 120))
-        p.drawText(txt_rect.translated(-1.0, -0.6), Qt.AlignCenter, left_txt)
-        p.setPen(left_col)
-        p.drawText(txt_rect, Qt.AlignCenter, left_txt)
-        p.restore()
+        # 7. Vertical labels flanking the bar: XP gained (left) + ETA (right)
+        bar_cy = bar_r.center().y()
+        side_span = bar_r.height() - 14.0
+
+        # Left column: XP amount, reads top-to-bottom
+        if self._disp_xp > 0 or lvlup:
+            p.save()
+            p.translate(bar_r.left() - 8.0, bar_cy)
+            p.rotate(90.0)
+            f_l = QFont("Segoe UI", 12, QFont.Bold)
+            p.setFont(f_l)
+            lt = p.fontMetrics().elidedText(left_txt, Qt.ElideRight, int(side_span))
+            lt_rect = QRectF(-side_span / 2.0, -9.0, side_span, 18.0)
+            p.setPen(QColor(0, 0, 0, 200))
+            p.drawText(lt_rect.translated(1.4, 1.8), Qt.AlignCenter, lt)
+            p.setPen(left_col)
+            p.drawText(lt_rect, Qt.AlignCenter, lt)
+            p.restore()
+
+        # Right column: fights remaining + ETA, reads bottom-to-top
+        if self._right_text:
+            p.save()
+            p.translate(bar_r.right() + 8.0, bar_cy)
+            p.rotate(-90.0)
+            f_r = QFont("Segoe UI", 9, QFont.Bold)
+            p.setFont(f_r)
+            rt = p.fontMetrics().elidedText(self._right_text, Qt.ElideRight, int(side_span))
+            rt_rect = QRectF(-side_span / 2.0, -8.0, side_span, 16.0)
+            p.setPen(QColor(0, 0, 0, 200))
+            p.drawText(rt_rect.translated(1.4, 1.8), Qt.AlignCenter, rt)
+            p.setPen(QColor("#f6e5a8"))
+            p.drawText(rt_rect, Qt.AlignCenter, rt)
+            p.restore()
 
         # 8. Percentage + delta centered below the bar
         pct_txt = f"{int(round(self._anim_pct * 100))}%"
