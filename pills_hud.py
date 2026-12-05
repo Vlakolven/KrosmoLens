@@ -4083,10 +4083,10 @@ class ScreenVignetteOverlayWindow(QWidget):
 
 
 class XpProgressBannerWindow(QWidget):
-    """Centered click-through post-combat XP progress bar banner with silky frame-stepped 60 FPS animation."""
+    """Bottom-right click-through vertical XP progress banner with silky frame-stepped 60 FPS animation."""
 
-    BANNER_W = 508
-    BANNER_H = 92
+    BANNER_W = 104
+    BANNER_H = 340
     TOTAL_S = 5.45
 
     def __init__(self) -> None:
@@ -4129,8 +4129,8 @@ class XpProgressBannerWindow(QWidget):
             rect = screens[idx].availableGeometry()
         else:
             rect = QRect(0, 0, 1280, 720)
-        x = rect.left() + (rect.width() - self.BANNER_W) // 2
-        y = rect.top() + int(rect.height() * 0.55)
+        x = rect.right() - self.BANNER_W - 30
+        y = rect.bottom() - self.BANNER_H - 30
         return (x, y)
 
     def show_xp_gain(
@@ -4360,15 +4360,15 @@ class XpProgressBannerWindow(QWidget):
             t_in = elapsed / 0.30
             e_in = 1.0 - (1.0 - t_in) ** 3
             alpha = 0.08 + 0.92 * e_in
-            y_slide = (1.0 - e_in) * 12.0
+            x_slide = (1.0 - e_in) * 18.0
         elif elapsed < 4.82:
             alpha = 1.0
-            y_slide = 0.0
+            x_slide = 0.0
         else:
             t_out = min(1.0, (elapsed - 4.82) / (self.TOTAL_S - 4.82))
             e_out = t_out * t_out * t_out
             alpha = max(0.0, 1.0 - e_out)
-            y_slide = -e_out * 9.0
+            x_slide = e_out * 12.0
 
         if elapsed <= 0.22:
             bar_t = 0.0
@@ -4390,7 +4390,7 @@ class XpProgressBannerWindow(QWidget):
         p.setRenderHint(QPainter.Antialiasing, True)
         p.setRenderHint(QPainter.TextAntialiasing, True)
         p.setOpacity(alpha)
-        p.translate(0.0, y_slide)
+        p.translate(x_slide, 0.0)
 
         card = QRectF(8.0, 8.0, self.BANNER_W - 16.0, self.BANNER_H - 18.0)
         lvlup = self._levels > 0
@@ -4398,141 +4398,132 @@ class XpProgressBannerWindow(QWidget):
         # 1-2. Cached obsidian Wakfu plaque + drop shadow
         p.drawPixmap(0, 0, self._get_card_bg(lvlup))
 
-        # 3. Left Wakfu Star Medallion
+        # 3. Top-center Wakfu Star Medallion
         pulse = max(0.0, 1.0 - abs(elapsed - 0.78) * 0.9) if elapsed < 1.9 else 0.15
-        self._draw_star_emblem(p, card.left() + 31.0, card.center().y(), 19.0, lvlup, pulse)
+        self._draw_star_emblem(p, card.center().x(), card.top() + 30.0, 16.0, lvlup, pulse)
 
-        content_l = card.left() + 60.0
-        content_r = card.right() - 14.0
-        content_w = content_r - content_l
-
-        # 4. Header row: Animated XP gained (left) + ETA pill badge (right), guaranteed zero overlap
-        eta_w = 0.0
-        if self._right_text:
-            f_eta = QFont("Segoe UI", 8, QFont.Bold)
-            p.setFont(f_eta)
-            fm_eta = p.fontMetrics()
-            eta_w = fm_eta.horizontalAdvance(self._right_text) + 16.0
-            pill_r = QRectF(content_r - eta_w, card.top() + 11.0, eta_w, 20.0)
-            p.setBrush(QColor(255, 232, 168, 22))
-            p.setPen(QPen(QColor("#695d44"), 1.0))
-            p.drawRoundedRect(pill_r, 9.5, 9.5)
-            p.setPen(QColor("#efe5ca"))
-            p.drawText(pill_r, Qt.AlignCenter, self._right_text)
-
-        avail_left_w = max(80.0, content_w - (eta_w + 10.0 if eta_w > 0 else 0.0))
-        f_main = QFont("Segoe UI", 11, QFont.Bold)
+        # 4. Centered animated XP gained text, elided to card width
+        f_main = QFont("Segoe UI", 10, QFont.Bold)
         p.setFont(f_main)
+        avail_w = card.width() - 8.0
         if lvlup:
-            left_txt = tr("xp_banner_lvlup", lvls=self._levels, xp=fmt_int(self._disp_xp))
-            if p.fontMetrics().horizontalAdvance(left_txt) > avail_left_w:
-                left_txt = tr("xp_banner_lvlup", lvls=self._levels, xp=fmt_compact(self._disp_xp))
-            if p.fontMetrics().horizontalAdvance(left_txt) > avail_left_w:
-                f_main.setPointSize(9)
-                p.setFont(f_main)
+            left_txt = tr("xp_banner_lvlup", lvls=self._levels, xp=fmt_compact(self._disp_xp))
             left_col = QColor("#fae38c")
         else:
             left_txt = f"+{fmt_int(self._disp_xp)} XP"
-            if p.fontMetrics().horizontalAdvance(left_txt) > avail_left_w:
-                f_main.setPointSize(10)
-                p.setFont(f_main)
+            if p.fontMetrics().horizontalAdvance(left_txt) > avail_w:
+                left_txt = f"+{fmt_compact(self._disp_xp)} XP"
             left_col = QColor("#92f77e")
-
-        left_txt = p.fontMetrics().elidedText(left_txt, Qt.ElideRight, int(avail_left_w))
-        hdr_rect = QRectF(content_l, card.top() + 10.0, avail_left_w, 22.0)
+        if p.fontMetrics().horizontalAdvance(left_txt) > avail_w:
+            f_main.setPointSize(8)
+            p.setFont(f_main)
+        left_txt = p.fontMetrics().elidedText(left_txt, Qt.ElideRight, int(avail_w))
+        hdr_rect = QRectF(card.left(), card.top() + 50.0, card.width(), 20.0)
         p.setPen(QColor(0, 0, 0, 170))
-        p.drawText(hdr_rect.translated(0.0, 1.5), Qt.AlignLeft | Qt.AlignVCenter, left_txt)
+        p.drawText(hdr_rect.translated(0.0, 1.5), Qt.AlignCenter, left_txt)
         p.setPen(left_col)
-        p.drawText(hdr_rect, Qt.AlignLeft | Qt.AlignVCenter, left_txt)
+        p.drawText(hdr_rect, Qt.AlignCenter, left_txt)
 
-        # 5. Polished Animated XP Capsule Bar
+        # 5. ETA pill centered under the XP text
+        if self._right_text:
+            f_eta = QFont("Segoe UI", 7, QFont.Bold)
+            p.setFont(f_eta)
+            eta_w = p.fontMetrics().horizontalAdvance(self._right_text) + 14.0
+            pill_r = QRectF(card.center().x() - eta_w / 2.0, card.top() + 76.0, eta_w, 18.0)
+            p.setBrush(QColor(255, 232, 168, 22))
+            p.setPen(QPen(QColor("#695d44"), 1.0))
+            p.drawRoundedRect(pill_r, 9.0, 9.0)
+            p.setPen(QColor("#efe5ca"))
+            p.drawText(pill_r, Qt.AlignCenter, self._right_text)
+
+        # 6. Vertical XP capsule bar filling bottom-up
         delta_pct = int(round((self._target_pct - self._prev_pct) * 100.0))
-        pct_col_w = 78.0 if delta_pct >= 1 else 44.0
-        bar_r = QRectF(content_l, card.top() + 40.0, content_w - pct_col_w - 8.0, 19.0)
+        bar_r = QRectF(card.center().x() - 8.0, card.top() + 108.0, 16.0, card.height() - 148.0)
 
         track_bg = QLinearGradient(bar_r.left(), bar_r.top(), bar_r.left(), bar_r.bottom())
-        track_bg.setColorAt(0.0, QColor(8, 11, 16, 245))
-        track_bg.setColorAt(1.0, QColor(18, 23, 31, 240))
+        track_bg.setColorAt(0.0, QColor(18, 23, 31, 240))
+        track_bg.setColorAt(1.0, QColor(8, 11, 16, 245))
         p.setBrush(track_bg)
         p.setPen(QPen(QColor("#384452"), 1.1))
-        p.drawRoundedRect(bar_r, 9.0, 9.0)
+        p.drawRoundedRect(bar_r, 8.0, 8.0)
 
         inner = bar_r.adjusted(2.0, 2.0, -2.0, -2.0)
         clip_path = QPainterPath()
-        clip_path.addRoundedRect(inner, 7.0, 7.0)
+        clip_path.addRoundedRect(inner, 6.0, 6.0)
+
+        def _fy(pct: float) -> float:
+            return inner.bottom() - inner.height() * max(0.0, min(1.0, pct))
 
         p.save()
         p.setClipPath(clip_path)
 
         if self._prev_pct > 0.001:
-            base_w = inner.width() * self._prev_pct
-            base_g = QLinearGradient(inner.left(), inner.top(), inner.left(), inner.bottom())
-            base_g.setColorAt(0.0, QColor("#39b9d4"))
+            fy0 = _fy(self._prev_pct)
+            base_g = QLinearGradient(inner.left(), inner.bottom(), inner.left(), fy0)
+            base_g.setColorAt(0.0, QColor("#185e73"))
             base_g.setColorAt(0.5, QColor("#2589a3"))
-            base_g.setColorAt(1.0, QColor("#185e73"))
+            base_g.setColorAt(1.0, QColor("#39b9d4"))
             p.setPen(Qt.NoPen)
             p.setBrush(base_g)
-            p.drawRect(QRectF(inner.left(), inner.top(), base_w, inner.height()))
+            p.drawRect(QRectF(inner.left(), fy0, inner.width(), inner.bottom() - fy0))
 
         if self._anim_pct > self._prev_pct + 0.001:
-            g_x0 = inner.left() + inner.width() * self._prev_pct
-            g_w = max(3.0, inner.width() * (self._anim_pct - self._prev_pct))
-            gain_g = QLinearGradient(g_x0, inner.top(), g_x0 + g_w, inner.top())
-            gain_g.setColorAt(0.0, QColor("#5ce680"))
-            gain_g.setColorAt(0.65, QColor("#e6d870"))
-            gain_g.setColorAt(1.0, QColor("#fff3b0"))
+            gy0 = _fy(self._anim_pct)
+            gy1 = _fy(self._prev_pct)
+            gain_g = QLinearGradient(inner.left(), gy1, inner.left(), gy0)
+            gain_g.setColorAt(0.0, QColor("#fff3b0"))
+            gain_g.setColorAt(0.35, QColor("#e6d870"))
+            gain_g.setColorAt(1.0, QColor("#5ce680"))
             p.setPen(Qt.NoPen)
             p.setBrush(gain_g)
-            p.drawRect(QRectF(g_x0, inner.top(), min(g_w, inner.right() - g_x0), inner.height()))
+            p.drawRect(QRectF(inner.left(), gy0, inner.width(), gy1 - gy0))
 
-        fill_w = inner.width() * self._anim_pct
-        if fill_w > 2.0:
-            gloss = QLinearGradient(inner.left(), inner.top(), inner.left(), inner.top() + inner.height() * 0.52)
+        fy_fill = _fy(self._anim_pct)
+        if inner.bottom() - fy_fill > 2.0:
+            gloss = QLinearGradient(inner.left(), fy_fill, inner.left(), fy_fill + (inner.bottom() - fy_fill) * 0.45)
             gloss.setColorAt(0.0, QColor(255, 255, 255, 92))
             gloss.setColorAt(1.0, QColor(255, 255, 255, 0))
             p.setBrush(gloss)
-            p.drawRect(QRectF(inner.left(), inner.top(), fill_w, inner.height() * 0.52))
+            p.drawRect(QRectF(inner.left(), fy_fill, inner.width(), inner.bottom() - fy_fill))
 
             if 1.15 <= elapsed <= 2.05:
                 s_u = (elapsed - 1.15) / 0.90
-                sx = inner.left() - 40.0 + (fill_w + 80.0) * s_u
-                shim = QLinearGradient(sx - 28.0, inner.top(), sx + 28.0, inner.bottom())
+                sy = inner.bottom() + 40.0 - (inner.height() + 80.0) * s_u
+                shim = QLinearGradient(inner.left(), sy - 26.0, inner.left(), sy + 26.0)
                 shim.setColorAt(0.0, QColor(255, 255, 255, 0))
                 shim.setColorAt(0.5, QColor(255, 253, 232, 130))
                 shim.setColorAt(1.0, QColor(255, 255, 255, 0))
                 p.setBrush(shim)
-                p.drawRect(QRectF(inner.left(), inner.top(), fill_w, inner.height()))
+                p.drawRect(QRectF(inner.left(), fy_fill, inner.width(), inner.bottom() - fy_fill))
 
             if 0.22 <= elapsed <= 1.48:
-                tip_x = inner.left() + fill_w
+                tip_y = fy_fill
                 spark_a = 1.0 if elapsed < 1.25 else max(0.0, 1.0 - (elapsed - 1.25) / 0.23)
-                sp = QRadialGradient(QPointF(tip_x, inner.center().y()), 14.0)
+                sp = QRadialGradient(QPointF(inner.center().x(), tip_y), 14.0)
                 sp.setColorAt(0.0, QColor(255, 255, 235, int(round(240 * spark_a))))
                 sp.setColorAt(0.5, QColor(248, 224, 128, int(round(130 * spark_a))))
                 sp.setColorAt(1.0, QColor(248, 224, 128, 0))
                 p.setBrush(sp)
-                p.drawEllipse(QPointF(tip_x, inner.center().y()), 14.0, 12.0)
+                p.drawEllipse(QPointF(inner.center().x(), tip_y), 12.0, 14.0)
 
         p.setPen(QPen(QColor(255, 255, 255, 26), 1.0))
         for frac in (0.25, 0.50, 0.75):
-            tx = inner.left() + inner.width() * frac
-            p.drawLine(QPointF(tx, inner.top() + 2.0), QPointF(tx, inner.bottom() - 2.0))
+            ty = inner.bottom() - inner.height() * frac
+            p.drawLine(QPointF(inner.left() + 2.0, ty), QPointF(inner.right() - 2.0, ty))
 
         p.restore()
 
+        # 7. Percentage + delta centered below the bar
         pct_txt = f"{int(round(self._anim_pct * 100))}%"
-        f_pct = QFont("Segoe UI", 9, QFont.Bold)
+        f_pct = QFont("Segoe UI", 10, QFont.Bold)
         p.setFont(f_pct)
         p.setPen(QColor("#f6e5a8"))
-        pct_box = QRectF(bar_r.right() + 8.0, bar_r.top(), pct_col_w, bar_r.height())
+        p.drawText(QRectF(card.left(), card.bottom() - 36.0, card.width(), 18.0), Qt.AlignCenter, pct_txt)
         if delta_pct >= 1:
-            p.drawText(pct_box, Qt.AlignLeft | Qt.AlignVCenter, pct_txt)
             f_d = QFont("Segoe UI", 8, QFont.Bold)
             p.setFont(f_d)
             p.setPen(QColor("#80f088"))
-            p.drawText(pct_box, Qt.AlignRight | Qt.AlignVCenter, f"(+{delta_pct}%)")
-        else:
-            p.drawText(pct_box, Qt.AlignRight | Qt.AlignVCenter, pct_txt)
+            p.drawText(QRectF(card.left(), card.bottom() - 17.0, card.width(), 14.0), Qt.AlignCenter, f"(+{delta_pct}%)")
 
         p.end()
 
