@@ -3848,49 +3848,77 @@ class ScreenVignetteOverlayWindow(QWidget):
     def _spawn_fx(self, kind: str, w: float, h: float) -> None:
         rnd = random.Random()
         fx: list[dict[str, Any]] = []
+
+        def band_x() -> float:
+            return (rnd.uniform(0.015, 0.14) if rnd.random() < 0.5 else rnd.uniform(0.86, 0.985)) * w
+
+        def bottom_pt() -> tuple[float, float]:
+            return rnd.uniform(0.02, 0.98) * w, rnd.uniform(0.80, 0.985) * h
+
+        def edge_pt() -> tuple[float, float]:
+            zone = rnd.random()
+            if zone < 0.36:
+                return rnd.uniform(0.02, 0.98) * w, rnd.uniform(0.80, 0.99) * h
+            if zone < 0.52:
+                return rnd.uniform(0.02, 0.98) * w, rnd.uniform(0.01, 0.19) * h
+            if zone < 0.76:
+                return rnd.uniform(0.01, 0.14) * w, rnd.uniform(0.04, 0.96) * h
+            return rnd.uniform(0.86, 0.99) * w, rnd.uniform(0.04, 0.96) * h
+
         if kind == "damage_taken":
-            # Blood splatter: droplets biased to the lower half + drip streaks
+            # Blood splatter confined to screen edges: bottom band + side strips
             for _ in range(17):
+                if rnd.random() < 0.72:
+                    x, y = bottom_pt()
+                else:
+                    x, y = band_x(), rnd.uniform(0.18, 0.97) * h
                 fx.append({
-                    "t": "splat", "x": rnd.uniform(0.03, 0.97) * w,
-                    "y": h * (0.36 + 0.62 * (rnd.random() ** 1.35)),
+                    "t": "splat", "x": x, "y": y,
                     "r": rnd.uniform(0.005, 0.019) * min(w, h),
                     "delay": rnd.uniform(0.0, 0.20), "dur": rnd.uniform(0.60, 0.95),
                     "seed": rnd.random(),
                 })
             for _ in range(8):
+                if rnd.random() < 0.6:
+                    x, y = bottom_pt()
+                    y = max(y, h * 0.74)
+                else:
+                    x, y = band_x(), rnd.uniform(0.15, 0.85) * h
                 fx.append({
-                    "t": "drip", "x": rnd.uniform(0.05, 0.95) * w,
-                    "y": h * rnd.uniform(0.30, 0.78),
-                    "ln": rnd.uniform(0.045, 0.15) * h, "wd": rnd.uniform(1.6, 3.6),
+                    "t": "drip", "x": x, "y": y,
+                    "ln": rnd.uniform(0.04, 0.13) * h, "wd": rnd.uniform(1.6, 3.6),
                     "delay": rnd.uniform(0.04, 0.34), "dur": rnd.uniform(0.62, 0.92),
                 })
         elif kind == "armor":
-            # Rising green magic lines from the bottom edge
+            # Green magic lines rising along edges: short pillars on bottom band,
+            # taller energy columns inside the left/right strips
             for i in range(20):
+                if rnd.random() < 0.55:
+                    x = (0.04 + 0.92 * (i + rnd.uniform(-0.3, 0.3)) / 19.0) * w
+                    hh = rnd.uniform(0.09, 0.20) * h
+                else:
+                    x = band_x()
+                    hh = rnd.uniform(0.30, 0.58) * h
                 fx.append({
-                    "t": "rline",
-                    "x": (0.05 + 0.90 * (i + rnd.uniform(-0.35, 0.35)) / 19.0) * w,
-                    "hh": rnd.uniform(0.11, 0.28) * h,
+                    "t": "rline", "x": x, "hh": hh,
                     "wd": rnd.uniform(1.4, 3.8),
                     "delay": rnd.uniform(0.0, 0.50), "dur": rnd.uniform(0.58, 0.88),
                     "ph": rnd.uniform(0.0, math.tau),
                 })
         else:  # heal
-            # Floating blue hearts + twinkling sparkles
+            # Blue hearts floating up inside the side edge strips + sparkles on all edges
             for _ in range(9):
                 fx.append({
-                    "t": "heart",
-                    "x": rnd.uniform(0.18, 0.82) * w, "y": h * rnd.uniform(0.66, 0.88),
+                    "t": "heart", "x": band_x(), "y": h * rnd.uniform(0.68, 0.90),
                     "s": rnd.uniform(0.014, 0.028) * min(w, h),
-                    "rise": rnd.uniform(0.10, 0.22) * h,
+                    "rise": rnd.uniform(0.12, 0.30) * h,
                     "delay": rnd.uniform(0.0, 0.42), "dur": rnd.uniform(0.72, 1.0),
                     "ph": rnd.uniform(0.0, math.tau),
                 })
             for _ in range(18):
+                sx, sy = edge_pt()
                 fx.append({
-                    "t": "spark",
-                    "x": rnd.uniform(0.12, 0.88) * w, "y": rnd.uniform(0.16, 0.84) * h,
+                    "t": "spark", "x": sx, "y": sy,
                     "s": rnd.uniform(0.005, 0.013) * min(w, h),
                     "delay": rnd.uniform(0.0, 0.55), "dur": rnd.uniform(0.55, 0.95),
                     "ph": rnd.uniform(0.0, math.tau),
