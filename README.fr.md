@@ -10,8 +10,6 @@
 
 ## Captures d'écran
 
-> Les captures officielles seront ajoutées dans `docs/screenshots/`. En attendant, voici l'idée générale de l'application :
-
 | Vue | Ce qu'elle affiche |
 |---|---|
 | ![Tableau de bord](docs/screenshots/Dashboard.png) | Centre de commandement : combat en direct, session, butin, historique et panneau tactique du groupe |

@@ -10,8 +10,6 @@
 
 ## Screenshots
 
-> Official screenshots will be added to `docs/screenshots/`. This is the general idea of the app for now:
-
 | View | What it shows |
 |---|---|
 | ![Dashboard](docs/screenshots/Dashboard.png) | Command center: live combat, session, loot, history and the tactical party board |

@@ -10,8 +10,6 @@
 
 ## Capturas de pantalla
 
-> Las capturas oficiales se irán añadiendo en `docs/screenshots/`. Mientras tanto, esta es la idea general de la app:
-
 | Vista | Qué muestra |
 |---|---|
 | ![Dashboard](docs/screenshots/Dashboard.png) | Centro de mando: combate en vivo, sesión, botín, historial y panel táctico de grupo |
