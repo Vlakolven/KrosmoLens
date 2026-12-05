@@ -4403,7 +4403,7 @@ class XpProgressBannerWindow(QWidget):
         self._draw_star_emblem(p, card.center().x(), card.top() + 32.0, 16.0, lvlup, pulse)
 
         # 4. Centered animated XP gained text, elided to card width
-        f_main = QFont("Segoe UI", 10, QFont.Bold)
+        f_main = QFont("Segoe UI", 11, QFont.Bold)
         p.setFont(f_main)
         avail_w = card.width() - 8.0
         if lvlup:
@@ -4415,10 +4415,10 @@ class XpProgressBannerWindow(QWidget):
                 left_txt = f"+{fmt_compact(self._disp_xp)} XP"
             left_col = QColor("#92f77e")
         if p.fontMetrics().horizontalAdvance(left_txt) > avail_w:
-            f_main.setPointSize(8)
+            f_main.setPointSize(9)
             p.setFont(f_main)
         left_txt = p.fontMetrics().elidedText(left_txt, Qt.ElideRight, int(avail_w))
-        hdr_rect = QRectF(card.left(), card.top() + 56.0, card.width(), 20.0)
+        hdr_rect = QRectF(card.left(), card.top() + 58.0, card.width(), 20.0)
         p.setPen(QColor(0, 0, 0, 170))
         p.drawText(hdr_rect.translated(0.0, 1.5), Qt.AlignCenter, left_txt)
         p.setPen(left_col)
@@ -4433,23 +4433,23 @@ class XpProgressBannerWindow(QWidget):
                 self._right_text, Qt.ElideRight, int(max_eta - 14.0)
             )
             eta_w = min(p.fontMetrics().horizontalAdvance(eta_txt) + 14.0, max_eta)
-            pill_r = QRectF(card.center().x() - eta_w / 2.0, card.top() + 84.0, eta_w, 18.0)
+            pill_r = QRectF(card.center().x() - eta_w / 2.0, card.top() + 88.0, eta_w, 18.0)
             p.setBrush(QColor(255, 232, 168, 22))
             p.setPen(QPen(QColor("#695d44"), 1.0))
             p.drawRoundedRect(pill_r, 9.0, 9.0)
             p.setPen(QColor("#efe5ca"))
             p.drawText(pill_r, Qt.AlignCenter, eta_txt)
 
-        # 6. Vertical XP capsule bar filling bottom-up
+        # 6. Vertical XP capsule bar filling bottom-up, lower third of card
         delta_pct = int(round((self._target_pct - self._prev_pct) * 100.0))
-        bar_r = QRectF(card.center().x() - 9.0, card.top() + 112.0, 18.0, card.height() - 156.0)
+        bar_r = QRectF(card.center().x() - 10.0, card.top() + 122.0, 20.0, card.height() - 166.0)
 
         track_bg = QLinearGradient(bar_r.left(), bar_r.top(), bar_r.left(), bar_r.bottom())
         track_bg.setColorAt(0.0, QColor(18, 23, 31, 240))
         track_bg.setColorAt(1.0, QColor(8, 11, 16, 245))
         p.setBrush(track_bg)
         p.setPen(QPen(QColor("#384452"), 1.1))
-        p.drawRoundedRect(bar_r, 8.0, 8.0)
+        p.drawRoundedRect(bar_r, 9.0, 9.0)
 
         inner = bar_r.adjusted(2.0, 2.0, -2.0, -2.0)
         clip_path = QPainterPath()
