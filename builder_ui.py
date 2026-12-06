@@ -51,10 +51,12 @@ from ui_common import paint_smash_hero_backdrop
 from wakfu_builder_data import (
     ALL_SLOTS,
     APTITUDE_DEFS,
+    GUILD_BONUS_STATS,
     LEFT_SLOTS,
     RIGHT_SLOTS,
     SHARD_COLORS,
     STAT_FILTER_KEYS,
+    VALID_ELEM_KEYS,
     BuilderCatalog,
     aptitude_budgets,
     decode_build_code,
@@ -824,6 +826,8 @@ class _EnchantDialog(WakfuDialog):
             k: {
                 "sockets": [dict(s) for s in (v.get("sockets") or [])],
                 "sub_id": int(v.get("sub_id", 0) or 0),
+                "re_elems": [e for e in (v.get("re_elems") or []) if e in VALID_ELEM_KEYS],
+                "rr_elems": [e for e in (v.get("rr_elems") or []) if e in VALID_ELEM_KEYS],
             }
             for k, v in (enchants or {}).items()
             if isinstance(v, dict)
@@ -883,6 +887,53 @@ class _EnchantDialog(WakfuDialog):
         self.auto_dbl_btn.clicked.connect(self._auto_fill_double_bonus)
         hdr.addWidget(self.auto_dbl_btn)
         edl.addLayout(hdr)
+
+        # Random/Variable Element Selector (shown when equipped piece has 1-3 random mastery/res elements)
+        self._elem_frame = QFrame()
+        self._elem_frame.setStyleSheet(
+            "QFrame { background: rgba(20, 26, 36, 225); border: 1px solid #485264; "
+            "border-left: 3px solid #f6dc7e; border-radius: 5px; }"
+        )
+        ef_lay = QVBoxLayout(self._elem_frame)
+        ef_lay.setContentsMargins(8, 6, 8, 6)
+        ef_lay.setSpacing(5)
+        self._elem_rows: dict[str, dict[str, Any]] = {}
+        _el_meta = (
+            ("fire", "el_fire", "#f07c4a"),
+            ("water", "el_water", "#4cc3f7"),
+            ("earth", "el_earth", "#7cd456"),
+            ("air", "el_air", "#c388f5"),
+        )
+        for kind_key in ("re", "rr"):
+            row_w = QWidget()
+            row_w.setStyleSheet("background: transparent; border: none;")
+            rl = QHBoxLayout(row_w)
+            rl.setContentsMargins(0, 0, 0, 0)
+            rl.setSpacing(5)
+            lbl = QLabel("")
+            lbl.setFixedWidth(180)
+            lbl.setStyleSheet("color: #f4e2a4; font-size: 10px; font-weight: bold; background: transparent; border: none;")
+            rl.addWidget(lbl)
+            btns: dict[str, QPushButton] = {}
+            for ek, lk, hex_c in _el_meta:
+                eb = QPushButton(tr(lk))
+                eb.setCheckable(True)
+                eb.setFixedHeight(24)
+                eb.setCursor(Qt.PointingHandCursor)
+                eb.setStyleSheet(
+                    f"QPushButton {{ background: #151923; color: #9aa4b2; border: 1px solid #3c4454; "
+                    f"border-radius: 4px; padding: 2px 8px; font-size: 9.5px; font-weight: bold; }}"
+                    f"QPushButton:checked {{ background: rgba(34, 44, 58, 245); color: {hex_c}; "
+                    f"border: 1px solid {hex_c}; }}"
+                    f"QPushButton:hover {{ border-color: {hex_c}; }}"
+                )
+                eb.clicked.connect(lambda _chk=False, kk=kind_key, e=ek: self._on_elem_choice_clicked(kk, e))
+                rl.addWidget(eb, 1)
+                btns[ek] = eb
+            ef_lay.addWidget(row_w)
+            self._elem_rows[kind_key] = {"widget": row_w, "label": lbl, "btns": btns}
+        self._elem_frame.hide()
+        edl.addWidget(self._elem_frame)
 
         # 4 Socket Rows
         self._sock_rows: list[dict[str, Any]] = []
@@ -1088,7 +1139,7 @@ class _EnchantDialog(WakfuDialog):
             if not sid:
                 continue
             item = self._catalog.by_id.get(int(sid))
-            if item is None or int(item.get("sh", 0)) <= 0:
+            if item is None or (int(item.get("sh", 0)) <= 0 and not item.get("re") and not item.get("rr")):
                 continue
             _, rcol = _rarity_info(int(item["rar"]))
             txt, ico = self._format_piece_row(skey, tr(slbl_key), item)
@@ -1148,10 +1199,13 @@ class _EnchantDialog(WakfuDialog):
                 f'<span style="color:#9ea6b2;">Nv. {item["lvl"]} · {tr("ench_max_lvl", n=max_sh_lvl)}</span>'
             )
 
-            se = self.enchants.setdefault(skey, {"sockets": [], "sub_id": 0})
+            se = self.enchants.setdefault(skey, {"sockets": [], "sub_id": 0, "re_elems": [], "rr_elems": []})
             socks = list(se.get("sockets") or [])[:max_cnt]
             se["sockets"] = socks
+            self._sync_elem_picker(item, se)
 
+            self.socket_cnt_spin.setEnabled(max_cnt > 0)
+            self.auto_dbl_btn.setEnabled(max_cnt > 0)
             self.socket_cnt_spin.blockSignals(True)
             self.socket_cnt_spin.setRange(0, max_cnt)
             self.socket_cnt_spin.setValue(len(socks))
@@ -1179,6 +1233,49 @@ class _EnchantDialog(WakfuDialog):
         finally:
             self._loading_slot = False
         self._refresh_piece_sub_combo()
+
+    def _sync_elem_picker(self, item: dict[str, Any], se: dict[str, Any]) -> None:
+        any_vis = False
+        for kind_key, field_key, lbl_key in (
+            ("re", "re_elems", "ench_rand_elem_lbl"),
+            ("rr", "rr_elems", "ench_rand_res_lbl"),
+        ):
+            spec = item.get(kind_key)
+            row = self._elem_rows[kind_key]
+            if not spec:
+                row["widget"].setVisible(False)
+                continue
+            any_vis = True
+            val, max_n = int(spec[0]), max(1, min(3, int(spec[1])))
+            chosen = [e for e in (se.get(field_key) or []) if e in VALID_ELEM_KEYS][:max_n]
+            se[field_key] = chosen
+            row["widget"].setVisible(True)
+            row["label"].setText(tr(lbl_key, val=val, cur=len(chosen), n=max_n))
+            for ek, btn in row["btns"].items():
+                btn.blockSignals(True)
+                btn.setChecked(ek in chosen)
+                btn.blockSignals(False)
+        self._elem_frame.setVisible(any_vis)
+
+    def _on_elem_choice_clicked(self, kind_key: str, elem_key: str) -> None:
+        if self._loading_slot or not self._active_slot:
+            return
+        item = self._cur_item()
+        if item is None or not item.get(kind_key):
+            return
+        field_key = "re_elems" if kind_key == "re" else "rr_elems"
+        max_n = max(1, min(3, int(item[kind_key][1])))
+        se = self.enchants.setdefault(self._active_slot, {"sockets": [], "sub_id": 0, "re_elems": [], "rr_elems": []})
+        chosen = [e for e in (se.get(field_key) or []) if e in VALID_ELEM_KEYS]
+        if elem_key in chosen:
+            chosen.remove(elem_key)
+        else:
+            if len(chosen) >= max_n:
+                chosen.pop(0)
+            chosen.append(elem_key)
+        se[field_key] = chosen
+        self._sync_elem_picker(item, se)
+        self._refresh_list_row_label(self._active_slot)
 
     def _populate_shard_combo(self, row_idx: int, color_id: int, selected_shard_id: int) -> None:
         cb = self._sock_rows[row_idx]["sh_cb"]
@@ -1566,6 +1663,7 @@ class BuilderView(QWidget):
         self._current_epic_sub: int | None = None
         self._current_relic_sub: int | None = None
         self._current_aptitudes: dict[str, int] = {}
+        self._current_guild_bonus: bool = False
         self._builds_loaded: bool = False
         self._last_breed: int | None = 20
         self._last_sex: int = 0
@@ -1767,6 +1865,22 @@ class BuilderView(QWidget):
         )
         self.aptitudes_btn.clicked.connect(self._open_aptitudes_dialog)
         p2_row.addWidget(self.aptitudes_btn, 1)
+
+        self.guild_bonus_btn = QPushButton(tr("bld_guild_off"))
+        self.guild_bonus_btn.setCheckable(True)
+        self.guild_bonus_btn.setFixedHeight(28)
+        self.guild_bonus_btn.setCursor(Qt.PointingHandCursor)
+        self.guild_bonus_btn.setToolTip(tr("bld_guild_tip"))
+        self.guild_bonus_btn.setStyleSheet(
+            "QPushButton { background: rgba(24, 30, 42, 232); color: #b9c2d0; "
+            "border: 1px solid #485264; border-radius: 5px; font-size: 9.5px; font-weight: bold; padding: 2px 8px; }"
+            "QPushButton:checked { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            "stop:0 rgba(124, 100, 48, 240), stop:1 rgba(68, 52, 24, 244)); "
+            "color: #fff6dc; border: 1px solid #f6dc7e; border-left: 3px solid #f6dc7e; }"
+            "QPushButton:hover { border-color: #f6dc7e; }"
+        )
+        self.guild_bonus_btn.toggled.connect(self.set_guild_bonus)
+        p2_row.addWidget(self.guild_bonus_btn, 1)
         center_col.addLayout(p2_row)
 
         self.subs_summary_lbl = QLabel("")
@@ -2127,13 +2241,23 @@ class BuilderView(QWidget):
         self._override_sex = entry.get("sex") if entry.get("sex") in (0, 1) else None
         self._current_slots = dict(entry.get("slots") or {})
         self._current_enchants = {
-            k: {"sockets": [dict(s) for s in (v.get("sockets") or [])], "sub_id": int(v.get("sub_id", 0) or 0)}
+            k: {
+                "sockets": [dict(s) for s in (v.get("sockets") or [])],
+                "sub_id": int(v.get("sub_id", 0) or 0),
+                **({"re_elems": [e for e in (v.get("re_elems") or []) if e in VALID_ELEM_KEYS]} if v.get("re_elems") else {}),
+                **({"rr_elems": [e for e in (v.get("rr_elems") or []) if e in VALID_ELEM_KEYS]} if v.get("rr_elems") else {}),
+            }
             for k, v in (entry.get("enchants") or {}).items()
             if isinstance(v, dict)
         }
         self._current_epic_sub = int(entry.get("epic_sub") or 0) or None
         self._current_relic_sub = int(entry.get("relic_sub") or 0) or None
         self._current_aptitudes = {str(ak): int(av) for ak, av in (entry.get("aptitudes") or {}).items()}
+        self._current_guild_bonus = bool(entry.get("guild_bonus", False))
+        if hasattr(self, "guild_bonus_btn"):
+            self.guild_bonus_btn.blockSignals(True)
+            self.guild_bonus_btn.setChecked(self._current_guild_bonus)
+            self.guild_bonus_btn.blockSignals(False)
         self.level_spin.blockSignals(True)
         self.level_spin.setValue(self._current_level)
         self.level_spin.blockSignals(False)
@@ -2157,6 +2281,7 @@ class BuilderView(QWidget):
             "epic_sub": self._current_epic_sub,
             "relic_sub": self._current_relic_sub,
             "aptitudes": dict(self._current_aptitudes),
+            "guild_bonus": bool(self._current_guild_bonus),
         }
 
     def _persist_builds(self) -> None:
@@ -2251,6 +2376,16 @@ class BuilderView(QWidget):
     def set_aptitudes(self, aptitudes: dict[str, int]) -> None:
         """Apply updated Wakfu aptitude allocations and recalculate build totals."""
         self._current_aptitudes = {str(k): max(0, int(v or 0)) for k, v in (aptitudes or {}).items()}
+        self._persist_builds()
+        self._refresh_builder()
+
+    def set_guild_bonus(self, enabled: bool) -> None:
+        """Toggle Wakfu level-10 Guild Bonus stats on the active build."""
+        self._current_guild_bonus = bool(enabled)
+        if hasattr(self, "guild_bonus_btn") and self.guild_bonus_btn.isChecked() != self._current_guild_bonus:
+            self.guild_bonus_btn.blockSignals(True)
+            self.guild_bonus_btn.setChecked(self._current_guild_bonus)
+            self.guild_bonus_btn.blockSignals(False)
         self._persist_builds()
         self._refresh_builder()
 
@@ -2370,6 +2505,7 @@ class BuilderView(QWidget):
                 epic_sub_id=self._current_epic_sub,
                 relic_sub_id=self._current_relic_sub,
                 aptitudes=self._current_aptitudes,
+                guild_bonus=self._current_guild_bonus,
             )
 
         self._last_totals = summary
@@ -2400,6 +2536,9 @@ class BuilderView(QWidget):
         self.aptitudes_btn.setText(
             tr("bld_apt_btn", used=summary["apts_spent"], total=summary["apts_total"])
         )
+        if hasattr(self, "guild_bonus_btn"):
+            self.guild_bonus_btn.setText(tr("bld_guild_on") if self._current_guild_bonus else tr("bld_guild_off"))
+            self.guild_bonus_btn.setToolTip(tr("bld_guild_tip"))
 
         # Show active Epic / Relic / Piece sublimation summary pill + rich effect tooltip
         sub_chips: list[str] = []

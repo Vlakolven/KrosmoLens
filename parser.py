@@ -118,6 +118,9 @@ _KAMAS_RE = re.compile(
 _DROP_RE = re.compile(
     r"^(?:Has recogido|You have picked up|You've picked up|Vous avez ramassé|Você pegou)\s+(\d+)x\s+(.+?)\s*\.$"
 )
+_ITEM_LOST_RE = re.compile(
+    r"^(?:Has perdido|You have lost|You've lost|Vous avez perdu|Você perdeu)\s+(\d+)x\s+(.+?)\s*\.$"
+)
 _PENDING_DROP_RE = re.compile(
     r"^(?:Tienes|You have|Vous avez|Você tem)\s+(\d+)\s+.*?(?:en espera|waiting|en attente|em espera)\s*:\s*(.+?)\.$"
 )
@@ -809,6 +812,7 @@ class SessionStats:
     drops_count: int = 0
     recent_drops: list[tuple[int, str]] = field(default_factory=list)
     drops_by_item: dict[str, int] = field(default_factory=dict)
+    lost_by_item: dict[str, int] = field(default_factory=dict)
     party_damage: dict[str, int] = field(default_factory=dict)
     party_healing: dict[str, int] = field(default_factory=dict)
     party_breeds: dict[str, int] = field(default_factory=dict)
@@ -2838,6 +2842,14 @@ class WakfuState:
         m_drop = _DROP_RE.match(msg)
         if m_drop:
             self._record_drop(int(m_drop.group(1)), m_drop.group(2).strip())
+            return True
+
+        m_lost = _ITEM_LOST_RE.match(msg)
+        if m_lost:
+            qty_l = int(m_lost.group(1))
+            nm_l = m_lost.group(2).strip()
+            if qty_l > 0 and nm_l:
+                self.session.lost_by_item[nm_l] = self.session.lost_by_item.get(nm_l, 0) + qty_l
             return True
 
         m_pending = _PENDING_DROP_RE.match(msg)

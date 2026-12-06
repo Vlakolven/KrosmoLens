@@ -966,6 +966,7 @@ class _WakfuLootBundleCard(_CountdownCardBase):
         created_at: float,
         expires: float,
         xp_block: dict[str, Any] | None = None,
+        title: str = "",
     ) -> None:
         super().__init__(accent, created_at=created_at, expires=expires, is_pinned=False)
         root = QVBoxLayout(self)
@@ -984,7 +985,7 @@ class _WakfuLootBundleCard(_CountdownCardBase):
             ico.setPixmap(pm)
         hdr.addWidget(ico)
 
-        tl = QLabel(tr("pills_loot_card_title").upper())
+        tl = QLabel((title or tr("pills_loot_card_title")).upper())
         tl.setStyleSheet(
             f"color: {accent}; font-size: 10px; font-weight: bold; "
             "letter-spacing: 0.7px; background: transparent; border: none;"
@@ -1019,8 +1020,11 @@ class _WakfuLootBundleCard(_CountdownCardBase):
                 ri.setPixmap(rpm.scaled(20, 20, Qt.KeepAspectRatio, Qt.SmoothTransformation))
             rl.addWidget(ri, 0, Qt.AlignVCenter)
 
+            qty_v = int(r["qty"])
+            qty_txt = f"-{abs(qty_v)}x" if qty_v < 0 else f"{qty_v}x"
+            qty_col = "#f27c84" if qty_v < 0 else "#f5d98c"
             nm = QLabel(
-                f'<b style="color:#f5d98c;">{int(r["qty"])}x</b> '
+                f'<b style="color:{qty_col};">{qty_txt}</b> '
                 f'<span style="color:#fbf5e6;">{html.escape(str(r["name"]))}</span>'
             )
             nm.setTextFormat(Qt.RichText)
@@ -1624,7 +1628,7 @@ class PillHudWindow(QWidget):
 
     @staticmethod
     def _empty_pending_loot() -> dict[str, Any]:
-        return {"items": {}, "xp_gain": 0, "kamas_gain": 0, "split_text": "", "split_vip": False}
+        return {"items": {}, "lost_items": {}, "xp_gain": 0, "kamas_gain": 0, "split_text": "", "split_vip": False}
 
     def _tick_progress_bars(self) -> None:
         if not self.isVisible():
@@ -1977,6 +1981,7 @@ class PillHudWindow(QWidget):
                                 created_at=float(it.get("created_at", 0.0)),
                                 expires=float(it.get("expires", 0.0)),
                                 xp_block=it.get("xp_block"),
+                                title=str(it.get("title", "")),
                             )
                         else:
                             card = _WakfuStatPill(
@@ -2112,22 +2117,55 @@ class PillHudWindow(QWidget):
             )
         rows.sort(key=lambda r: (-int(r["rank"]), r["name"].lower()))
 
+        lost_rows: list[dict[str, Any]] = []
+        for item_name, qty in (pending.get("lost_items") or {}).items():
+            if int(qty) <= 0:
+                continue
+            lost_rows.append(
+                {
+                    "qty": -int(qty),
+                    "name": item_display_name(item_name),
+                    "rarity_label": tr("pills_item_lost_tag"),
+                    "color": "#f27c84",
+                    "rank": -1,
+                    "pixmap": load_item_qpixmap(item_name, size=20),
+                }
+            )
+        all_rows = rows + lost_rows
+
         footer: list[str] = []
         k_gain = int(pending.get("kamas_gain", 0))
-        if k_gain != 0:
-            footer.append(f"{'+' if k_gain >= 0 else ''}{fmt_compact(k_gain)} K")
+        if k_gain > 0:
+            footer.append(tr("pills_kamas_gained_fmt", val=fmt_compact(k_gain)))
+        elif k_gain < 0:
+            footer.append(tr("pills_kamas_lost_fmt", val=fmt_compact(abs(k_gain))))
 
         if pending.get("split_text"):
             footer.append(str(pending["split_text"]))
 
-        if not rows and not footer:
+        if not all_rows and not footer:
             return (None, vip_hit)
+
+        if rows:
+            card_title = tr("pills_loot_card_title")
+        elif lost_rows and k_gain <= 0:
+            card_title = tr("pills_lost_title")
+            best_color = "#f27c84"
+        elif k_gain < 0:
+            card_title = tr("pills_lost_title")
+            best_color = "#f27c84"
+        elif k_gain > 0:
+            card_title = tr("pills_kamas_gained_title")
+            best_color = "#f6dc7e"
+        else:
+            card_title = tr("pills_loot_card_title")
 
         card_item = {
             "kind": "loot_bundle",
             "order": 10,
             "accent": best_color,
-            "rows": rows,
+            "title": card_title,
+            "rows": all_rows,
             "xp_block": None,
             "footer_parts": footer,
             "total_items": total_qty,
@@ -2232,6 +2270,7 @@ class PillHudWindow(QWidget):
         )
         cur_drops = dict(ses.drops_by_item)
         xp = ses.xp
+        cur_lost = dict(getattr(ses, "lost_by_item", None) or {})
         kamas = ses.kamas
         fights_done = len(state.fight_history)
         alert_seq = state.alert_seq
@@ -2245,6 +2284,7 @@ class PillHudWindow(QWidget):
                 "turns": turn_n,
                 "ranking_sig": ranking_sig,
                 "drops": cur_drops,
+                "lost": cur_lost,
                 "xp": xp,
                 "kamas": kamas,
                 "fights_done": fights_done,
@@ -2266,6 +2306,7 @@ class PillHudWindow(QWidget):
 
         has_new_activity = bool(
             cur_drops != prev.get("drops", {})
+            or cur_lost != prev.get("lost", {})
             or xp != prev.get("xp", 0)
             or kamas != prev.get("kamas", 0)
             or alert_seq != prev.get("alert_seq", 0)
@@ -2344,6 +2385,13 @@ class PillHudWindow(QWidget):
                     self._pending_loot["items"][item_name] = (
                         int(self._pending_loot["items"].get(item_name, 0)) + diff_qty
                     )
+            prev_lost = prev.get("lost", {})
+            for item_name, qty in cur_lost.items():
+                diff_l = int(qty) - int(prev_lost.get(item_name, 0))
+                if diff_l > 0:
+                    self._pending_loot["lost_items"][item_name] = (
+                        int(self._pending_loot["lost_items"].get(item_name, 0)) + diff_l
+                    )
             if kamas != prev.get("kamas", 0):
                 self._pending_loot["kamas_gain"] += kamas - prev.get("kamas", 0)
             if fights_done > prev.get("fights_done", 0) and state.fight_history:
@@ -2387,6 +2435,7 @@ class PillHudWindow(QWidget):
 
             has_pending_loot = bool(
                 self._pending_loot["items"]
+                or self._pending_loot["lost_items"]
                 or self._pending_loot["kamas_gain"]
                 or self._pending_loot["split_text"]
             )
@@ -2399,6 +2448,8 @@ class PillHudWindow(QWidget):
                     merged = self._empty_pending_loot()
                 for item_name, qty in self._pending_loot["items"].items():
                     merged["items"][item_name] = int(merged["items"].get(item_name, 0)) + int(qty)
+                for item_name, qty in self._pending_loot["lost_items"].items():
+                    merged["lost_items"][item_name] = int(merged["lost_items"].get(item_name, 0)) + int(qty)
                 merged["kamas_gain"] = int(merged["kamas_gain"]) + int(self._pending_loot["kamas_gain"])
                 if self._pending_loot["split_text"]:
                     merged["split_text"] = self._pending_loot["split_text"]
@@ -2531,6 +2582,7 @@ class PillHudWindow(QWidget):
             "turns": turn_n,
             "ranking_sig": ranking_sig,
             "drops": cur_drops,
+            "lost": cur_lost,
             "xp": xp,
             "kamas": kamas,
             "fights_done": fights_done,

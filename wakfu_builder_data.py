@@ -749,8 +749,9 @@ class BuilderCatalog:
         epic_sub_id: int | None = None,
         relic_sub_id: int | None = None,
         aptitudes: dict[str, int] | None = None,
+        guild_bonus: bool = False,
     ) -> dict[str, Any]:
-        """Compute base + gear + shards (with x2 bonus) + aptitudes totals & calculator export."""
+        """Compute base + gear + shards (with x2 bonus) + aptitudes + guild bonus totals."""
         lvl = max(1, min(245, int(level)))
         totals: dict[str, int] = {
             "hp": 50 + 10 * lvl,
@@ -819,13 +820,37 @@ class BuilderCatalog:
             for k, v in (item.get("s") or {}).items():
                 if k in totals:
                     totals[k] += int(v)
-            if item.get("re"):
-                totals["rand_elem_sum"] += int(item["re"][0])
-            if item.get("rr"):
-                totals["rand_res_sum"] += int(item["rr"][0])
+
+            slot_ench = ench_map.get(sk)
+            re_spec = item.get("re")
+            if re_spec:
+                re_val = int(re_spec[0])
+                re_cnt = max(1, min(3, int(re_spec[1])))
+                chosen_re = _clean_elem_list(
+                    slot_ench.get("re_elems") if isinstance(slot_ench, dict) else None,
+                    re_cnt,
+                )
+                if chosen_re:
+                    for el in chosen_re:
+                        totals[f"{el}_mastery"] += re_val
+                else:
+                    totals["rand_elem_sum"] += re_val
+
+            rr_spec = item.get("rr")
+            if rr_spec:
+                rr_val = int(rr_spec[0])
+                rr_cnt = max(1, min(3, int(rr_spec[1])))
+                chosen_rr = _clean_elem_list(
+                    slot_ench.get("rr_elems") if isinstance(slot_ench, dict) else None,
+                    rr_cnt,
+                )
+                if chosen_rr:
+                    for el in chosen_rr:
+                        totals[f"{el}_res"] += rr_val
+                else:
+                    totals["rand_res_sum"] += rr_val
 
             # Apply Enchantment Shards & piece Sublimation
-            slot_ench = ench_map.get(sk)
             if isinstance(slot_ench, dict) and int(item.get("sh", 0)) > 0:
                 max_sh_lvl = max_shard_level_for_item(int(item["lvl"]))
                 max_slots = int(item.get("sh", 0))
@@ -873,6 +898,11 @@ class BuilderCatalog:
                     elif ek in totals:
                         totals[ek] += ev * pts
 
+        if guild_bonus:
+            for gk, gv in GUILD_BONUS_STATS.items():
+                if gk in totals:
+                    totals[gk] += gv
+
         if hp_pct_bonus > 0:
             totals["hp"] = int(round(totals["hp"] * (1.0 + hp_pct_bonus / 100.0)))
 
@@ -914,6 +944,7 @@ class BuilderCatalog:
             "relic_sub_id": int(relic_sub_id) if (relic_sub_id and has_relic) else None,
             "apts_spent": apts_spent,
             "apts_total": sum(budgets.values()),
+            "guild_bonus": bool(guild_bonus),
             "totals": totals,
             "eff_mastery": eff_mastery,
             "eff_res_raw": eff_res_raw,
@@ -924,10 +955,58 @@ class BuilderCatalog:
 
 _BUILD_CODE_PREFIX = "KRL1:"
 _VALID_SLOT_KEYS: frozenset[str] = frozenset(sk for sk, _ in ALL_SLOTS)
+VALID_ELEM_KEYS: tuple[str, ...] = ("fire", "water", "earth", "air")
+GUILD_BONUS_STATS: dict[str, int] = {
+    "hp": 55,
+    "elem_res": 20,
+    "di": 8,
+    "lock": 20,
+    "dodge": 20,
+    "init": 10,
+    "wisdom": 10,
+    "prospecting": 10,
+}
+
+
+def _clean_elem_list(raw: Any, limit: int = 3) -> list[str]:
+    if not isinstance(raw, (list, tuple)):
+        return []
+    out: list[str] = []
+    for item in raw:
+        k = str(item or "").strip().lower()
+        if k in VALID_ELEM_KEYS and k not in out:
+            out.append(k)
+            if len(out) >= limit:
+                break
+    return out
 
 
 def encode_build_code(build: dict[str, Any], name: str = "") -> str:
     """Serialize a BuilderView build snapshot into a compact shareable `KRL1:...` code."""
+    ench_out: dict[str, dict[str, Any]] = {}
+    for k, v in (build.get("enchants") or {}).items():
+        if str(k) not in _VALID_SLOT_KEYS or not isinstance(v, dict):
+            continue
+        se: dict[str, Any] = {
+            "sockets": [
+                {
+                    "color": max(0, min(4, int(s.get("color", 0) or 0))),
+                    "shard_id": int(s.get("shard_id", 0) or 0),
+                    "level": max(0, min(10, int(s.get("level", 0) or 0))),
+                }
+                for s in (v.get("sockets") or [])[:4]
+                if isinstance(s, dict)
+            ],
+            "sub_id": max(0, int(v.get("sub_id", 0) or 0)),
+        }
+        re_el = _clean_elem_list(v.get("re_elems"), 3)
+        rr_el = _clean_elem_list(v.get("rr_elems"), 3)
+        if re_el:
+            se["re_elems"] = re_el
+        if rr_el:
+            se["rr_elems"] = rr_el
+        ench_out[str(k)] = se
+
     payload = {
         "v": 1,
         "name": str(name or "").strip()[:32],
@@ -939,22 +1018,7 @@ def encode_build_code(build: dict[str, Any], name: str = "") -> str:
             for k, v in (build.get("slots") or {}).items()
             if str(k) in _VALID_SLOT_KEYS and int(v or 0) > 0
         },
-        "enchants": {
-            str(k): {
-                "sockets": [
-                    {
-                        "color": max(0, min(4, int(s.get("color", 0) or 0))),
-                        "shard_id": int(s.get("shard_id", 0) or 0),
-                        "level": max(0, min(10, int(s.get("level", 0) or 0))),
-                    }
-                    for s in (v.get("sockets") or [])[:4]
-                    if isinstance(s, dict)
-                ],
-                "sub_id": max(0, int(v.get("sub_id", 0) or 0)),
-            }
-            for k, v in (build.get("enchants") or {}).items()
-            if str(k) in _VALID_SLOT_KEYS and isinstance(v, dict)
-        },
+        "enchants": ench_out,
         "epic_sub": int(build.get("epic_sub") or 0) or None,
         "relic_sub": int(build.get("relic_sub") or 0) or None,
         "aptitudes": {
@@ -962,6 +1026,7 @@ def encode_build_code(build: dict[str, Any], name: str = "") -> str:
             for k, v in (build.get("aptitudes") or {}).items()
             if int(v or 0) > 0
         },
+        "guild_bonus": bool(build.get("guild_bonus", False)),
     }
     raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     comp = zlib.compress(raw, level=9)
@@ -1013,6 +1078,16 @@ def decode_build_code(code: str) -> tuple[str, dict[str, Any]]:
                     if isinstance(s, dict)
                 ],
                 "sub_id": max(0, int(v.get("sub_id", 0) or 0)),
+                **(
+                    {"re_elems": _clean_elem_list(v.get("re_elems"), 3)}
+                    if _clean_elem_list(v.get("re_elems"), 3)
+                    else {}
+                ),
+                **(
+                    {"rr_elems": _clean_elem_list(v.get("rr_elems"), 3)}
+                    if _clean_elem_list(v.get("rr_elems"), 3)
+                    else {}
+                ),
             }
             for k, v in ench_in.items()
             if str(k) in _VALID_SLOT_KEYS and isinstance(v, dict)
@@ -1024,6 +1099,7 @@ def decode_build_code(code: str) -> tuple[str, dict[str, Any]]:
             for k, v in apt_in.items()
             if int(v or 0) > 0
         },
+        "guild_bonus": bool(data.get("guild_bonus", False)),
     }
     name = str(data.get("name") or "").strip()[:32]
     return name, entry

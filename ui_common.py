@@ -177,7 +177,7 @@ from parser import (
 )
 
 
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 GITHUB_RELEASES_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases/latest"
 GITHUB_RELEASES_PAGE_URL = "https://github.com/Vlakolven/KrosmoLens/releases/latest"
 
@@ -1478,6 +1478,11 @@ class _FitWidthScrollArea(QScrollArea):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._fitting = False
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        if self.viewport() is not None:
+            self.viewport().setStyleSheet("background: transparent;")
 
     def setWidget(self, widget: QWidget) -> None:  # type: ignore[override]
         super().setWidget(widget)
