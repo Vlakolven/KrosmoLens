@@ -374,6 +374,7 @@ class NarratorToastWindow(QWidget):
 
     HOLD_MS: int = 4800
     VALID_POSITIONS: tuple[str, ...] = ("top", "top_left", "top_right", "bottom")
+    VALID_ANIMS: tuple[str, ...] = ("slide", "impact", "fade", "side_sweep", "none")
 
     def __init__(self) -> None:
         super().__init__(
@@ -390,6 +391,9 @@ class NarratorToastWindow(QWidget):
         self._accent: str = "#e8d189"
         self._icon_name: str = "sword"
         self._last_beat: NarrationBeat | None = None
+        self._target_geom: QRect = QRect()
+        self._last_pos: str = "top"
+        self._anim_style: str = "slide"
 
         row = QHBoxLayout(self)
         row.setContentsMargins(20, 14, 22, 14)
@@ -416,7 +420,7 @@ class NarratorToastWindow(QWidget):
 
         self._fade_anim = QVariantAnimation(self)
         self._fade_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._fade_anim.valueChanged.connect(lambda v: self.setWindowOpacity(float(v)))
+        self._fade_anim.valueChanged.connect(self._on_anim_step)
         self._fade_anim.finished.connect(self._on_fade_finished)
         self._fading_out = False
 
@@ -429,6 +433,28 @@ class NarratorToastWindow(QWidget):
     def _on_glint(self, val: Any) -> None:
         self._glint_t = float(val)
         self.update()
+
+    def _on_anim_step(self, val: Any) -> None:
+        u = float(val)
+        op = max(0.0, min(0.97, 0.97 * u))
+        self.setWindowOpacity(op)
+        if self._target_geom.isEmpty():
+            return
+        style = self._anim_style
+        if style == "fade" or style == "none":
+            self.move(self._target_geom.topLeft())
+        elif style == "side_sweep":
+            sign = 1 if self._last_pos == "top_right" else -1
+            dx = int(round(sign * 145 * (1.0 - u)))
+            self.move(self._target_geom.x() + dx, self._target_geom.y())
+        elif style == "impact":
+            sign_y = 1 if self._last_pos == "bottom" else -1
+            dy = int(round(sign_y * 28 * (1.0 - u)))
+            self.move(self._target_geom.x(), self._target_geom.y() + dy)
+        else:  # "slide"
+            sign_y = 1 if self._last_pos == "bottom" else -1
+            dy = int(round(sign_y * 42 * (1.0 - u)))
+            self.move(self._target_geom.x(), self._target_geom.y() + dy)
 
     def _apply_medallion_icon(self, icon_name: str, accent: str) -> None:
         self._icon_name = icon_name
@@ -465,6 +491,7 @@ class NarratorToastWindow(QWidget):
         w = min(640, max(360, min(avail.width() - 90, text_w + 112)))
         h = 74
         pos = str(position).lower()
+        self._last_pos = pos
         if pos == "top_left":
             x = avail.left() + 26
             y = avail.top() + 34
@@ -478,6 +505,7 @@ class NarratorToastWindow(QWidget):
             x = avail.left() + (avail.width() - w) // 2
             y = avail.top() + 34
         geom = QRect(x, y, w, h)
+        self._target_geom = geom
         self.setGeometry(geom)
         return geom
 
@@ -487,46 +515,53 @@ class NarratorToastWindow(QWidget):
         screen_index: int = 0,
         position: str = "top",
         screen_rects_override: list[QRect] | None = None,
+        anim: str = "slide",
     ) -> None:
         """Display an ornate Wakfu narration banner on the target monitor without stealing focus."""
         self._last_beat = beat
         self._accent = beat.accent
+        norm_anim = str(anim or "slide").strip().lower()
+        self._anim_style = norm_anim if norm_anim in self.VALID_ANIMS else "slide"
         self._apply_medallion_icon(beat.icon_name or "sword", beat.accent)
         self.subtitle_lbl.setText(beat.subtitle_html or html.escape(beat.subtitle))
 
         self.position_on_screen(screen_index, position, screen_rects_override)
         self._fading_out = False
         self._fade_anim.stop()
-        if not _animations_enabled():
+        if not _animations_enabled() or self._anim_style == "none":
             self.setWindowOpacity(0.97)
             self.show()
             self.raise_()
         else:
-            start_op = self.windowOpacity() if self.isVisible() else 0.0
-            self.setWindowOpacity(start_op)
+            dur = {"slide": 220, "impact": 280, "fade": 200, "side_sweep": 240}.get(self._anim_style, 220)
+            curve = QEasingCurve.OutBack if self._anim_style == "impact" else QEasingCurve.OutCubic
+            self._fade_anim.setEasingCurve(curve)
+            self._fade_anim.setDuration(dur)
+            self._on_anim_step(0.0)
             self.show()
             self.raise_()
-            self._fade_anim.setDuration(165)
-            self._fade_anim.setStartValue(start_op)
-            self._fade_anim.setEndValue(0.97)
+            self._fade_anim.setStartValue(0.0)
+            self._fade_anim.setEndValue(1.0)
             self._fade_anim.start()
-            self._glint_anim.stop()
-            self._glint_anim.setStartValue(0.0)
-            self._glint_anim.setEndValue(1.0)
-            self._glint_anim.start()
+            if self._anim_style in ("slide", "impact", "side_sweep"):
+                self._glint_anim.stop()
+                self._glint_anim.setStartValue(0.0)
+                self._glint_anim.setEndValue(1.0)
+                self._glint_anim.start()
         self.update()
         self._hide_timer.start(self.HOLD_MS)
 
     def _begin_fade_out(self) -> None:
         if not self.isVisible():
             return
-        if not _animations_enabled():
+        if not _animations_enabled() or self._anim_style == "none":
             self.hide()
             return
         self._fading_out = True
         self._fade_anim.stop()
-        self._fade_anim.setDuration(300)
-        self._fade_anim.setStartValue(self.windowOpacity())
+        self._fade_anim.setEasingCurve(QEasingCurve.InCubic)
+        self._fade_anim.setDuration(260)
+        self._fade_anim.setStartValue(1.0)
         self._fade_anim.setEndValue(0.0)
         self._fade_anim.start()
 
@@ -534,6 +569,8 @@ class NarratorToastWindow(QWidget):
         if self._fading_out:
             self._fading_out = False
             self.hide()
+            if not self._target_geom.isEmpty():
+                self.move(self._target_geom.topLeft())
 
     def paintEvent(self, event) -> None:
         p = QPainter(self)

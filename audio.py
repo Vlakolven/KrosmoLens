@@ -55,6 +55,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "narrator_only_self": False,
     "narrator_screen_index": 0,
     "narrator_popup_position": "bottom",
+    "narrator_popup_anim": "slide",  # "slide" | "impact" | "fade" | "side_sweep" | "none"
     "pills_enabled": True,
     "pills_behavior": "combat_fixed",  # "reactive" | "combat_fixed"
     "pills_screen_index": 0,

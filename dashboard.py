@@ -1545,6 +1545,23 @@ class DashboardWindow(QMainWindow):
         nar_aud.addWidget(self.modes_narrator_fx_combo, 1)
         nar_b.addLayout(nar_aud)
 
+        self.modes_narrator_anim_combo = _bind_i18n(QComboBox(), tip_key="narrator_anim_tip")
+        self.modes_narrator_anim_combo.setFixedHeight(28)
+        self.modes_narrator_anim_combo.setCursor(Qt.PointingHandCursor)
+        self.modes_narrator_anim_combo.setStyleSheet(combo_css)
+        for ak, lk in (
+            ("slide", "narrator_anim_slide"),
+            ("impact", "narrator_anim_impact"),
+            ("fade", "narrator_anim_fade"),
+            ("side_sweep", "narrator_anim_side"),
+            ("none", "narrator_anim_none"),
+        ):
+            self.modes_narrator_anim_combo.addItem(tr(lk), ak)
+        self.modes_narrator_anim_combo.currentIndexChanged.connect(
+            self._on_modes_narrator_anim_changed
+        )
+        nar_b.addWidget(self.modes_narrator_anim_combo)
+
         nar_b.addWidget(self._section_kicker("modes_sec_scope"))
         self.modes_narrator_self_btn = _bind_i18n(
             QPushButton(tr("narrator_self_on")), tip_key="narrator_self_tip"
@@ -2222,6 +2239,12 @@ class DashboardWindow(QMainWindow):
         fx_key = str(self.modes_narrator_fx_combo.itemData(combo_idx) or "none")
         self.main.set_narrator_voice_fx(fx_key)
 
+    def _on_modes_narrator_anim_changed(self, combo_idx: int) -> None:
+        if combo_idx < 0:
+            return
+        anim_key = str(self.modes_narrator_anim_combo.itemData(combo_idx) or "slide")
+        self.main.set_narrator_popup_anim(anim_key)
+
     def _on_modes_pills_screen_changed(self, combo_idx: int) -> None:
         if combo_idx < 0:
             return
@@ -2257,6 +2280,7 @@ class DashboardWindow(QMainWindow):
             bool(cfg.get("narrator_popup_enabled", True)),
             bool(cfg.get("narrator_voice_enabled", True)),
             str(cfg.get("narrator_popup_position", "top")),
+            str(cfg.get("narrator_popup_anim", "slide")),
             int(cfg.get("narrator_screen_index", 0)),
             str(cfg.get("narrator_voice_fx", "none")),
             bool(cfg.get("narrator_only_self", False)),
@@ -2338,6 +2362,24 @@ class DashboardWindow(QMainWindow):
         self.modes_narrator_fx_combo.setCurrentIndex(fx_ix if fx_ix >= 0 else 0)
         self.modes_narrator_fx_combo.setEnabled(voice_on)
         self.modes_narrator_fx_combo.blockSignals(False)
+
+        cur_anim = str(self.main.cfg.get("narrator_popup_anim", "slide")).strip().lower()
+        anim_opts = (
+            ("slide", "narrator_anim_slide"),
+            ("impact", "narrator_anim_impact"),
+            ("fade", "narrator_anim_fade"),
+            ("side_sweep", "narrator_anim_side"),
+            ("none", "narrator_anim_none"),
+        )
+        self.modes_narrator_anim_combo.blockSignals(True)
+        for idx_a, (ak, lk) in enumerate(anim_opts):
+            if idx_a < self.modes_narrator_anim_combo.count():
+                self.modes_narrator_anim_combo.setItemText(idx_a, tr(lk))
+                self.modes_narrator_anim_combo.setItemData(idx_a, ak)
+        a_ix = self.modes_narrator_anim_combo.findData(cur_anim)
+        self.modes_narrator_anim_combo.setCurrentIndex(a_ix if a_ix >= 0 else 0)
+        self.modes_narrator_anim_combo.setEnabled(popup_on)
+        self.modes_narrator_anim_combo.blockSignals(False)
 
         nar_self = bool(self.main.cfg.get("narrator_only_self", False))
         if self.modes_narrator_self_btn.isChecked() != nar_self:

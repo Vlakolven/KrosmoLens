@@ -2960,7 +2960,9 @@ class FightDetailView(QWidget):
 
         self.autopsy_panel = QFrame()
         self.autopsy_panel.setStyleSheet(
-            "QFrame { background: rgba(12, 16, 22, 165); border: 1px solid rgba(74, 84, 98, 95); border-radius: 6px; }"
+            "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            "stop:0 rgba(36, 16, 22, 224), stop:0.55 rgba(20, 18, 26, 232), stop:1 rgba(13, 16, 23, 238)); "
+            "border: 1px solid rgba(224, 118, 126, 125); border-left: 3px solid #e0767e; border-radius: 6px; }"
             if self._landscape
             else _PANEL_QSS
         )
@@ -3431,25 +3433,75 @@ class FightDetailView(QWidget):
             return
         self._autopsy_sig = sig
         _clear_layout(self.autopsy_rows_layout)
+
+        sub_hdr = QLabel(
+            f'<b style="color:#f4aeb4;">⚠ {html.escape(tr("autopsy_subtitle", total=fmt_int(fight.damage_taken)))}</b>'
+        )
+        sub_hdr.setTextFormat(Qt.RichText)
+        sub_hdr.setStyleSheet(
+            "font-size: 9.5px; background: rgba(224, 118, 126, 26); "
+            "border: 1px solid rgba(224, 118, 126, 70); border-radius: 4px; padding: 3px 6px;"
+        )
+        self.autopsy_rows_layout.addWidget(sub_hdr)
+
+        tot_taken = max(1, int(fight.damage_taken))
+        max_src = max(1, max(sp.damage for _, sp in ordered))
         for src, sp in ordered:
+            card = QFrame()
+            dom = sp.dominant_element()
+            el_col = ELEM_COLORS.get(dom, "#e0767e")
+            card.setStyleSheet(
+                f"QFrame {{ background: rgba(18, 22, 30, 215); "
+                f"border: 1px solid rgba(90, 98, 114, 95); border-left: 3px solid {el_col}; border-radius: 5px; }}"
+            )
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(7, 5, 7, 5)
+            cl.setSpacing(3)
+
             row = QHBoxLayout()
             row.setContentsMargins(0, 0, 0, 0)
-            row.setSpacing(5)
+            row.setSpacing(6)
             enemy_name = src.split(" · ", 1)[0].strip()
             breed_id = fight.enemy_breeds.get(enemy_name)
-            row.addWidget(_make_monster_portrait_label(breed_id, enemy_name, width=28, height=17))
-            dom = sp.dominant_element()
+            row.addWidget(_make_monster_portrait_label(breed_id, enemy_name, width=30, height=19))
             dmg_html = _format_damage_html(fmt_int(sp.damage), dom)
             disp_src = localized_source_label(src, fight.enemy_breeds, lang=cur_lang)
+            pct = int(round(100.0 * sp.damage / tot_taken))
             lbl = QLabel(
-                f'<span style="color:#e5d8d5;">{html.escape(disp_src)}</span> '
-                f'<span style="color:#8fa0a8;">({sp.hits}x)</span>: {dmg_html}'
+                f'<b style="color:#f6ecea;">{html.escape(disp_src)}</b> '
+                f'<span style="color:#9aa8b4;">({sp.hits}x)</span>'
             )
             lbl.setTextFormat(Qt.RichText)
             lbl.setWordWrap(True)
-            lbl.setStyleSheet("font-size: 9px; background: transparent; border: none;")
+            lbl.setStyleSheet("font-size: 9.5px; background: transparent; border: none;")
             row.addWidget(lbl, 1)
-            self.autopsy_rows_layout.addLayout(row)
+
+            val_lbl = QLabel(
+                f'{dmg_html} <span style="color:#f4aeb4; font-size:8.5px; font-weight:bold;">({pct}%)</span>'
+            )
+            val_lbl.setTextFormat(Qt.RichText)
+            val_lbl.setStyleSheet("font-size: 9.5px; background: transparent; border: none;")
+            row.addWidget(val_lbl, 0)
+            cl.addLayout(row)
+
+            bar_bg = QFrame()
+            bar_bg.setFixedHeight(4)
+            bar_bg.setStyleSheet("QFrame { background: rgba(40, 46, 58, 190); border: none; border-radius: 2px; }")
+            bl = QHBoxLayout(bar_bg)
+            bl.setContentsMargins(0, 0, 0, 0)
+            bl.setSpacing(0)
+            fill_pct = max(4, min(100, int(round(100.0 * sp.damage / max_src))))
+            bar_fill = QFrame()
+            bar_fill.setStyleSheet(
+                f"QFrame {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {el_col}, stop:1 #f6dc7e); "
+                f"border: none; border-radius: 2px; }}"
+            )
+            bl.addWidget(bar_fill, fill_pct)
+            if fill_pct < 100:
+                bl.addStretch(100 - fill_pct)
+            cl.addWidget(bar_bg)
+
+            self.autopsy_rows_layout.addWidget(card)
 
     def update_fight(
         self,
@@ -11415,6 +11467,14 @@ class OverlayWindow(WakfuWindow):
             )
         self._refresh_ui()
 
+    def set_narrator_popup_anim(self, anim: str) -> None:
+        """Select narrator toast animation ('slide' | 'impact' | 'fade' | 'side_sweep' | 'none')."""
+        raw = str(anim or "slide").strip().lower()
+        norm = raw if raw in NarratorToastWindow.VALID_ANIMS else "slide"
+        self.cfg["narrator_popup_anim"] = norm
+        save_config(self.cfg_path, self.cfg)
+        self._refresh_ui()
+
     def trigger_test_narration(self) -> NarrationBeat:
         """Fire a sample flat milestone notice on the chosen monitor to verify setup."""
         now = time.monotonic()
@@ -11852,6 +11912,7 @@ class OverlayWindow(WakfuWindow):
                 beat,
                 screen_index=int(self.cfg.get("narrator_screen_index", 0)),
                 position=str(self.cfg.get("narrator_popup_position", "top")),
+                anim=str(self.cfg.get("narrator_popup_anim", "slide")),
             )
         if self._enable_audio and bool(self.cfg.get("narrator_voice_enabled", True)):
             play_voice_wav(
