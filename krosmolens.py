@@ -290,6 +290,7 @@ from dialogs import (
     DofusPickerDialog,
     CloseChoiceDialog,
     UpdateAvailableDialog,
+    WhatsNewDialog,
 )
 
 class WakfuWindow(QWidget):
@@ -10915,7 +10916,12 @@ class OverlayWindow(WakfuWindow):
         self._tray_icon: QSystemTrayIcon | None = None
         self._tray_menu: QMenu | None = None
         self._update_worker: QThread | None = None
+        self._notes_worker: QThread | None = None
         if "unittest" not in sys.modules:
+            QTimer.singleShot(
+                1400,
+                lambda: not self._quitting_app and self._maybe_show_post_update_notes(),
+            )
             QTimer.singleShot(
                 4000,
                 lambda: (
@@ -12947,6 +12953,56 @@ class OverlayWindow(WakfuWindow):
             tr("wakfu_dir_saved", path=str(norm)),
         )
 
+    def _maybe_show_post_update_notes(self) -> None:
+        """Show the themed What's New dialog once right after updating to a newer version."""
+        from ui_common import _ReleaseNotesWorker, _parse_semver
+
+        host = (
+            self.dashboard_window
+            if (self.dashboard_window is not None and self.dashboard_window.isVisible())
+            else (self if self.isVisible() else None)
+        )
+        pending = self.cfg.get("pending_changelog")
+        last_seen = str(self.cfg.get("last_seen_version") or "").strip()
+
+        if isinstance(pending, dict):
+            p_ver = str(pending.get("version") or "").strip()
+            if p_ver and _parse_semver(p_ver) == _parse_semver(APP_VERSION):
+                tag = str(pending.get("tag") or f"v{APP_VERSION}").strip()
+                notes = str(pending.get("notes") or "").strip()
+                url = str(pending.get("url") or "").strip()
+                self.cfg.pop("pending_changelog", None)
+                self.cfg["last_seen_version"] = APP_VERSION
+                save_config(self.cfg_path, self.cfg)
+                WhatsNewDialog(tag, notes, html_url=url, parent=host).exec_()
+                return
+            self.cfg.pop("pending_changelog", None)
+            save_config(self.cfg_path, self.cfg)
+
+        if last_seen and _parse_semver(APP_VERSION) > _parse_semver(last_seen):
+            self.cfg["last_seen_version"] = APP_VERSION
+            save_config(self.cfg_path, self.cfg)
+            worker = _ReleaseNotesWorker(APP_VERSION, self)
+
+            def _on_notes(tag: str, body: str, url: str) -> None:
+                if self._quitting_app:
+                    return
+                cur_host = (
+                    self.dashboard_window
+                    if (self.dashboard_window is not None and self.dashboard_window.isVisible())
+                    else (self if self.isVisible() else None)
+                )
+                WhatsNewDialog(tag, body, html_url=url, parent=cur_host).exec_()
+
+            worker.finished_notes.connect(_on_notes)
+            self._notes_worker = worker
+            worker.start()
+            return
+
+        if last_seen != APP_VERSION:
+            self.cfg["last_seen_version"] = APP_VERSION
+            save_config(self.cfg_path, self.cfg)
+
     def check_for_updates(self, parent: QWidget | None = None, silent: bool = False) -> None:
         """Query GitHub Releases; when silent=True, only notifies if a newer version is available."""
         if self._update_worker is not None and self._update_worker.isRunning():
@@ -12960,7 +13016,16 @@ class OverlayWindow(WakfuWindow):
             if status == "update":
                 from ui_common import apply_windows_self_update
 
+                notes = str(getattr(worker, "release_notes", "") or "").strip()
+
                 def _apply_and_restart(new_exe: Path) -> None:
+                    self.cfg["pending_changelog"] = {
+                        "version": str(info).lstrip("vV").strip(),
+                        "tag": info,
+                        "notes": notes,
+                        "url": url,
+                    }
+                    save_config(self.cfg_path, self.cfg)
                     if apply_windows_self_update(new_exe, Path(sys.executable)):
                         self.quit_app()
 
@@ -12969,6 +13034,7 @@ class OverlayWindow(WakfuWindow):
                     current_version=APP_VERSION,
                     html_url=url,
                     asset_url=getattr(worker, "asset_url", ""),
+                    release_notes=notes,
                     on_ready_to_restart=_apply_and_restart,
                     parent=host,
                 )

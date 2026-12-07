@@ -78,6 +78,7 @@ from PyQt5.QtWidgets import (
     QSpinBox,
     QStackedWidget,
     QSystemTrayIcon,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -902,8 +903,89 @@ class CloseChoiceDialog(WakfuDialog):
         self.accept()
 
 
+def _format_changelog_html(raw_md: str) -> str:
+    """Convert GitHub Release Markdown into Wakfu/Smash-themed HTML for changelog dialogs."""
+    text = str(raw_md or "").strip()
+    if not text:
+        return (
+            f"<p style='color:#c7d0dc; font-size:11px; line-height:1.45; margin:4px 0;'>"
+            f"{html.escape(tr('update_notes_empty'))}</p>"
+        )
+
+    def _inline(s: str) -> str:
+        esc = html.escape(s)
+        esc = re.sub(
+            r"\*\*(.+?)\*\*",
+            r"<b style='color:#fff4d2;'>\1</b>",
+            esc,
+        )
+        esc = re.sub(
+            r"`([^`]+)`",
+            r"<span style='background:#182334; color:#7de6f2; font-family:Consolas,monospace; font-size:10px;'>&nbsp;\1&nbsp;</span>",
+            esc,
+        )
+        return esc
+
+    blocks: list[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith("### "):
+            blocks.append(
+                f"<div style='color:#7de6f2; font-size:11px; font-weight:700; "
+                f"margin-top:8px; margin-bottom:3px;'>{_inline(line[4:])}</div>"
+            )
+        elif line.startswith("## ") or line.startswith("# "):
+            hdr = line.lstrip("#").strip()
+            blocks.append(
+                f"<div style='color:#f6dc7e; font-size:11.5px; font-weight:700; "
+                f"letter-spacing:0.3px; margin-top:9px; margin-bottom:4px; "
+                f"border-bottom:1px solid #3f3520; padding-bottom:2px;'>{_inline(hdr)}</div>"
+            )
+        elif line.startswith("> "):
+            blocks.append(
+                f"<div style='background:#1a2232; border-left:2px solid #f6dc7e; "
+                f"color:#e7dcbf; font-size:10.5px; padding:5px 8px; margin:6px 0;'>"
+                f"{_inline(line[2:])}</div>"
+            )
+        elif line.startswith(("- ", "* ", "• ")):
+            blocks.append(
+                f"<div style='color:#dce3ee; font-size:10.8px; line-height:1.42; "
+                f"margin:3px 0 3px 2px;'>"
+                f"<span style='color:#45d8e8; font-weight:bold;'>&#9670;</span>&nbsp; "
+                f"{_inline(line[2:].strip())}</div>"
+            )
+        else:
+            blocks.append(
+                f"<div style='color:#cfd8e6; font-size:10.8px; line-height:1.42; margin:3px 0;'>"
+                f"{_inline(line)}</div>"
+            )
+    return "".join(blocks)
+
+
+def _make_changelog_view(raw_md: str, max_height: int = 210) -> QTextBrowser:
+    """Create a read-only Wakfu/Smash-styled scrollable changelog viewer."""
+    view = QTextBrowser()
+    view.setOpenExternalLinks(True)
+    view.setFrameShape(QFrame.NoFrame)
+    view.setMinimumHeight(96)
+    view.setMaximumHeight(max_height)
+    view.setStyleSheet(
+        "QTextBrowser { background: rgba(14, 19, 30, 238); color: #dce3ee; "
+        "border: 1px solid #4d4126; border-radius: 5px; padding: 8px 10px; "
+        "selection-background-color: #6b582c; selection-color: #fff8e2; }"
+        "QScrollBar:vertical { background: #121722; width: 7px; border-radius: 3px; }"
+        "QScrollBar::handle:vertical { background: #6b5930; border-radius: 3px; min-height: 22px; }"
+        "QScrollBar::handle:vertical:hover { background: #f6dc7e; }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+    )
+    view.setHtml(_format_changelog_html(raw_md))
+    return view
+
+
 class UpdateAvailableDialog(WakfuDialog):
-    """Styled 1-click auto-updater dialog with live download progress bar."""
+    """Styled 1-click auto-updater dialog with themed release notes and live progress bar."""
 
     def __init__(
         self,
@@ -911,6 +993,7 @@ class UpdateAvailableDialog(WakfuDialog):
         current_version: str,
         html_url: str,
         asset_url: str,
+        release_notes: str = "",
         on_ready_to_restart: Callable[[Path], None] | None = None,
         parent: QWidget | None = None,
     ) -> None:
@@ -925,7 +1008,7 @@ class UpdateAvailableDialog(WakfuDialog):
         self._asset_url = asset_url
         self._on_ready = on_ready_to_restart
         self._dl_worker: Any = None
-        self.setFixedWidth(430)
+        self.setFixedWidth(480 if release_notes.strip() else 430)
 
         box = QFrame()
         box.setStyleSheet(
@@ -934,7 +1017,7 @@ class UpdateAvailableDialog(WakfuDialog):
         )
         bl = QVBoxLayout(box)
         bl.setContentsMargins(12, 10, 12, 10)
-        bl.setSpacing(6)
+        bl.setSpacing(7)
 
         msg = QLabel(tr("update_available", latest=latest_tag, current=current_version))
         msg.setWordWrap(True)
@@ -942,6 +1025,15 @@ class UpdateAvailableDialog(WakfuDialog):
             "color: #fbf2d6; font-size: 11px; font-weight: bold; background: transparent; border: none;"
         )
         bl.addWidget(msg)
+
+        if release_notes.strip():
+            hdr = QLabel(tr("update_whats_new_hdr"))
+            hdr.setStyleSheet(
+                "color: #f6dc7e; font-size: 9.5px; font-weight: bold; letter-spacing: 0.6px; "
+                "background: transparent; border: none; padding-top: 2px;"
+            )
+            bl.addWidget(hdr)
+            bl.addWidget(_make_changelog_view(release_notes, max_height=190))
 
         self._status_lbl = QLabel("")
         self._status_lbl.setWordWrap(True)
@@ -1044,6 +1136,105 @@ class UpdateAvailableDialog(WakfuDialog):
         if self._on_ready is not None:
             self._on_ready(Path(payload))
         self.accept()
+
+
+class WhatsNewDialog(WakfuDialog):
+    """Themed post-update changelog dialog shown once after KrosmoLens updates to a new version."""
+
+    def __init__(
+        self,
+        version_tag: str,
+        release_notes: str = "",
+        html_url: str = "",
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(
+            parent,
+            title=tr("whats_new_title"),
+            icon_name="collect",
+            on_top=True,
+            resizable=False,
+        )
+        self._html_url = str(html_url or "").strip()
+        tag = str(version_tag or "").strip()
+        if tag and not tag.lower().startswith("v"):
+            tag = f"v{tag}"
+        self.setFixedWidth(500)
+
+        hero = QFrame()
+        hero.setStyleSheet(
+            "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+            "stop:0 rgba(42, 35, 20, 235), stop:1 rgba(20, 28, 42, 235)); "
+            "border: 1px solid #6b582e; border-left: 3px solid #f6dc7e; border-radius: 6px; }"
+        )
+        hl = QHBoxLayout(hero)
+        hl.setContentsMargins(12, 10, 12, 10)
+        hl.setSpacing(10)
+
+        badge = QLabel(tag or "NEW")
+        badge.setAlignment(Qt.AlignCenter)
+        badge.setFixedHeight(26)
+        badge.setStyleSheet(
+            "QLabel { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+            "stop:0 #b99748, stop:1 #755b23); color: #fffaf0; "
+            "border: 1px solid #f6dc7e; border-radius: 13px; "
+            "padding: 2px 11px; font-size: 11px; font-weight: bold; }"
+        )
+        hl.addWidget(badge, 0, Qt.AlignVCenter)
+
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(2)
+        title_lbl = QLabel(tr("whats_new_headline", version=tag))
+        title_lbl.setStyleSheet(
+            "color: #fff4d2; font-size: 12.5px; font-weight: bold; background: transparent; border: none;"
+        )
+        sub_lbl = QLabel(tr("whats_new_sub"))
+        sub_lbl.setWordWrap(True)
+        sub_lbl.setStyleSheet(
+            "color: #a9d9e4; font-size: 10px; background: transparent; border: none;"
+        )
+        text_col.addWidget(title_lbl)
+        text_col.addWidget(sub_lbl)
+        hl.addLayout(text_col, 1)
+        self.body_layout.addWidget(hero)
+
+        self.body_layout.addWidget(_make_changelog_view(release_notes, max_height=270))
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        if self._html_url:
+            gh_btn = QPushButton(tr("update_btn_github"))
+            gh_btn.setFixedHeight(32)
+            gh_btn.setCursor(Qt.PointingHandCursor)
+            gh_btn.setStyleSheet(
+                "QPushButton { background: #1c222e; color: #cfd6e0; border: 1px solid #485264; "
+                "border-radius: 5px; padding: 4px 12px; font-size: 10px; font-weight: bold; }"
+                "QPushButton:hover { border-color: #f6dc7e; color: #ffffff; }"
+            )
+            gh_btn.clicked.connect(self._open_github)
+            btn_row.addWidget(gh_btn)
+        btn_row.addStretch(1)
+
+        ok_btn = QPushButton(tr("whats_new_btn_ok"))
+        ok_btn.setFixedHeight(32)
+        ok_btn.setMinimumWidth(120)
+        ok_btn.setCursor(Qt.PointingHandCursor)
+        ok_btn.setStyleSheet(
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+            "stop:0 rgba(134, 112, 62, 248), stop:1 rgba(82, 66, 34, 250)); "
+            "color: #fff8e2; border: 1px solid #f6dc7e; border-radius: 5px; "
+            "padding: 4px 16px; font-size: 11px; font-weight: bold; }"
+            "QPushButton:hover { background: rgba(162, 136, 76, 252); }"
+        )
+        ok_btn.clicked.connect(self.accept)
+        btn_row.addWidget(ok_btn)
+        self.body_layout.addLayout(btn_row)
+
+    def _open_github(self) -> None:
+        from ui_common import open_external_url
+
+        open_external_url(self._html_url)
 
 
 

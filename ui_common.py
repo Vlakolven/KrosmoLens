@@ -178,8 +178,9 @@ from parser import (
 )
 
 
-APP_VERSION = "1.0.5"
+APP_VERSION = "1.0.6"
 GITHUB_RELEASES_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases/latest"
+GITHUB_RELEASE_TAG_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases/tags/v{version}"
 GITHUB_RELEASES_PAGE_URL = "https://github.com/Vlakolven/KrosmoLens/releases/latest"
 
 
@@ -209,6 +210,7 @@ class _UpdateCheckWorker(QThread):
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self.asset_url: str = ""
+        self.release_notes: str = ""
 
     def run(self) -> None:
         try:
@@ -220,6 +222,7 @@ class _UpdateCheckWorker(QThread):
                 data = json.loads(resp.read().decode("utf-8", errors="ignore"))
             tag = str(data.get("tag_name") or "").strip()
             html_url = str(data.get("html_url") or GITHUB_RELEASES_PAGE_URL).strip()
+            self.release_notes = str(data.get("body") or "").strip()
             asset_url = ""
             for asset in data.get("assets") or []:
                 nm = str(asset.get("name") or "").lower()
@@ -234,6 +237,33 @@ class _UpdateCheckWorker(QThread):
                 self.finished_check.emit("ok", tag or APP_VERSION, html_url)
         except Exception as exc:
             self.finished_check.emit("err", str(exc)[:120], GITHUB_RELEASES_PAGE_URL)
+
+
+class _ReleaseNotesWorker(QThread):
+    """Background worker that fetches release notes for a specific version tag after an update."""
+
+    finished_notes = pyqtSignal(str, str, str)  # tag, body, html_url
+
+    def __init__(self, version: str, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._version = str(version or APP_VERSION).lstrip("vV").strip()
+
+    def run(self) -> None:
+        tag_fallback = f"v{self._version}"
+        try:
+            url = GITHUB_RELEASE_TAG_API_URL.format(version=self._version)
+            req = urllib.request.Request(
+                url,
+                headers={"User-Agent": f"KrosmoLens/{APP_VERSION}", "Accept": "application/vnd.github+json"},
+            )
+            with urllib.request.urlopen(req, timeout=8, context=_https_ssl_context()) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            tag = str(data.get("tag_name") or tag_fallback).strip()
+            body = str(data.get("body") or "").strip()
+            html_url = str(data.get("html_url") or GITHUB_RELEASES_PAGE_URL).strip()
+            self.finished_notes.emit(tag, body, html_url)
+        except Exception:
+            self.finished_notes.emit(tag_fallback, "", GITHUB_RELEASES_PAGE_URL)
 
 
 class _UpdateDownloadWorker(QThread):
