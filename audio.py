@@ -174,6 +174,28 @@ def play_vip_loot_chime(volume: float = 0.28) -> None:
     _play_tones(((659.25, 0.08, 16.0), (880.0, 0.09, 14.0), (1318.5, 0.17, 10.0)), volume)
 
 
+def play_whisper_chime(volume: float = 0.25) -> None:
+    """Play a soft rising 2-note chime for incoming private whispers."""
+    _play_tones(((784.0, 0.08, 16.0), (1174.66, 0.14, 12.0)), volume)
+
+
+def play_friend_chime(volume: float = 0.24) -> None:
+    """Play a warm 2-note chord chime when a watched friend comes online."""
+    _play_tones(((523.25, 0.09, 16.0), (783.99, 0.14, 12.0)), volume)
+
+
+def play_alert_sound(kind: str = "keyword", volume: float = 0.25) -> None:
+    """Dispatch differentiated chime by alert category."""
+    if kind == "whisper":
+        play_whisper_chime(volume)
+    elif kind == "friend":
+        play_friend_chime(volume)
+    elif kind in ("rare_drop", "farm_goal"):
+        play_vip_loot_chime(max(volume, 0.26))
+    else:
+        play_alert_chime(volume)
+
+
 def save_config(path: Path, cfg: dict[str, Any]) -> None:
     """Persist config dictionary to JSON atomically."""
     path.parent.mkdir(parents=True, exist_ok=True)

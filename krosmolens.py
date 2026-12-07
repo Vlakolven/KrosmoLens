@@ -144,6 +144,7 @@ from narrator import (
 from audio import (
     ensure_defaults,
     play_alert_chime,
+    play_alert_sound,
     play_state_expire_chime,
     play_vip_loot_chime,
     save_config,
@@ -5003,13 +5004,55 @@ class AlertConfigDialog(WakfuDialog):
         self.friends_edit.setPlaceholderText(tr("alert_dlg_friends_ph"))
         layout.addWidget(self.friends_edit)
 
+        layout.addWidget(QLabel(tr("alert_dlg_channels")))
+        self.channels_edit = QLineEdit(
+            ", ".join(str(c) for c in cfg.get("alert_channels", []))
+        )
+        self.channels_edit.setPlaceholderText(tr("alert_dlg_channels_ph"))
+        layout.addWidget(self.channels_edit)
+
+        layout.addWidget(QLabel(tr("alert_dlg_excludes")))
+        self.excludes_edit = QLineEdit(
+            ", ".join(str(x) for x in cfg.get("alert_excludes", []))
+        )
+        self.excludes_edit.setPlaceholderText(tr("alert_dlg_excludes_ph"))
+        layout.addWidget(self.excludes_edit)
+
+        cd_row = QHBoxLayout()
+        cd_row.addWidget(QLabel(tr("alert_dlg_cooldown")))
+        self.cooldown_spin = QSpinBox()
+        self.cooldown_spin.setRange(0, 300)
+        self.cooldown_spin.setSuffix(" s")
+        self.cooldown_spin.setValue(int(cfg.get("alert_cooldown_s", 30) or 0))
+        cd_row.addWidget(self.cooldown_spin)
+        cd_row.addStretch()
+        layout.addLayout(cd_row)
+
         self.priv_cb = QCheckBox(tr("alert_dlg_priv"))
         self.priv_cb.setChecked(bool(cfg.get("alert_on_private", True)))
         layout.addWidget(self.priv_cb)
 
+        self.rare_drop_cb = QCheckBox(tr("alert_dlg_rare_drop"))
+        self.rare_drop_cb.setChecked(bool(cfg.get("alert_on_rare_drop", True)))
+        layout.addWidget(self.rare_drop_cb)
+
+        self.farm_goal_cb = QCheckBox(tr("alert_dlg_farm_goal"))
+        self.farm_goal_cb.setChecked(bool(cfg.get("alert_on_farm_goal", True)))
+        layout.addWidget(self.farm_goal_cb)
+
+        snd_row = QHBoxLayout()
         self.sound_cb = QCheckBox(tr("alert_dlg_sound"))
         self.sound_cb.setChecked(bool(cfg.get("alert_sound", True)))
-        layout.addWidget(self.sound_cb)
+        snd_row.addWidget(self.sound_cb, 1)
+        test_snd_btn = QPushButton(tr("alert_dlg_test_sound"))
+        test_snd_btn.setCursor(Qt.PointingHandCursor)
+        test_snd_btn.clicked.connect(
+            lambda: play_alert_sound(
+                "keyword", volume=max(0.15, float(self.cfg.get("volume", 0.45)) * 0.6)
+            )
+        )
+        snd_row.addWidget(test_snd_btn)
+        layout.addLayout(snd_row)
 
         btn_row = QHBoxLayout()
         btn_row.addStretch()
@@ -5027,7 +5070,12 @@ class AlertConfigDialog(WakfuDialog):
         self.cfg["alert_keywords"] = [t.strip() for t in raw.split(",") if t.strip()]
         raw_fr = self.friends_edit.text()
         self.cfg["friend_watchlist"] = [t.strip() for t in raw_fr.split(",") if t.strip()]
+        self.cfg["alert_channels"] = [t.strip() for t in self.channels_edit.text().split(",") if t.strip()]
+        self.cfg["alert_excludes"] = [t.strip() for t in self.excludes_edit.text().split(",") if t.strip()]
+        self.cfg["alert_cooldown_s"] = int(self.cooldown_spin.value())
         self.cfg["alert_on_private"] = self.priv_cb.isChecked()
+        self.cfg["alert_on_rare_drop"] = self.rare_drop_cb.isChecked()
+        self.cfg["alert_on_farm_goal"] = self.farm_goal_cb.isChecked()
         self.cfg["alert_sound"] = self.sound_cb.isChecked()
         self.accept()
 
@@ -5040,10 +5088,14 @@ class AlertsView(QWidget):
         on_configure: Callable[[], None],
         on_clear: Callable[[], None],
         on_add_friend: Callable[[str], None] | None = None,
+        on_mute_sender: Callable[[str], None] | None = None,
+        on_remove_friend: Callable[[str], None] | None = None,
     ) -> None:
         super().__init__()
         self.setStyleSheet("background: transparent;")
         self._on_add_friend = on_add_friend
+        self._on_mute_sender = on_mute_sender
+        self._on_remove_friend = on_remove_friend
         self._mode = "all"  # "all" | "whispers" | "friends"
         self._render_sig: Any = None
         self._last_args: tuple[WakfuState | None, dict[str, Any] | None] = (None, None)
@@ -5242,6 +5294,9 @@ class AlertsView(QWidget):
                 lay.setContentsMargins(8, 6, 8, 6)
                 lay.setSpacing(3)
                 last_clk = msgs[-1][0][:5] if msgs and msgs[-1][0] else ""
+                hdr_row = QHBoxLayout()
+                hdr_row.setContentsMargins(0, 0, 0, 0)
+                hdr_row.setSpacing(5)
                 hdr_lbl = QLabel(
                     f'<b style="color:#e2c4ff;">{html.escape(peer)}</b> '
                     f'<span style="color:#8fa0a8;">({len(msgs)})</span> '
@@ -5249,7 +5304,19 @@ class AlertsView(QWidget):
                 )
                 hdr_lbl.setTextFormat(Qt.RichText)
                 hdr_lbl.setStyleSheet("font-size: 10px; background: transparent; border: none;")
-                lay.addWidget(hdr_lbl)
+                hdr_row.addWidget(hdr_lbl, 1)
+                w_btn = QPushButton("/w")
+                w_btn.setFixedHeight(17)
+                w_btn.setCursor(Qt.PointingHandCursor)
+                w_btn.setToolTip(tr("alert_btn_whisper_tip"))
+                w_btn.setStyleSheet(
+                    "QPushButton { background: #262138; color: #e2c4ff; border: 1px solid #594378; "
+                    "border-radius: 3px; font-size: 9px; font-weight: bold; padding: 0px 5px; }"
+                    "QPushButton:hover { border-color: #f6dc7e; color: #ffffff; }"
+                )
+                w_btn.clicked.connect(lambda _c=False, p=peer: self._copy_whisper(p))
+                hdr_row.addWidget(w_btn)
+                lay.addLayout(hdr_row)
                 for clk, direction, txt in msgs[-6:]:
                     arrow = "←" if direction == "in" else "→"
                     col = "#f2ead9" if direction == "in" else "#9bb5be"
@@ -5315,6 +5382,17 @@ class AlertsView(QWidget):
                     f"color: {acc}; font-size: 9px; font-weight: bold; background: transparent; border: none;"
                 )
                 rl.addWidget(st_lbl)
+                if self._on_remove_friend is not None:
+                    rm_btn = QPushButton("×")
+                    rm_btn.setFixedSize(16, 16)
+                    rm_btn.setCursor(Qt.PointingHandCursor)
+                    rm_btn.setToolTip(tr("alert_btn_rm_friend_tip"))
+                    rm_btn.setStyleSheet(
+                        "QPushButton { background: transparent; color: #8c95a0; border: none; font-size: 11px; font-weight: bold; }"
+                        "QPushButton:hover { color: #ff8e99; }"
+                    )
+                    rm_btn.clicked.connect(lambda _c=False, n=nm: self._on_remove_friend(n))
+                    rl.addWidget(rm_btn)
                 self.list_layout.addWidget(card)
             self.list_layout.addStretch()
             return
@@ -5341,6 +5419,9 @@ class AlertsView(QWidget):
             lay.setContentsMargins(7, 5, 7, 5)
             lay.setSpacing(2)
 
+            top_row = QHBoxLayout()
+            top_row.setContentsMargins(0, 0, 0, 0)
+            top_row.setSpacing(4)
             top = QLabel(
                 f'<span style="color:#7c8e96;">{html.escape(alert.clock)}</span> '
                 f'<b style="color:{ch_col};">[{html.escape(alert.channel)}]</b> '
@@ -5350,16 +5431,51 @@ class AlertsView(QWidget):
             top.setWordWrap(True)
             top.setTextFormat(Qt.RichText)
             top.setStyleSheet("font-size: 10px; background: transparent; border: none;")
+            top_row.addWidget(top, 1)
+
+            if alert.sender and alert.sender not in ("—", "KrosmoLens"):
+                w_btn = QPushButton("/w")
+                w_btn.setFixedHeight(16)
+                w_btn.setCursor(Qt.PointingHandCursor)
+                w_btn.setToolTip(tr("alert_btn_whisper_tip"))
+                w_btn.setStyleSheet(
+                    "QPushButton { background: #1e2633; color: #8fd0da; border: 1px solid #354656; "
+                    "border-radius: 3px; font-size: 8.5px; font-weight: bold; padding: 0px 4px; }"
+                    "QPushButton:hover { border-color: #f6dc7e; color: #fff6dc; }"
+                )
+                w_btn.clicked.connect(lambda _c=False, s=alert.sender: self._copy_whisper(s))
+                top_row.addWidget(w_btn)
+                if self._on_mute_sender is not None and not alert.reason.startswith(("friend:", tr("alert_rare_drop_reason"), tr("alert_farm_goal_reason"))):
+                    m_btn = QPushButton("🔇")
+                    m_btn.setFixedSize(18, 16)
+                    m_btn.setCursor(Qt.PointingHandCursor)
+                    m_btn.setToolTip(tr("alert_btn_mute_tip"))
+                    m_btn.setStyleSheet(
+                        "QPushButton { background: transparent; color: #8c95a0; border: none; font-size: 9px; }"
+                        "QPushButton:hover { color: #ff8e99; }"
+                    )
+                    m_btn.clicked.connect(lambda _c=False, s=alert.sender: self._on_mute_sender(s))
+                    top_row.addWidget(m_btn)
 
             msg = QLabel(alert.message)
             msg.setWordWrap(True)
             msg.setStyleSheet(
                 "color: #d6dfe3; font-size: 10px; background: transparent; border: none;"
             )
-            lay.addWidget(top)
+            lay.addLayout(top_row)
             lay.addWidget(msg)
             self.list_layout.addWidget(card)
         self.list_layout.addStretch()
+
+    def _copy_whisper(self, sender: str) -> None:
+        clean = str(sender or "").strip()
+        if not clean:
+            return
+        cmd = f'/w "{clean}" ' if " " in clean else f"/w {clean} "
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(cmd)
+        self.summary_lbl.setText(tr("alert_copied_whisper", cmd=cmd.strip()))
 
 
 class _ClickableStateCard(QFrame):
@@ -8635,7 +8751,13 @@ class DetachedModuleWindow(WakfuWindow):
             self.content_layout.addWidget(self.timer_strip)
             self.content_layout.addStretch()
         elif self.kind == "alerts":
-            self.alerts_view = AlertsView(main._open_alert_config, main._clear_alerts)
+            self.alerts_view = AlertsView(
+                main._open_alert_config,
+                main._clear_alerts,
+                on_add_friend=main.add_watched_friend,
+                on_mute_sender=main.mute_alert_sender,
+                on_remove_friend=main.remove_known_friend,
+            )
             self.content_layout.addWidget(self.alerts_view, 1)
         elif self.kind == "loot":
             self.loot_view = LootView()
@@ -11011,16 +11133,14 @@ class OverlayWindow(WakfuWindow):
 
         self.history_path = self.base_dir / "history.json"
         self.state = WakfuState()
-        self.state.configure_alerts(
-            list(self.cfg.get("alert_keywords", [])),
-            bool(self.cfg.get("alert_on_private", True)),
-            friend_watchlist=list(self.cfg.get("friend_watchlist", [])),
-        )
+        self.state.load_known_friends(self.cfg.get("known_friends"))
+        self._sync_alert_config_to_state()
         self.state.configure_state_rules(dict(self.cfg.get("state_rules", {})))
         self.state.active_build_tag = str(self.cfg.get("active_build_tag", "") or "")
         self.tailer = LogTailer(resolved_log)
         self.tailer.bootstrap(self.state)
         self.state.load_history_store(load_persisted_history(self.history_path))
+        self._persist_known_friends()
 
         self._enable_audio = bool(enable_audio)
         self._rendered_version: int = -1
@@ -11033,6 +11153,9 @@ class OverlayWindow(WakfuWindow):
             auto_start=bool(self.cfg.get("dungeon_timer_auto", True))
         )
         self._last_alert_seq: int = self.state.alert_seq
+        self._last_friend_seq: int = self.state.friend_seq
+        self._last_drop_alert_total: int = self.state.session.drops_count
+        self._farm_goal_alerted_key: tuple[str, int] | None = None
         self._last_state_expire_seq: int = self.state.state_expire_seq
         self._unread_alerts: int = 0
         self._quitting_app: bool = False
@@ -12708,9 +12831,63 @@ class OverlayWindow(WakfuWindow):
             if not alerts_open:
                 self._unread_alerts += delta
             if self._enable_audio and bool(self.cfg.get("alert_sound", True)):
-                play_alert_chime(
-                    volume=max(0.15, float(self.cfg.get("volume", 0.45)) * 0.6)
+                a_kind = "keyword"
+                if self.state.chat_alerts:
+                    top_a = self.state.chat_alerts[0]
+                    r_low = top_a.reason.lower()
+                    if r_low.startswith("friend:"):
+                        a_kind = "friend"
+                    elif top_a.reason == tr("alert_rare_drop_reason"):
+                        a_kind = "rare_drop"
+                    elif top_a.reason == tr("alert_farm_goal_reason"):
+                        a_kind = "farm_goal"
+                    elif "priv" in top_a.channel.lower() or "whisper" in top_a.channel.lower() or "mp" in top_a.channel.lower():
+                        a_kind = "whisper"
+                play_alert_sound(
+                    a_kind,
+                    volume=max(0.15, float(self.cfg.get("volume", 0.45)) * 0.6),
                 )
+
+        if self.state.friend_seq > self._last_friend_seq:
+            self._last_friend_seq = self.state.friend_seq
+            self._persist_known_friends()
+
+        cur_drops_cnt = self.state.session.drops_count
+        if cur_drops_cnt > self._last_drop_alert_total:
+            self._last_drop_alert_total = cur_drops_cnt
+            if bool(self.cfg.get("alert_on_rare_drop", True)) and self.state.session.recent_drops:
+                qty, item_nm = self.state.session.recent_drops[0]
+                rars = load_item_rarity(item_nm)
+                if _passes_min_rarity(rars, "rare"):
+                    self.state.push_custom_alert(
+                        tr("sec_loot"),
+                        "KrosmoLens",
+                        f"{qty}x {item_display_name(item_nm)}",
+                        tr("alert_rare_drop_reason"),
+                    )
+
+        fg = self.cfg.get("farm_goal")
+        if bool(self.cfg.get("alert_on_farm_goal", True)) and isinstance(fg, dict):
+            fg_item = str(fg.get("item") or "").strip()
+            fg_target = int(fg.get("target") or 0)
+            if fg_item and fg_target > 0:
+                fg_q = fg_item.casefold()
+                cur_qty = sum(
+                    int(q)
+                    for nm, q in self.state.session.drops_by_item.items()
+                    if fg_q in item_display_name(nm).casefold() or fg_q in nm.casefold()
+                )
+                g_key = (fg_item, fg_target)
+                if cur_qty >= fg_target and self._farm_goal_alerted_key != g_key:
+                    self._farm_goal_alerted_key = g_key
+                    self.state.push_custom_alert(
+                        "Farm",
+                        "KrosmoLens",
+                        tr("alert_farm_goal_msg", cur=cur_qty, target=fg_target, item=fg_item),
+                        tr("alert_farm_goal_reason"),
+                    )
+                elif cur_qty < fg_target and self._farm_goal_alerted_key == g_key:
+                    self._farm_goal_alerted_key = None
 
         if self.state.state_expire_seq > self._last_state_expire_seq:
             self._last_state_expire_seq = self.state.state_expire_seq
@@ -13154,15 +13331,35 @@ class OverlayWindow(WakfuWindow):
         self._spawn_panel({"kind": "alerts"})
         self._refresh_ui()
 
+    def _sync_alert_config_to_state(self) -> None:
+        self.state.configure_alerts(
+            list(self.cfg.get("alert_keywords", [])),
+            bool(self.cfg.get("alert_on_private", True)),
+            friend_watchlist=list(self.cfg.get("friend_watchlist", [])),
+            excludes=list(self.cfg.get("alert_excludes", [])),
+            channels=list(self.cfg.get("alert_channels", [])),
+            cooldown_s=float(self.cfg.get("alert_cooldown_s", 30) or 0),
+            muted_senders=list(self.cfg.get("muted_alert_senders", [])),
+        )
+
+    def _persist_known_friends(self) -> None:
+        known = dict(self.cfg.get("known_friends") or {})
+        changed = False
+        for nm, (_st, clk, meta) in self.state.friend_presence.items():
+            prev = known.get(nm)
+            entry = {"last_seen": str(clk or ""), "meta": str(meta or "")}
+            if prev != entry:
+                known[nm] = entry
+                changed = True
+        if changed:
+            self.cfg["known_friends"] = known
+            save_config(self.cfg_path, self.cfg)
+
     def _open_alert_config(self) -> None:
         dlg = AlertConfigDialog(self, self.cfg)
         if dlg.exec_() == QDialog.Accepted:
             save_config(self.cfg_path, self.cfg)
-            self.state.configure_alerts(
-                list(self.cfg.get("alert_keywords", [])),
-                bool(self.cfg.get("alert_on_private", True)),
-                friend_watchlist=list(self.cfg.get("friend_watchlist", [])),
-            )
+            self._sync_alert_config_to_state()
             self._rendered_version = -1
             self._refresh_ui()
 
@@ -13340,7 +13537,7 @@ class OverlayWindow(WakfuWindow):
         save_config(self.cfg_path, self.cfg)
 
     def add_watched_friend(self, name: str) -> None:
-        """Add a friend character or account nickname to the passive login alert watchlist."""
+        """Add a friend character or account nickname to the passive login alert watchlist and persist it."""
         clean = str(name or "").strip()
         if not clean:
             return
@@ -13348,12 +13545,40 @@ class OverlayWindow(WakfuWindow):
         if clean.lower() not in {c.lower() for c in cur}:
             cur.append(clean)
         self.cfg["friend_watchlist"] = cur
+        if clean not in self.state.friend_presence:
+            self.state.friend_presence[clean] = ("offline", "", "")
+            self.state.friend_seq += 1
+        self._persist_known_friends()
         save_config(self.cfg_path, self.cfg)
-        self.state.configure_alerts(
-            list(self.cfg.get("alert_keywords", [])),
-            bool(self.cfg.get("alert_on_private", True)),
-            friend_watchlist=cur,
-        )
+        self._sync_alert_config_to_state()
+        self._rendered_version = -1
+        self._refresh_ui()
+
+    def remove_known_friend(self, name: str) -> None:
+        """Remove a friend from persisted known_friends and friend_presence."""
+        clean = str(name or "").strip()
+        if not clean:
+            return
+        known = dict(self.cfg.get("known_friends") or {})
+        known.pop(clean, None)
+        self.cfg["known_friends"] = known
+        self.state.friend_presence.pop(clean, None)
+        self.state.friend_seq += 1
+        save_config(self.cfg_path, self.cfg)
+        self._rendered_version = -1
+        self._refresh_ui()
+
+    def mute_alert_sender(self, sender: str) -> None:
+        """Mute chat alerts from a specific player."""
+        clean = str(sender or "").strip().lower()
+        if not clean:
+            return
+        muted = [str(m).strip().lower() for m in self.cfg.get("muted_alert_senders", []) if str(m).strip()]
+        if clean not in muted:
+            muted.append(clean)
+        self.cfg["muted_alert_senders"] = muted
+        save_config(self.cfg_path, self.cfg)
+        self._sync_alert_config_to_state()
         self._rendered_version = -1
         self._refresh_ui()
 

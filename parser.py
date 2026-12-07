@@ -913,6 +913,11 @@ class WakfuState:
         self.version: int = 0
 
         self.alert_keywords: list[str] = []
+        self.alert_excludes: list[str] = []
+        self.alert_channels: list[str] = []
+        self.alert_cooldown_s: float = 30.0
+        self.muted_alert_senders: set[str] = set()
+        self._alert_last_wall: dict[tuple[str, str], float] = {}
         self.alert_on_private: bool = True
         self.friend_watchlist: list[str] = []
         self.chat_alerts: list[ChatAlert] = []
@@ -991,14 +996,80 @@ class WakfuState:
         keywords: list[str],
         on_private: bool,
         friend_watchlist: list[str] | None = None,
+        excludes: list[str] | None = None,
+        channels: list[str] | None = None,
+        cooldown_s: float | None = None,
+        muted_senders: list[str] | set[str] | None = None,
     ) -> None:
-        """Update passive chat alert keywords, private message rule, and watched friend names."""
+        """Update passive chat alert keywords, exclusions, channel filters, cooldown, and watched friends."""
         self.alert_keywords = [str(k).strip().lower() for k in keywords if str(k).strip()]
         self.alert_on_private = bool(on_private)
         if friend_watchlist is not None:
             self.friend_watchlist = [
                 str(f).strip().lower() for f in friend_watchlist if str(f).strip()
             ]
+        if excludes is not None:
+            self.alert_excludes = [str(x).strip().lower() for x in excludes if str(x).strip()]
+        if channels is not None:
+            self.alert_channels = [str(c).strip().lower() for c in channels if str(c).strip()]
+        if cooldown_s is not None:
+            self.alert_cooldown_s = max(0.0, float(cooldown_s))
+        if muted_senders is not None:
+            self.muted_alert_senders = {
+                str(m).strip().lower() for m in muted_senders if str(m).strip()
+            }
+
+    def load_known_friends(self, known: dict[str, Any] | None) -> None:
+        """Restore persisted friends into friend_presence as offline until seen online."""
+        if not isinstance(known, dict):
+            return
+        added = False
+        for nm, info in known.items():
+            clean = str(nm or "").strip()
+            if not clean or clean in self.friend_presence:
+                continue
+            if isinstance(info, dict):
+                last_seen = str(info.get("last_seen", "") or "")
+                meta = str(info.get("meta", "") or "")
+            else:
+                last_seen, meta = "", ""
+            self.friend_presence[clean] = ("offline", last_seen, meta)
+            added = True
+        if added:
+            self.friend_seq += 1
+
+    def push_custom_alert(self, channel: str, sender: str, message: str, reason: str, clock: str = "") -> None:
+        """Insert a non-chat alert (e.g., rare drop or farm goal reached) into chat_alerts."""
+        if not clock:
+            clock = time.strftime("%H:%M")
+        self.chat_alerts.insert(
+            0,
+            ChatAlert(
+                clock=clock,
+                channel=channel,
+                sender=sender,
+                message=message,
+                reason=reason,
+            ),
+        )
+        del self.chat_alerts[self._MAX_ALERTS :]
+        self.alert_seq += 1
+        self.version += 1
+
+    def _match_alert_keyword(self, haystack: str) -> str | None:
+        """Match alert keywords (supporting '+' AND terms) while respecting alert_excludes."""
+        if not self.alert_keywords:
+            return None
+        if self.alert_excludes and any(ex in haystack for ex in self.alert_excludes):
+            return None
+        for kw in self.alert_keywords:
+            if "+" in kw:
+                terms = [t.strip() for t in kw.split("+") if t.strip()]
+                if terms and all(t in haystack for t in terms):
+                    return kw
+            elif kw in haystack:
+                return kw
+        return None
 
     def _apply_rule_to_state(self, st: ActiveState, reset_remaining: bool = False) -> None:
         rule = self.state_rules.get(st.name.lower())
@@ -2026,7 +2097,10 @@ class WakfuState:
                 del thread[:-25]
             self.private_seq += 1
             haystack = f"{sender} {message}".lower()
-            matched_kw = next((kw for kw in self.alert_keywords if kw in haystack), None)
+            if sender.lower() in self.muted_alert_senders:
+                self.version += 1
+                return
+            matched_kw = self._match_alert_keyword(haystack)
             if not self.alert_on_private and matched_kw is None:
                 self.version += 1
                 return
@@ -2037,13 +2111,26 @@ class WakfuState:
             sender, message = rest.split(" : ", 1)
             sender = sender.strip()
             message = message.strip()
+            if sender.lower() in self.muted_alert_senders:
+                return
+            if self.alert_channels:
+                ch_low = channel.lower()
+                if not any(cf in ch_low for cf in self.alert_channels):
+                    return
             if not self.alert_keywords:
                 return
             haystack = f"{sender} {message}".lower()
-            matched_kw = next((kw for kw in self.alert_keywords if kw in haystack), None)
+            matched_kw = self._match_alert_keyword(haystack)
             if matched_kw is None:
                 return
             reason = matched_kw
+            if self.alert_cooldown_s > 0:
+                ck = (sender.lower(), reason)
+                now_m = time.monotonic()
+                prev_m = self._alert_last_wall.get(ck)
+                if prev_m is not None and (now_m - prev_m) < self.alert_cooldown_s:
+                    return
+                self._alert_last_wall[ck] = now_m
 
         self.chat_alerts.insert(
             0,
