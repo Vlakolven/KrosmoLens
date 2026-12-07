@@ -294,6 +294,11 @@ from dialogs import (
     UpdateAvailableDialog,
     WhatsNewDialog,
 )
+from hud_shortcuts import (
+    DungeonTrackerHudPill,
+    FarmGoalHudPill,
+    NotesChecklistHudPill,
+)
 
 class WakfuWindow(QWidget):
     """Base frameless translucent Wakfu window with drag, snap, 8-way resize, collapse, and lock."""
@@ -11210,6 +11215,7 @@ class OverlayWindow(WakfuWindow):
         self._overlays_hidden: bool = False
         self._hidden_overlay_keys: list[str] = []
         self._hotkey_filter: QAbstractNativeEventFilter | None = None
+        self._init_hud_shortcut_pills()
         if "unittest" not in sys.modules:
             self.set_global_hotkeys(bool(self.cfg.get("global_hotkeys", True)))
         if "unittest" not in sys.modules:
@@ -11698,7 +11704,7 @@ class OverlayWindow(WakfuWindow):
             return
         try:
             u32 = ctypes.windll.user32
-            for hk_id in (1, 2):
+            for hk_id in (1, 2, 3, 4, 5):
                 u32.UnregisterHotKey(None, hk_id)
             app = QApplication.instance()
             if self._hotkey_filter is not None and app is not None:
@@ -11724,15 +11730,126 @@ class OverlayWindow(WakfuWindow):
                             if msg.wParam == 2:
                                 QTimer.singleShot(0, self._ctrl.toggle_click_through_locked)
                                 return True, 0
+                            if msg.wParam == 3:
+                                QTimer.singleShot(0, lambda: self._ctrl.toggle_hud_shortcut("notes"))
+                                return True, 0
+                            if msg.wParam == 4:
+                                QTimer.singleShot(0, lambda: self._ctrl.toggle_hud_shortcut("farm"))
+                                return True, 0
+                            if msg.wParam == 5:
+                                QTimer.singleShot(0, lambda: self._ctrl.toggle_hud_shortcut("dungeon"))
+                                return True, 0
                     return False, 0
 
             # MOD_CONTROL (0x2) | MOD_SHIFT (0x4) | MOD_NOREPEAT (0x4000) = 0x4006
             u32.RegisterHotKey(None, 1, 0x4006, 0x48)  # Ctrl+Shift+H
             u32.RegisterHotKey(None, 2, 0x4006, 0x4C)  # Ctrl+Shift+L
+            u32.RegisterHotKey(None, 3, 0x4006, 0x31)  # Ctrl+Shift+1
+            u32.RegisterHotKey(None, 4, 0x4006, 0x32)  # Ctrl+Shift+2
+            u32.RegisterHotKey(None, 5, 0x4006, 0x33)  # Ctrl+Shift+3
             self._hotkey_filter = _WinHotkeyFilter(self)
             app.installNativeEventFilter(self._hotkey_filter)
         except Exception:
             pass
+
+    def _init_hud_shortcut_pills(self) -> None:
+        sc_cfg = self.cfg.setdefault("hud_shortcuts", {})
+        scr_idx = int(self.cfg.get("narrator_screen", 0) or 0)
+
+        def _a(kind: str, default_a: str) -> str:
+            ent = sc_cfg.get(kind)
+            return str(ent.get("anchor", default_a)) if isinstance(ent, dict) else default_a
+
+        self.hud_notes_pill = NotesChecklistHudPill(
+            items=list(self.cfg.get("hud_checklist", [])),
+            note_text=str(self.cfg.get("hud_notes_text", "") or ""),
+            on_save=self._save_hud_checklist,
+            anchor=_a("notes", "top_left"),
+            screen_index=scr_idx,
+            on_hide=lambda: self.set_hud_shortcut("notes", visible=False),
+        )
+        self.hud_farm_pill = FarmGoalHudPill(
+            on_set_goal=self.set_farm_goal,
+            anchor=_a("farm", "middle_left"),
+            screen_index=scr_idx,
+            on_hide=lambda: self.set_hud_shortcut("farm", visible=False),
+        )
+        self.hud_dungeon_pill = DungeonTrackerHudPill(
+            on_start_pause=self._toggle_dungeon_stopwatch,
+            on_split=self._save_dungeon_split,
+            on_reset=self._reset_dungeon_stopwatch,
+            anchor=_a("dungeon", "top_right"),
+            screen_index=scr_idx,
+            on_hide=lambda: self.set_hud_shortcut("dungeon", visible=False),
+        )
+        self._hud_pills = {
+            "notes": self.hud_notes_pill,
+            "farm": self.hud_farm_pill,
+            "dungeon": self.hud_dungeon_pill,
+        }
+        if QApplication.platformName() != "offscreen":
+            for kind, pill in self._hud_pills.items():
+                ent = sc_cfg.get(kind)
+                if isinstance(ent, dict) and bool(ent.get("visible", False)):
+                    pill.apply_anchor()
+                    pill.show()
+
+    def _save_hud_checklist(self, items: list[dict[str, Any]], note_text: str) -> None:
+        self.cfg["hud_checklist"] = items
+        self.cfg["hud_notes_text"] = note_text
+        save_config(self.cfg_path, self.cfg)
+
+    def _toggle_dungeon_stopwatch(self) -> None:
+        now_m = time.monotonic()
+        if self.stopwatch.running:
+            self.stopwatch.pause(now_m)
+        else:
+            self.stopwatch.start(now_m)
+        self._refresh_hud_shortcut_pills(now_m)
+
+    def _reset_dungeon_stopwatch(self) -> None:
+        self.stopwatch.reset()
+        self._refresh_hud_shortcut_pills(time.monotonic())
+
+    def set_hud_shortcut(
+        self, kind: str, visible: bool | None = None, anchor: str | None = None
+    ) -> None:
+        sc_cfg = self.cfg.setdefault("hud_shortcuts", {})
+        ent = sc_cfg.setdefault(kind, {})
+        if visible is not None:
+            ent["visible"] = bool(visible)
+        if anchor is not None:
+            ent["anchor"] = str(anchor)
+        save_config(self.cfg_path, self.cfg)
+        pill = self._hud_pills.get(kind)
+        if pill is not None:
+            scr_idx = int(self.cfg.get("narrator_screen", 0) or 0)
+            pill.apply_anchor(anchor=ent.get("anchor"), screen_index=scr_idx)
+            if visible is True:
+                self._refresh_hud_shortcut_pills(time.monotonic())
+                pill.show()
+                pill.raise_()
+            elif visible is False:
+                pill.hide()
+        if self.dashboard_window is not None:
+            self.dashboard_window.refresh()
+
+    def toggle_hud_shortcut(self, kind: str) -> None:
+        pill = self._hud_pills.get(kind)
+        if pill is None:
+            return
+        self.set_hud_shortcut(kind, visible=not pill.isVisible())
+
+    def _refresh_hud_shortcut_pills(self, now_wall: float) -> None:
+        if getattr(self, "hud_farm_pill", None) is not None and self.hud_farm_pill.isVisible():
+            self.hud_farm_pill.update_goal_state(self.cfg.get("farm_goal"), self.state.session)
+        if getattr(self, "hud_dungeon_pill", None) is not None and self.hud_dungeon_pill.isVisible():
+            self.hud_dungeon_pill.update_tracker(
+                self.stopwatch,
+                self.state.active_or_last_fight,
+                self.cfg.get("records"),
+                now_wall,
+            )
 
     def unlock_all_widgets(self) -> None:
         """Unlock every HUD widget and immediately clear ghost click-through mode."""
@@ -11754,11 +11871,19 @@ class OverlayWindow(WakfuWindow):
         recs = self.cfg.setdefault("records", {})
         cur = recs.get(key)
         p_name, p_bid = fight.primary_enemy()
+        cur_dmg = int(getattr(fight, "damage_dealt", 0) or 0)
+        party_dmg = (
+            sum(int(m.damage_dealt) for m in fight.party_members.values())
+            if getattr(fight, "party_members", None)
+            else cur_dmg
+        )
         if not isinstance(cur, dict) or cur.get("best_s") is None:
             recs[key] = {
                 "kind": "fight",
                 "label": fight.enemy_summary(),
                 "best_s": dur,
+                "best_dmg": cur_dmg,
+                "best_party_dmg": party_dmg,
                 "runs": 1,
                 "primary_enemy": p_name,
                 "breed_id": p_bid,
@@ -11768,6 +11893,8 @@ class OverlayWindow(WakfuWindow):
             cur["runs"] = int(cur.get("runs", 0)) + 1
             cur["label"] = fight.enemy_summary()
             cur["primary_enemy"] = p_name
+            cur["best_dmg"] = max(int(cur.get("best_dmg", 0) or 0), cur_dmg)
+            cur["best_party_dmg"] = max(int(cur.get("best_party_dmg", 0) or 0), party_dmg)
             if p_bid is not None:
                 cur["breed_id"] = p_bid
             if dur < float(cur["best_s"]):
@@ -12987,6 +13114,7 @@ class OverlayWindow(WakfuWindow):
         ):
             self._last_ui_refresh_wall = now_m
             self._refresh_ui()
+            self._refresh_hud_shortcut_pills(now_m)
 
     def _refresh_ui(self) -> None:
         fight = self.state.active_or_last_fight
@@ -13872,13 +14000,15 @@ class OverlayWindow(WakfuWindow):
         self._timer.stop()
         if sys.platform == "win32":
             try:
-                for hk_id in (1, 2):
+                for hk_id in (1, 2, 3, 4, 5):
                     ctypes.windll.user32.UnregisterHotKey(None, hk_id)
                 app = QApplication.instance()
                 if self._hotkey_filter is not None and app is not None:
                     app.removeNativeEventFilter(self._hotkey_filter)
             except Exception:
                 pass
+        for pill in getattr(self, "_hud_pills", {}).values():
+            pill.close()
         self._save_main_geometry(self.current_geometry_dict())
         if self.dashboard_window is not None:
             self.dashboard_window.close()

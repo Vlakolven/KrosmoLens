@@ -4227,7 +4227,7 @@ class XpProgressBannerWindow(QWidget):
         else:
             rect = QRect(0, 0, 1280, 720)
         x = rect.right() - self.BANNER_W - 30
-        y = rect.bottom() - self.BANNER_H - 30
+        y = rect.bottom() - self.BANNER_H + 6
         return (x, y)
 
     def show_xp_gain(
@@ -4503,25 +4503,9 @@ class XpProgressBannerWindow(QWidget):
             left_txt = f"+{fmt_compact(self._disp_xp)} XP"
             left_col = QColor("#92f77e")
 
-        # 5. ETA pill centered under the XP text, capped to card width
-        if self._right_text:
-            f_eta = QFont("Segoe UI", 7, QFont.Bold)
-            p.setFont(f_eta)
-            max_eta = card.width() - 8.0
-            eta_txt = p.fontMetrics().elidedText(
-                self._right_text, Qt.ElideRight, int(max_eta - 14.0)
-            )
-            eta_w = min(p.fontMetrics().horizontalAdvance(eta_txt) + 14.0, max_eta)
-            pill_r = QRectF(card.center().x() - eta_w / 2.0, card.top() + 56.0, eta_w, 18.0)
-            p.setBrush(QColor(255, 232, 168, 22))
-            p.setPen(QPen(QColor("#695d44"), 1.0))
-            p.drawRoundedRect(pill_r, 9.0, 9.0)
-            p.setPen(QColor("#efe5ca"))
-            p.drawText(pill_r, Qt.AlignCenter, eta_txt)
-
-        # 6. Vertical XP capsule bar filling bottom-up, lower part of card
+        # 5. Vertical XP capsule bar filling bottom-up
         delta_pct = int(round((self._target_pct - self._prev_pct) * 100.0))
-        bar_r = QRectF(card.center().x() - 10.0, card.top() + 102.0, 20.0, card.height() - 146.0)
+        bar_r = QRectF(card.center().x() - 10.0, card.top() + 68.0, 20.0, card.height() - 112.0)
 
         track_bg = QLinearGradient(bar_r.left(), bar_r.top(), bar_r.left(), bar_r.bottom())
         track_bg.setColorAt(0.0, QColor(18, 23, 31, 240))
@@ -4600,11 +4584,11 @@ class XpProgressBannerWindow(QWidget):
         bar_cy = bar_r.center().y()
         side_span = bar_r.height() - 14.0
 
-        # Left column: XP amount, reads top-to-bottom
+        # Left column: XP amount, reads bottom-to-top (bottom of text on right, matching right column)
         if self._disp_xp > 0 or lvlup:
             p.save()
             p.translate(bar_r.left() - 8.0, bar_cy)
-            p.rotate(90.0)
+            p.rotate(-90.0)
             f_l = QFont("Segoe UI", 12, QFont.Bold)
             p.setFont(f_l)
             lt = p.fontMetrics().elidedText(left_txt, Qt.ElideRight, int(side_span))

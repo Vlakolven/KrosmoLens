@@ -1936,6 +1936,47 @@ class DashboardWindow(QMainWindow):
         self.cfg_hotkeys_chk.toggled.connect(self.main.set_global_hotkeys)
         sys_b.addWidget(self.cfg_hotkeys_chk)
 
+        from hud_shortcuts import HUD_ANCHORS
+
+        sys_b.addWidget(self._section_kicker("hud_sc_section"))
+        sc_sub = _bind_i18n(QLabel(tr("hud_sc_sub")), "hud_sc_sub")
+        sc_sub.setWordWrap(True)
+        sc_sub.setStyleSheet(sub_css)
+        sys_b.addWidget(sc_sub)
+
+        self._hud_sc_controls: dict[str, tuple[QCheckBox, QComboBox]] = {}
+        combo_sc_css = (
+            "QComboBox { background: #181c24; color: #f4ead2; border: 1px solid #485264; "
+            "border-radius: 4px; padding: 2px 6px; font-size: 9.5px; }"
+            "QComboBox:hover { border-color: #f6dc7e; }"
+            "QComboBox QAbstractItemView { background: #151922; color: #f4ead2; "
+            "selection-background-color: #26394e; border: 1px solid #5a503a; }"
+        )
+        for kind, lbl_key in (
+            ("notes", "hud_sc_notes_lbl"),
+            ("farm", "hud_sc_farm_lbl"),
+            ("dungeon", "hud_sc_dungeon_lbl"),
+        ):
+            r = QHBoxLayout()
+            r.setSpacing(6)
+            cb = _bind_i18n(QCheckBox(tr(lbl_key)), lbl_key)
+            cb.setCursor(Qt.PointingHandCursor)
+            cb.setStyleSheet(chk_css)
+            cmb = QComboBox()
+            cmb.setFixedHeight(24)
+            cmb.setCursor(Qt.PointingHandCursor)
+            cmb.setStyleSheet(combo_sc_css)
+            for ak, a_lbl_k in HUD_ANCHORS:
+                cmb.addItem(tr(a_lbl_k), ak)
+            cb.toggled.connect(lambda v, k=kind: self.main.set_hud_shortcut(k, visible=v))
+            cmb.currentIndexChanged.connect(
+                lambda _i, k=kind, c=cmb: self.main.set_hud_shortcut(k, anchor=str(c.currentData() or "top_right"))
+            )
+            r.addWidget(cb, 1)
+            r.addWidget(cmb)
+            sys_b.addLayout(r)
+            self._hud_sc_controls[kind] = (cb, cmb)
+
         sys_b.addWidget(self._section_kicker("cfg_close_behavior_lbl"))
         self.cfg_close_behavior_combo = QComboBox()
         self.cfg_close_behavior_combo.setFixedHeight(28)
@@ -2546,6 +2587,22 @@ class DashboardWindow(QMainWindow):
             self.cfg_hotkeys_chk.blockSignals(True)
             self.cfg_hotkeys_chk.setChecked(hk_on)
             self.cfg_hotkeys_chk.blockSignals(False)
+
+        sc_cfg = self.main.cfg.get("hud_shortcuts") or {}
+        defaults_a = {"notes": "top_left", "farm": "middle_left", "dungeon": "top_right"}
+        for kind, (cb, cmb) in getattr(self, "_hud_sc_controls", {}).items():
+            ent = sc_cfg.get(kind) if isinstance(sc_cfg, dict) else {}
+            vis = bool(ent.get("visible", False)) if isinstance(ent, dict) else False
+            anc = str(ent.get("anchor", defaults_a[kind])) if isinstance(ent, dict) else defaults_a[kind]
+            if cb.isChecked() != vis:
+                cb.blockSignals(True)
+                cb.setChecked(vis)
+                cb.blockSignals(False)
+            idx_a = cmb.findData(anc)
+            if idx_a >= 0 and cmb.currentIndex() != idx_a:
+                cmb.blockSignals(True)
+                cmb.setCurrentIndex(idx_a)
+                cmb.blockSignals(False)
 
         cb_mode = str(self.main.cfg.get("close_behavior", "ask")).strip().lower()
         cb_labels = (
