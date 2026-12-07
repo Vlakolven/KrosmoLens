@@ -1926,6 +1926,16 @@ class DashboardWindow(QMainWindow):
         self.cfg_startup_chk.toggled.connect(self._on_startup_toggled)
         sys_b.addWidget(self.cfg_startup_chk)
 
+        self.cfg_hotkeys_chk = _bind_i18n(
+            QCheckBox(tr("cfg_global_hotkeys")),
+            "cfg_global_hotkeys",
+            tip_key="cfg_global_hotkeys_tip",
+        )
+        self.cfg_hotkeys_chk.setCursor(Qt.PointingHandCursor)
+        self.cfg_hotkeys_chk.setStyleSheet(chk_css)
+        self.cfg_hotkeys_chk.toggled.connect(self.main.set_global_hotkeys)
+        sys_b.addWidget(self.cfg_hotkeys_chk)
+
         sys_b.addWidget(self._section_kicker("cfg_close_behavior_lbl"))
         self.cfg_close_behavior_combo = QComboBox()
         self.cfg_close_behavior_combo.setFixedHeight(28)
@@ -2530,6 +2540,12 @@ class DashboardWindow(QMainWindow):
             self.cfg_startup_chk.blockSignals(True)
             self.cfg_startup_chk.setChecked(startup_on)
             self.cfg_startup_chk.blockSignals(False)
+
+        hk_on = bool(self.main.cfg.get("global_hotkeys", True))
+        if self.cfg_hotkeys_chk.isChecked() != hk_on:
+            self.cfg_hotkeys_chk.blockSignals(True)
+            self.cfg_hotkeys_chk.setChecked(hk_on)
+            self.cfg_hotkeys_chk.blockSignals(False)
 
         cb_mode = str(self.main.cfg.get("close_behavior", "ask")).strip().lower()
         cb_labels = (

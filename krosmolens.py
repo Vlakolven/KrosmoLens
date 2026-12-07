@@ -19,6 +19,7 @@ from typing import Any, Callable
 
 from PyQt5.QtCore import (
     QBuffer,
+    QAbstractNativeEventFilter,
     QDate,
     QIODevice,
     QEasingCurve,
@@ -1453,6 +1454,17 @@ class TurnCardWidget(QFrame):
         )
         outer.addWidget(self.stats_lbl)
 
+        self.events_lbl = QLabel("")
+        self.events_lbl.setWordWrap(True)
+        self.events_lbl.setTextFormat(Qt.RichText)
+        self.events_lbl.setStyleSheet(
+            "background: rgba(42, 18, 24, 215); border: 1px solid #7a3b47; "
+            "border-left: 3px solid #e06c75; border-radius: 5px; padding: 4px 8px; "
+            "color: #f4d6da; font-size: 10px;"
+        )
+        self.events_lbl.setVisible(False)
+        outer.addWidget(self.events_lbl)
+
         # 4. Structured Spell Sequence Tray with official Wakfu spell icons
         self.spells_box = QFrame()
         self.spells_box.setStyleSheet(
@@ -1535,25 +1547,38 @@ class TurnCardWidget(QFrame):
         for i in range(start, end):
             t_item = turns[i]
             t_col = _element_color(t_item.dominant_element())
+            has_death = bool(getattr(t_item, "deaths", None))
+            has_fail = bool(getattr(t_item, "failed_challenges", None))
             sel = i == active_idx
-            pip = QPushButton(f"T{t_item.number}")
+            pip_lbl = f"T{t_item.number}"
+            if has_death:
+                pip_lbl += " ☠"
+            elif has_fail:
+                pip_lbl += " ✗"
+            pip = QPushButton(pip_lbl)
             pip.setCursor(Qt.PointingHandCursor)
             pip.setFixedHeight(21)
-            pip.setToolTip(
+            tip_parts = [
                 f"T{t_item.number}: {fmt_int(t_item.damage_dealt)} {tr('dmg_lower')} · "
                 f"{fmt_int(t_item.damage_taken)} {tr('rec_word')} · "
                 f"{fmt_int(t_item.healing)} {tr('stat_heals')}"
-            )
+            ]
+            if has_death:
+                tip_parts.append(f"☠ {tr('turn_death_lbl')}: {', '.join(t_item.deaths)}")
+            if has_fail:
+                tip_parts.append(f"✗ {tr('turn_chal_fail_lbl')}: {', '.join(t_item.failed_challenges)}")
+            pip.setToolTip("\n".join(tip_parts))
+            border_top = "#e06c75" if (has_death or has_fail) else ("#f2dc7e" if sel else "#283c44")
             if sel:
                 pip.setStyleSheet(
                     f"QPushButton {{ background: rgba(34, 88, 98, 225); color: #fff6dc; "
-                    f"border: 1px solid #f2dc7e; border-bottom: 2px solid {t_col}; "
+                    f"border: 1px solid {border_top}; border-bottom: 2px solid {t_col}; "
                     "border-radius: 4px; font-size: 9.5px; font-weight: bold; padding: 0px 7px; }"
                 )
             else:
                 pip.setStyleSheet(
-                    f"QPushButton {{ background: rgba(16, 24, 30, 200); color: #9db1b8; "
-                    f"border: 1px solid #283c44; border-bottom: 2px solid {t_col}; "
+                    f"QPushButton {{ background: rgba(16, 24, 30, 200); color: {'#f4b8c0' if (has_death or has_fail) else '#9db1b8'}; "
+                    f"border: 1px solid {border_top}; border-bottom: 2px solid {t_col}; "
                     "border-radius: 4px; font-size: 9.5px; padding: 0px 7px; }"
                     "QPushButton:hover { background: #22353f; color: #f2ead9; border-color: #48b9c7; }"
                 )
@@ -1721,6 +1746,7 @@ class TurnCardWidget(QFrame):
                 f'<span style="color:#76868f;">{html.escape(tr("no_actions_turn"))}</span>'
             )
             self.stats_lbl.setVisible(True)
+            self.events_lbl.setVisible(False)
             self.spells_box.setVisible(False)
             self.spells_lbl.setText("")
             self.prev_btn.setEnabled(False)
@@ -1764,6 +1790,8 @@ class TurnCardWidget(QFrame):
             peak_dmg,
             spells_sig,
             casts_sig,
+            tuple(getattr(turn, "deaths", ()) or ()),
+            tuple(getattr(turn, "failed_challenges", ()) or ()),
             get_language(),
         )
         if sig == self._render_sig:
@@ -1844,6 +1872,23 @@ class TurnCardWidget(QFrame):
         if turn.casts > 0:
             parts.append(_mini_pill(tr("col_crit"), f"{turn.crits}/{turn.casts}", "#d8b35a"))
         self.stats_lbl.setText('<span style="color:#586770;"> · </span>'.join(parts))
+
+        ev_parts: list[str] = []
+        for d_name in getattr(turn, "deaths", ()) or ():
+            ev_parts.append(
+                f'<span style="color:#ff9aa6;"><b>☠ {html.escape(tr("turn_death_lbl"))}:</b> '
+                f'{html.escape(d_name)}</span>'
+            )
+        for c_name in getattr(turn, "failed_challenges", ()) or ():
+            ev_parts.append(
+                f'<span style="color:#f6c177;"><b>✗ {html.escape(tr("turn_chal_fail_lbl"))}:</b> '
+                f'{html.escape(c_name)}</span>'
+            )
+        if ev_parts:
+            self.events_lbl.setText('<span style="color:#6b4c52;"> &nbsp;·&nbsp; </span>'.join(ev_parts))
+            self.events_lbl.setVisible(True)
+        else:
+            self.events_lbl.setVisible(False)
 
         self._rebuild_spell_rows(turn)
 
@@ -2950,6 +2995,29 @@ class FightDetailView(QWidget):
             self.rew_quests_fight = _make_stat_pair(rew_grid, 2, 0, "rew_quests", "#d8b35a", icon_name="book", icon_tint="#d8b35a")
             self.rew_drop_fight = _make_stat_pair(rew_grid, 2, 1, "rew_drop", "#9be0b0", icon_name="collect", icon_tint="#9be0b0")
 
+        self.rew_challenges_box = QFrame()
+        self.rew_challenges_box.setStyleSheet(
+            "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            "stop:0 rgba(22, 29, 43, 228), stop:1 rgba(13, 18, 28, 236)); "
+            "border: 1px solid #4e4226; border-left: 3px solid #f6dc7e; border-radius: 6px; }"
+        )
+        rc_l = QVBoxLayout(self.rew_challenges_box)
+        rc_l.setContentsMargins(9, 7, 9, 7)
+        rc_l.setSpacing(6)
+        rc_hdr = QLabel(tr("rew_challenges_lbl").upper())
+        rc_hdr.setStyleSheet(
+            "color: #f6dc7e; font-size: 9.5px; font-weight: bold; letter-spacing: 0.7px; "
+            "background: transparent; border: none;"
+        )
+        rc_l.addWidget(rc_hdr)
+        self._rew_challenges_grid = QGridLayout()
+        self._rew_challenges_grid.setContentsMargins(0, 0, 0, 0)
+        self._rew_challenges_grid.setHorizontalSpacing(8)
+        self._rew_challenges_grid.setVerticalSpacing(6)
+        rc_l.addLayout(self._rew_challenges_grid)
+        self.rew_challenges_box.setVisible(False)
+        self._rew_challenges_sig: tuple[tuple[str, bool], ...] = ()
+
         self.rew_extra_lbl = QLabel("")
         self.rew_extra_lbl.setWordWrap(True)
         self.rew_extra_lbl.setStyleSheet(
@@ -2957,7 +3025,8 @@ class FightDetailView(QWidget):
         )
         self.rew_extra_lbl.setVisible(False)
         next_row = 5 if show_session_compare else 3
-        rew_grid.addWidget(self.rew_extra_lbl, next_row, 0, 1, 4)
+        rew_grid.addWidget(self.rew_challenges_box, next_row, 0, 1, 4)
+        rew_grid.addWidget(self.rew_extra_lbl, next_row + 1, 0, 1, 4)
 
         self.autopsy_panel = QFrame()
         self.autopsy_panel.setStyleSheet(
@@ -3648,7 +3717,15 @@ class FightDetailView(QWidget):
                 self.dps_sub.setText(f"⏳ {tr('timer_placement')} · {fight.turns}t")
             else:
                 self.dps_val.setText(f'<b style="color:#35a7d8;">{fmt_int(dps)}/s</b>')
-                self.dps_sub.setText(f"⏱ {fmt_duration(dur)} · {fight.turns}t")
+                pb_tag = ""
+                skey = fight.split_key()
+                rec = self._last_records.get(skey) if (self._last_records and skey) else None
+                if isinstance(rec, dict) and rec.get("best_s"):
+                    diff = dur - float(rec["best_s"])
+                    d_col = "#7ab839" if diff <= 0 else "#e06c53"
+                    sign = "-" if diff <= 0 else "+"
+                    pb_tag = f' · <b style="color:{d_col};">PB {sign}{fmt_stopwatch(abs(diff))}</b>'
+                self.dps_sub.setText(f"⏱ {fmt_duration(dur)} · {fight.turns}t{pb_tag}")
 
             if fight.best_hit[0] > 0:
                 self.best_val.setText(
@@ -3768,6 +3845,7 @@ class FightDetailView(QWidget):
                 self.rew_extra_lbl.setVisible(True)
             else:
                 self.rew_extra_lbl.setVisible(False)
+            self._update_challenges_box(fight.challenge_names if fight else [])
         elif not self.show_session_compare and fight is not None:
             self.rew_xp_fight.setText(f"+{fmt_int(fight.xp)}")
             self.rew_lvl_up.setText(f"+{fight.level_ups}")
@@ -3776,20 +3854,87 @@ class FightDetailView(QWidget):
             self.rew_quests_fight.setText(str(fight.quests_done))
             self.rew_drop_fight.setText(f"{fight.drops_count} {tr('obj_short')}")
 
-            extras: list[str] = []
-            if fight.challenge_names:
-                ch_str = ", ".join(
-                    f"{'✓' if ok else '✗'} {cname}" for cname, ok in fight.challenge_names
-                )
-                extras.append(f"{tr('rew_challenges_lbl')}: {ch_str}")
             if fight.drops:
                 dr_str = ", ".join(f"{q}x {item_display_name(n)}" for q, n in fight.drops[:5])
-                extras.append(f"{tr('metric_drops')}: {dr_str}")
-            if extras:
-                self.rew_extra_lbl.setText("  |  ".join(extras))
+                self.rew_extra_lbl.setText(f"{tr('metric_drops')}: {dr_str}")
                 self.rew_extra_lbl.setVisible(True)
             else:
                 self.rew_extra_lbl.setVisible(False)
+            self._update_challenges_box(fight.challenge_names)
+
+    def _update_challenges_box(self, challenge_names: list[tuple[str, bool]]) -> None:
+        """Render Wakfu/Smash-styled challenge cards with medal icons in the rewards panel."""
+        sig = tuple((str(n), bool(w)) for n, w in (challenge_names or []))
+        if sig == self._rew_challenges_sig:
+            return
+        self._rew_challenges_sig = sig
+        while self._rew_challenges_grid.count():
+            item = self._rew_challenges_grid.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        if not sig:
+            self.rew_challenges_box.setVisible(False)
+            return
+
+        for idx, (cname, won) in enumerate(sig):
+            card = QFrame()
+            if won:
+                card.setStyleSheet(
+                    "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+                    "stop:0 rgba(46, 40, 22, 232), stop:1 rgba(22, 34, 44, 228)); "
+                    "border: 1px solid #8a7134; border-radius: 5px; }"
+                )
+            else:
+                card.setStyleSheet(
+                    "QFrame { background: rgba(24, 22, 30, 215); "
+                    "border: 1px solid #59333c; border-radius: 5px; }"
+                )
+            cl = QHBoxLayout(card)
+            cl.setContentsMargins(7, 5, 8, 5)
+            cl.setSpacing(7)
+
+            badge_lbl = QLabel()
+            badge_lbl.setFixedSize(22, 22)
+            badge_lbl.setAlignment(Qt.AlignCenter)
+            badge_lbl.setStyleSheet(
+                "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
+                + (
+                    "stop:0 #b99748, stop:1 #6c531f); border: 1px solid #f6dc7e; border-radius: 11px;"
+                    if won
+                    else "stop:0 #4a2830, stop:1 #2b1a20); border: 1px solid #8c4b57; border-radius: 11px;"
+                )
+            )
+            from art import load_game_qpixmap
+
+            ico_px = load_game_qpixmap(
+                "challenge" if won else "close",
+                size=15 if won else 13,
+                tint=None if won else "#e39aa6",
+            )
+            if ico_px.isNull() and won:
+                ico_px = load_game_qpixmap("trophy", size=13, tint="#fff6d6")
+            if not ico_px.isNull():
+                badge_lbl.setPixmap(ico_px)
+            cl.addWidget(badge_lbl, 0, Qt.AlignVCenter)
+
+            name_lbl = QLabel(cname)
+            name_lbl.setWordWrap(True)
+            name_lbl.setStyleSheet(
+                f"color: {'#fff3cf' if won else '#c2aeb3'}; "
+                "font-size: 10.5px; font-weight: bold; background: transparent; border: none;"
+            )
+            cl.addWidget(name_lbl, 1)
+
+            mark_lbl = QLabel("✓" if won else "✗")
+            mark_lbl.setStyleSheet(
+                f"color: {'#45e0ec' if won else '#d96b78'}; "
+                "font-size: 11px; font-weight: bold; background: transparent; border: none;"
+            )
+            cl.addWidget(mark_lbl, 0, Qt.AlignVCenter)
+
+            self._rew_challenges_grid.addWidget(card, idx // 2, idx % 2)
+        self.rew_challenges_box.setVisible(True)
 
 
 class SessionTabView(QWidget):
@@ -5690,7 +5835,19 @@ class LootView(QWidget):
             b.setMinimumHeight(20)
             b.clicked.connect(lambda _c=False, r=rk: self._set_rarity_filter(r))
             filt_row.addWidget(b)
-        filt_row.addStretch(1)
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText(tr("loot_search_ph"))
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setMaximumWidth(150)
+        self.search_edit.setStyleSheet(
+            "QLineEdit { background: #14181f; color: #f2ead9; border: 1px solid #3e4752; "
+            "border-radius: 3px; padding: 1px 6px; font-size: 9.5px; }"
+            "QLineEdit:focus { border-color: #e8d189; }"
+        )
+        self.search_edit.textChanged.connect(
+            lambda _t: self.update_loot(*self._last_args[:3], rebuild=True, farm_goal=self._last_args[3])
+        )
+        filt_row.addWidget(self.search_edit, 1)
         outer.addLayout(filt_row)
 
         # Compact Farm Goal & Drop-Rate ETA bar
@@ -5891,16 +6048,21 @@ class LootView(QWidget):
                 self.goal_status_lbl.setStyleSheet(
                     "color: #9be0b0; font-size: 10px; font-weight: bold; background: transparent; border: none;"
                 )
-                self.goal_status_lbl.setText(
-                    tr(
-                        "loot_goal_rate",
-                        cur=cur_goal_qty,
-                        target=goal_target,
-                        pct=pct,
-                        rate=f"{rate:.2f}",
-                        eta=eta,
-                    )
+                txt_rate = tr(
+                    "loot_goal_rate",
+                    cur=cur_goal_qty,
+                    target=goal_target,
+                    pct=pct,
+                    rate=f"{rate:.2f}",
+                    eta=eta,
                 )
+                elapsed_s = max(0.0, time.time() - getattr(session, "start_wall", time.time())) if session is not None else 0.0
+                if elapsed_s >= 30.0:
+                    per_hr = (cur_goal_qty * 3600.0) / elapsed_s
+                    mins_left = max(1, int(round((rem / max(0.01, per_hr)) * 60.0)))
+                    eta_str = f"{mins_left}m" if mins_left < 60 else f"{mins_left // 60}h {mins_left % 60:02d}m"
+                    txt_rate += f" · {per_hr:.1f}/h (~{eta_str})"
+                self.goal_status_lbl.setText(txt_rate)
             else:
                 self.goal_status_lbl.setStyleSheet(
                     "color: #a9b4c0; font-size: 10px; background: transparent; border: none;"
@@ -5912,8 +6074,12 @@ class LootView(QWidget):
             self.goal_bar.setVisible(False)
             self.goal_status_lbl.setVisible(False)
 
+        q_txt = self.search_edit.text().strip().casefold() if hasattr(self, "search_edit") else ""
         enriched: list[tuple[str, int, tuple[int, ...], str, str]] = []
         for item_name, qty in raw_map.items():
+            disp_nm = item_display_name(item_name)
+            if q_txt and q_txt not in disp_nm.casefold() and q_txt not in item_name.casefold():
+                continue
             rars = load_item_rarity(item_name)
             if not _passes_min_rarity(rars, self._rarity_filter):
                 continue
@@ -5928,6 +6094,7 @@ class LootView(QWidget):
             get_language(),
             self._scope,
             self._rarity_filter,
+            q_txt,
             tuple((it[0], it[1], it[3]) for it in enriched[:40]),
             total_qty,
         )
@@ -10917,6 +11084,11 @@ class OverlayWindow(WakfuWindow):
         self._tray_menu: QMenu | None = None
         self._update_worker: QThread | None = None
         self._notes_worker: QThread | None = None
+        self._overlays_hidden: bool = False
+        self._hidden_overlay_keys: list[str] = []
+        self._hotkey_filter: QAbstractNativeEventFilter | None = None
+        if "unittest" not in sys.modules:
+            self.set_global_hotkeys(bool(self.cfg.get("global_hotkeys", True)))
         if "unittest" not in sys.modules:
             QTimer.singleShot(
                 1400,
@@ -11367,6 +11539,77 @@ class OverlayWindow(WakfuWindow):
             win.set_click_through_when_locked(flag)
         if hasattr(self, "hub_window"):
             self.hub_window.refresh()
+
+    def toggle_click_through_locked(self) -> None:
+        """Flip click-through ghost mode (used by Ctrl+Shift+L global hotkey)."""
+        self.set_click_through_locked(not bool(self.cfg.get("click_through_locked", False)))
+
+    def toggle_overlays_visibility(self) -> None:
+        """Hide or restore all floating overlay widgets (used by Ctrl+Shift+H global hotkey)."""
+        if not self._overlays_hidden:
+            hidden_keys: list[str] = []
+            for key, win in self.child_windows.items():
+                if win.isVisible():
+                    hidden_keys.append(key)
+                    win.hide()
+            if self.isVisible():
+                hidden_keys.append("__main__")
+                self.hide()
+            self._hidden_overlay_keys = hidden_keys
+            self._overlays_hidden = True
+        else:
+            for key in self._hidden_overlay_keys:
+                if key == "__main__":
+                    self.show()
+                elif key in self.child_windows:
+                    self.child_windows[key].show()
+            self._hidden_overlay_keys = []
+            self._overlays_hidden = False
+
+    def set_global_hotkeys(self, enabled: bool) -> None:
+        """Register or unregister Windows global hotkeys (Ctrl+Shift+H / Ctrl+Shift+L)."""
+        flag = bool(enabled)
+        self.cfg["global_hotkeys"] = flag
+        save_config(self.cfg_path, self.cfg)
+        if sys.platform != "win32":
+            return
+        try:
+            u32 = ctypes.windll.user32
+            for hk_id in (1, 2):
+                u32.UnregisterHotKey(None, hk_id)
+            app = QApplication.instance()
+            if self._hotkey_filter is not None and app is not None:
+                app.removeNativeEventFilter(self._hotkey_filter)
+                self._hotkey_filter = None
+            if not flag or app is None or QApplication.platformName() == "offscreen":
+                return
+
+            class _WinHotkeyFilter(QAbstractNativeEventFilter):
+                def __init__(self, ctrl: "OverlayWindow") -> None:
+                    super().__init__()
+                    self._ctrl = ctrl
+
+                def nativeEventFilter(self, event_type, message):
+                    if event_type in (b"windows_generic_MSG", b"windows_dispatcher_MSG"):
+                        from ctypes import wintypes
+
+                        msg = wintypes.MSG.from_address(int(message))
+                        if msg.message == 0x0312:  # WM_HOTKEY
+                            if msg.wParam == 1:
+                                QTimer.singleShot(0, self._ctrl.toggle_overlays_visibility)
+                                return True, 0
+                            if msg.wParam == 2:
+                                QTimer.singleShot(0, self._ctrl.toggle_click_through_locked)
+                                return True, 0
+                    return False, 0
+
+            # MOD_CONTROL (0x2) | MOD_SHIFT (0x4) | MOD_NOREPEAT (0x4000) = 0x4006
+            u32.RegisterHotKey(None, 1, 0x4006, 0x48)  # Ctrl+Shift+H
+            u32.RegisterHotKey(None, 2, 0x4006, 0x4C)  # Ctrl+Shift+L
+            self._hotkey_filter = _WinHotkeyFilter(self)
+            app.installNativeEventFilter(self._hotkey_filter)
+        except Exception:
+            pass
 
     def unlock_all_widgets(self) -> None:
         """Unlock every HUD widget and immediately clear ghost click-through mode."""
@@ -13402,6 +13645,15 @@ class OverlayWindow(WakfuWindow):
     def closeEvent(self, event) -> None:
         self._quitting_app = True
         self._timer.stop()
+        if sys.platform == "win32":
+            try:
+                for hk_id in (1, 2):
+                    ctypes.windll.user32.UnregisterHotKey(None, hk_id)
+                app = QApplication.instance()
+                if self._hotkey_filter is not None and app is not None:
+                    app.removeNativeEventFilter(self._hotkey_filter)
+            except Exception:
+                pass
         self._save_main_geometry(self.current_geometry_dict())
         if self.dashboard_window is not None:
             self.dashboard_window.close()

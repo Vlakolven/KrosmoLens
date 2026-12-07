@@ -380,6 +380,8 @@ class TurnStats:
     cast_list: list[TurnCast] = field(default_factory=list)
     by_element: dict[str, int] = field(default_factory=dict)
     damage_taken_by: dict[str, int] = field(default_factory=dict)
+    deaths: list[str] = field(default_factory=list)
+    failed_challenges: list[str] = field(default_factory=list)
 
     def dominant_element(self) -> str:
         """Return element key with the highest damage in this turn."""
@@ -2596,6 +2598,9 @@ class WakfuState:
                     fight, target, fight.ally_breeds.get(target)
                 )
                 pm_k.ko = True
+                cur_t = fight.current_turn()
+                if cur_t is not None and target not in cur_t.deaths:
+                    cur_t.deaths.append(target)
                 if self._is_local_player(target, fight):
                     fight.player_ko = True
                     self._emit_combat_event("player_ko", bootstrap=bootstrap, turn=fight.turns)
@@ -2878,6 +2883,10 @@ class WakfuState:
                 if won:
                     self.current_fight.challenges_won += 1
                 self.current_fight.challenge_names.append((chal_name, won))
+                if not won:
+                    cur_t = self.current_fight.current_turn()
+                    if cur_t is not None and chal_name not in cur_t.failed_challenges:
+                        cur_t.failed_challenges.append(chal_name)
             self._emit_combat_event("challenge", name=chal_name, won=won)
             return True
 
@@ -3006,6 +3015,8 @@ def fight_to_dict(fight: FightStats) -> dict[str, Any]:
                 "best_hit": list(t.best_hit),
                 "best_hit_element": t.best_hit_element,
                 "by_element": dict(t.by_element),
+                "deaths": list(t.deaths),
+                "failed_challenges": list(t.failed_challenges),
                 "spells": {sn: _spell_to_dict(sp) for sn, sp in t.spells.items()},
                 "cast_list": [
                     {
@@ -3132,6 +3143,8 @@ def fight_from_dict(data: dict[str, Any]) -> FightStats:
                 by_element={
                     str(k): int(v) for k, v in (td.get("by_element") or {}).items()
                 },
+                deaths=[str(x) for x in (td.get("deaths") or []) if x],
+                failed_challenges=[str(x) for x in (td.get("failed_challenges") or []) if x],
             )
         )
 

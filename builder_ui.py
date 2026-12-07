@@ -694,6 +694,14 @@ class _ItemPickerDialog(WakfuDialog):
                 self.stat_combo.addItem(_stat_short_label(sk), sk)
         self.stat_combo.currentIndexChanged.connect(self._refresh_results)
         f_row.addWidget(self.stat_combo)
+
+        self.stat_combo2 = QComboBox()
+        self.stat_combo2.addItem(tr("bld_stat2_any"), "")
+        for sk in STAT_FILTER_KEYS:
+            if sk:
+                self.stat_combo2.addItem(_stat_short_label(sk), sk)
+        self.stat_combo2.currentIndexChanged.connect(self._refresh_results)
+        f_row.addWidget(self.stat_combo2)
         lay.addLayout(f_row)
 
         self.count_lbl = QLabel("")
@@ -749,13 +757,16 @@ class _ItemPickerDialog(WakfuDialog):
         self.search_edit.setFocus()
 
     def _refresh_results(self) -> None:
+        sf1 = str(self.stat_combo.currentData() or "")
+        sf2 = str(self.stat_combo2.currentData() or "")
         items = self._catalog.search(
             self._slot_key,
             query=self.search_edit.text(),
             min_lvl=self.min_lvl_spin.value(),
             max_lvl=max(self.min_lvl_spin.value(), self.max_lvl_spin.value()),
             rarity=self.rar_combo.currentData(),
-            stat_filter=str(self.stat_combo.currentData() or ""),
+            stat_filter=sf1,
+            stat_filters=(sf2,) if sf2 and sf2 != sf1 else (),
             lang=self._lang,
             limit=120,
         )
@@ -1631,6 +1642,158 @@ class _AptitudesDialog(WakfuDialog):
         self._sync_all_categories()
 
 
+class BuildCompareDialog(WakfuDialog):
+    """Side-by-side Wakfu-styled stat comparison between the current build and a saved build."""
+
+    _STAT_KEYS: tuple[str, ...] = (
+        "hp",
+        "ap",
+        "mp",
+        "wp",
+        "range",
+        "crit",
+        "block",
+        "elem_mastery",
+        "mastery_fire",
+        "mastery_water",
+        "mastery_earth",
+        "mastery_air",
+        "crit_mastery",
+        "rear_mastery",
+        "melee_mastery",
+        "dist_mastery",
+        "st_mastery",
+        "aoe_mastery",
+        "heal_mastery",
+        "berserk_mastery",
+        "dodge",
+        "lock",
+        "init",
+        "wisdom",
+        "pp",
+        "elem_res",
+    )
+
+    def __init__(
+        self,
+        catalog: BuilderCatalog,
+        current_name: str,
+        current_snapshot: dict[str, Any],
+        builds: dict[str, Any],
+        other_names: list[str],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent, title=tr("bld_compare_title"), icon_name="cog", on_top=True)
+        self._catalog = catalog
+        self._cur_name = current_name
+        self._cur_snap = current_snapshot
+        self._builds = builds
+        self.setMinimumSize(540, 520)
+
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        lbl_vs = QLabel(tr("bld_compare_vs"))
+        lbl_vs.setStyleSheet("color: #f6dc7e; font-size: 11px; font-weight: bold;")
+        top.addWidget(lbl_vs)
+
+        self.other_combo = QComboBox()
+        for nm in other_names:
+            self.other_combo.addItem(nm, nm)
+        self.other_combo.currentIndexChanged.connect(self._refresh_table)
+        top.addWidget(self.other_combo, 1)
+        self.body_layout.addLayout(top)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self._grid_host = QWidget()
+        self._grid = QGridLayout(self._grid_host)
+        self._grid.setContentsMargins(6, 6, 6, 6)
+        self._grid.setHorizontalSpacing(10)
+        self._grid.setVerticalSpacing(4)
+        scroll.setWidget(self._grid_host)
+        self.body_layout.addWidget(scroll, 1)
+
+        close_btn = QPushButton(tr("btn_close"))
+        close_btn.clicked.connect(self.accept)
+        self.body_layout.addWidget(close_btn, 0, Qt.AlignRight)
+        self._refresh_table()
+
+    def _compute_snap(self, snap: dict[str, Any]) -> dict[str, int]:
+        res = self._catalog.compute_build_totals(
+            level=int(snap.get("level", 230) or 230),
+            slots={str(k): int(v) for k, v in (snap.get("slots") or {}).items() if v},
+            enchants=snap.get("enchants") or {},
+            epic_sub_id=snap.get("epic_sub_id"),
+            relic_sub_id=snap.get("relic_sub_id"),
+            aptitudes=snap.get("aptitudes") or {},
+            guild_bonus=bool(snap.get("guild_bonus", False)),
+        )
+        return dict(res.get("stats") or {})
+
+    def _refresh_table(self) -> None:
+        while self._grid.count():
+            it = self._grid.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.deleteLater()
+
+        other_name = str(self.other_combo.currentData() or "")
+        other_snap = self._builds.get(other_name) or {}
+        s_cur = self._compute_snap(self._cur_snap)
+        s_oth = self._compute_snap(other_snap)
+
+        headers = (
+            ("Stat", Qt.AlignLeft, "#f6dc7e"),
+            (self._cur_name, Qt.AlignRight, "#7de6f2"),
+            (other_name or "—", Qt.AlignRight, "#cfd6e0"),
+            (tr("bld_compare_diff"), Qt.AlignRight, "#f6dc7e"),
+        )
+        for col, (txt, align, col_hex) in enumerate(headers):
+            hl = QLabel(txt)
+            hl.setAlignment(align)
+            hl.setStyleSheet(
+                f"color: {col_hex}; font-size: 10.5px; font-weight: bold; "
+                "border-bottom: 1px solid #4e4226; padding-bottom: 4px;"
+            )
+            self._grid.addWidget(hl, 0, col)
+
+        for r_idx, sk in enumerate(self._STAT_KEYS, start=1):
+            v1 = int(s_cur.get(sk, 0) or 0)
+            v2 = int(s_oth.get(sk, 0) or 0)
+            diff = v1 - v2
+            suffix = "%" if sk in ("crit", "block") else ""
+
+            n_lbl = QLabel(_stat_short_label(sk))
+            n_lbl.setStyleSheet("color: #dce3ee; font-size: 10.5px; font-weight: bold;")
+            c1 = QLabel(f"{v1:,}{suffix}")
+            c1.setAlignment(Qt.AlignRight)
+            c1.setStyleSheet("color: #ffffff; font-size: 10.5px;")
+            c2 = QLabel(f"{v2:,}{suffix}")
+            c2.setAlignment(Qt.AlignRight)
+            c2.setStyleSheet("color: #aeb8c4; font-size: 10.5px;")
+
+            if diff > 0:
+                d_txt, d_col = f"+{diff:,}{suffix}", "#7de68a"
+            elif diff < 0:
+                d_txt, d_col = f"{diff:,}{suffix}", "#e8767e"
+            else:
+                d_txt, d_col = "—", "#6b7684"
+            cd = QLabel(d_txt)
+            cd.setAlignment(Qt.AlignRight)
+            cd.setStyleSheet(f"color: {d_col}; font-size: 10.5px; font-weight: bold;")
+
+            self._grid.addWidget(n_lbl, r_idx, 0)
+            self._grid.addWidget(c1, r_idx, 1)
+            self._grid.addWidget(c2, r_idx, 2)
+            self._grid.addWidget(cd, r_idx, 3)
+        self._grid.setColumnStretch(0, 2)
+        self._grid.setColumnStretch(1, 1)
+        self._grid.setColumnStretch(2, 1)
+        self._grid.setColumnStretch(3, 1)
+
+
 class BuilderView(QWidget):
     """Visual 14-slot Wakfu Equipment Builder + Shards/Sublimations + Aptitudes + Characteristics Panel."""
 
@@ -1754,6 +1917,15 @@ class BuilderView(QWidget):
         self.del_build_btn.setStyleSheet(btn_css)
         self.del_build_btn.clicked.connect(self._delete_current_preset)
         bl.addWidget(self.del_build_btn)
+
+        self.compare_build_btn = self._bind_i18n(
+            QPushButton(tr("bld_compare_btn")), "bld_compare_btn"
+        )
+        self.compare_build_btn.setFixedHeight(24)
+        self.compare_build_btn.setCursor(Qt.PointingHandCursor)
+        self.compare_build_btn.setStyleSheet(btn_css)
+        self.compare_build_btn.clicked.connect(self._open_compare_dialog)
+        bl.addWidget(self.compare_build_btn)
 
         bl.addStretch(1)
 
@@ -2317,6 +2489,30 @@ class BuilderView(QWidget):
             self._active_build_name = ""
             self._sync_preset_combo()
             self._persist_builds()
+
+    def _open_compare_dialog(self) -> None:
+        if self.catalog is None:
+            self.ensure_catalog_loaded(force_refresh=False)
+            self.notice_lbl.setText(tr("bld_cat_wait_notice"))
+            return
+        cur_name = self.preset_combo.currentText().strip() or tr("bld_compare_current")
+        other_names = [n for n in sorted(self._builds.keys(), key=str.casefold) if n != cur_name]
+        if not other_names:
+            other_names = sorted(self._builds.keys(), key=str.casefold)
+        if not other_names:
+            from dialogs import _notify
+
+            _notify(self, tr("bld_compare_title"), tr("bld_compare_none"), icon_name="bell", warning=True)
+            return
+        dlg = BuildCompareDialog(
+            catalog=self.catalog,
+            current_name=cur_name,
+            current_snapshot=self._current_preset_snapshot(),
+            builds=self._builds,
+            other_names=other_names,
+            parent=self,
+        )
+        dlg.exec_()
 
     def _open_slot_picker(self, slot_key: str) -> None:
         if self.catalog is None:

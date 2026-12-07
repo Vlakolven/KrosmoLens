@@ -207,6 +207,7 @@ _GAME_ICONS: dict[str, tuple[str, bool]] = {
     "xp": ("theme/images/pictos/Icon-XP.tga", True),
     "skull": ("theme/images/pictos/Icon-MonsterSkull.tga", True),
     "trophy": ("theme/images/pictos/Icon-Exploits.tga", True),
+    "challenge": ("miscellaneous/monstersDifficulty/challenge.tga", False),
     "recycle": ("theme/images/pictos/Icon-Recycle.tga", True),
     "book": ("theme/images/pictos/Icon-Book.tga", True),
     "spell": ("theme/images/pictos/Icon-Spell.tga", True),

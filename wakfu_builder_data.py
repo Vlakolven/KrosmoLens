@@ -652,6 +652,7 @@ class BuilderCatalog:
         max_lvl: int = 245,
         rarity: int | None = None,
         stat_filter: str = "",
+        stat_filters: tuple[str, ...] | list[str] = (),
         lang: str = "es",
         limit: int = 120,
     ) -> list[dict[str, Any]]:
@@ -659,6 +660,7 @@ class BuilderCatalog:
         pool = self.by_slot.get(slot, [])
         q_norm = _norm_text(query.strip())
         q_tokens = q_norm.split() if q_norm else []
+        req_stats = [sf for sf in ([stat_filter] + list(stat_filters or ())) if sf]
         out: list[dict[str, Any]] = []
 
         for it in pool:
@@ -667,14 +669,19 @@ class BuilderCatalog:
                 continue
             if rarity is not None and int(it["rar"]) != rarity:
                 continue
-            if stat_filter:
+            if req_stats:
                 s = it.get("s") or {}
-                has_stat = int(s.get(stat_filter, 0)) > 0
-                if stat_filter == "elem_mastery" and it.get("re"):
-                    has_stat = True
-                if stat_filter == "elem_res" and it.get("rr"):
-                    has_stat = True
-                if not has_stat:
+                ok_stats = True
+                for sf in req_stats:
+                    has_stat = int(s.get(sf, 0)) > 0
+                    if sf == "elem_mastery" and it.get("re"):
+                        has_stat = True
+                    if sf == "elem_res" and it.get("rr"):
+                        has_stat = True
+                    if not has_stat:
+                        ok_stats = False
+                        break
+                if not ok_stats:
                     continue
             if q_tokens:
                 hay = self._norm_names.get(int(it["id"]), "")
