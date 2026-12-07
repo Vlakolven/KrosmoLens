@@ -12932,7 +12932,8 @@ class OverlayWindow(WakfuWindow):
                 parent or self,
                 tr("wakfu_dir_picker_title"),
                 tr("wakfu_dir_invalid", path=chosen),
-                tone="warn",
+                icon_name="bell",
+                warning=True,
             )
             return
         self.cfg["wakfu_dir"] = str(norm)
@@ -12944,14 +12945,13 @@ class OverlayWindow(WakfuWindow):
             parent or self,
             tr("wakfu_dir_picker_title"),
             tr("wakfu_dir_saved", path=str(norm)),
-            tone="ok",
         )
 
     def check_for_updates(self, parent: QWidget | None = None, silent: bool = False) -> None:
         """Query GitHub Releases; when silent=True, only notifies if a newer version is available."""
         if self._update_worker is not None and self._update_worker.isRunning():
             return
-        host = parent or self
+        host = parent if (parent is not None and parent.isVisible()) else (self if self.isVisible() else None)
         worker = _UpdateCheckWorker(self)
 
         def _on_done(status: str, info: str, url: str) -> None:
@@ -12980,14 +12980,14 @@ class OverlayWindow(WakfuWindow):
                     host,
                     tr("update_title"),
                     tr("update_up_to_date", current=APP_VERSION),
-                    tone="ok",
                 )
             else:
                 _notify(
                     host,
                     tr("update_title"),
                     tr("update_check_err", err=info),
-                    tone="warn",
+                    icon_name="bell",
+                    warning=True,
                 )
 
         worker.finished_check.connect(_on_done)

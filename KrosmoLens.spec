@@ -1,12 +1,13 @@
 # -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_data_files
 
 
 a = Analysis(
     ['krosmolens.py'],
     pathex=[],
     binaries=[],
-    datas=[('voices', 'voices')],
-    hiddenimports=[],
+    datas=[('voices', 'voices')] + collect_data_files('certifi'),
+    hiddenimports=['certifi'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

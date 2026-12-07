@@ -294,8 +294,13 @@ def _notify(
     message: str,
     icon_name: str = "collect",
     warning: bool = False,
+    tone: str | None = None,
 ) -> None:
     """Show a Wakfu-styled notice dialog (replacement for QMessageBox popups)."""
+    if tone == "warn":
+        warning = True
+        if icon_name == "collect":
+            icon_name = "bell"
     NoticeDialog(parent, title, message, icon_name=icon_name, warning=warning).exec_()
 
 

@@ -8,6 +8,7 @@ import html
 import json
 import os
 import re
+import ssl
 import sys
 import time
 import traceback
@@ -177,7 +178,7 @@ from parser import (
 )
 
 
-APP_VERSION = "1.0.4"
+APP_VERSION = "1.0.5"
 GITHUB_RELEASES_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases/latest"
 GITHUB_RELEASES_PAGE_URL = "https://github.com/Vlakolven/KrosmoLens/releases/latest"
 
@@ -185,6 +186,19 @@ GITHUB_RELEASES_PAGE_URL = "https://github.com/Vlakolven/KrosmoLens/releases/lat
 def _parse_semver(tag: str) -> tuple[int, ...]:
     nums = [int(m) for m in re.findall(r"\d+", str(tag or ""))]
     return tuple(nums[:3]) if nums else (0,)
+
+
+def _https_ssl_context() -> ssl.SSLContext:
+    """Build an SSL context backed by certifi's CA bundle when available (needed in frozen .exe)."""
+    try:
+        import certifi
+
+        ca = certifi.where()
+        if ca and os.path.isfile(ca):
+            return ssl.create_default_context(cafile=ca)
+    except Exception:
+        pass
+    return ssl.create_default_context()
 
 
 class _UpdateCheckWorker(QThread):
@@ -202,7 +216,7 @@ class _UpdateCheckWorker(QThread):
                 GITHUB_RELEASES_API_URL,
                 headers={"User-Agent": f"KrosmoLens/{APP_VERSION}", "Accept": "application/vnd.github+json"},
             )
-            with urllib.request.urlopen(req, timeout=8) as resp:
+            with urllib.request.urlopen(req, timeout=8, context=_https_ssl_context()) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="ignore"))
             tag = str(data.get("tag_name") or "").strip()
             html_url = str(data.get("html_url") or GITHUB_RELEASES_PAGE_URL).strip()
@@ -239,7 +253,7 @@ class _UpdateDownloadWorker(QThread):
                 self._url,
                 headers={"User-Agent": f"KrosmoLens/{APP_VERSION}", "Accept": "application/octet-stream"},
             )
-            with urllib.request.urlopen(req, timeout=45) as resp:
+            with urllib.request.urlopen(req, timeout=45, context=_https_ssl_context()) as resp:
                 total = int(resp.headers.get("Content-Length") or 0)
                 downloaded = 0
                 first_chunk = b""
@@ -286,15 +300,25 @@ def apply_windows_self_update(new_exe: Path, current_exe: Path) -> bool:
         work_s = str(current_exe.resolve().parent)
         script = (
             "@echo off\r\n"
-            f":wait\r\n"
+            "chcp 65001 >NUL\r\n"
+            ":wait\r\n"
             f"tasklist /FI \"PID eq {pid}\" 2>NUL | find \"{pid}\" >NUL\r\n"
-            f"if not errorlevel 1 (\r\n"
-            f"  timeout /t 1 /nobreak >NUL\r\n"
-            f"  goto wait\r\n"
-            f")\r\n"
-            f"move /Y \"{new_s}\" \"{cur_s}\" >NUL\r\n"
+            "if not errorlevel 1 (\r\n"
+            "  timeout /t 1 /nobreak >NUL\r\n"
+            "  goto wait\r\n"
+            ")\r\n"
+            "set /a tries=0\r\n"
+            ":swap\r\n"
+            f"move /Y \"{new_s}\" \"{cur_s}\" >NUL 2>&1\r\n"
+            "if errorlevel 1 (\r\n"
+            "  set /a tries+=1\r\n"
+            "  if %tries% LSS 15 (\r\n"
+            "    timeout /t 1 /nobreak >NUL\r\n"
+            "    goto swap\r\n"
+            "  )\r\n"
+            ")\r\n"
             f"start \"\" /D \"{work_s}\" \"{cur_s}\"\r\n"
-            f"del \"%~f0\"\r\n"
+            "del \"%~f0\"\r\n"
         )
         bat.write_text(script, encoding="utf-8")
         subprocess.Popen(
