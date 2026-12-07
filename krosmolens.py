@@ -295,9 +295,11 @@ from dialogs import (
     WhatsNewDialog,
 )
 from hud_shortcuts import (
+    DEFAULT_HUD_HOTKEYS,
     DungeonTrackerHudPill,
     FarmGoalHudPill,
     NotesChecklistHudPill,
+    parse_hotkey_str,
 )
 
 class WakfuWindow(QWidget):
@@ -11744,9 +11746,13 @@ class OverlayWindow(WakfuWindow):
             # MOD_CONTROL (0x2) | MOD_SHIFT (0x4) | MOD_NOREPEAT (0x4000) = 0x4006
             u32.RegisterHotKey(None, 1, 0x4006, 0x48)  # Ctrl+Shift+H
             u32.RegisterHotKey(None, 2, 0x4006, 0x4C)  # Ctrl+Shift+L
-            u32.RegisterHotKey(None, 3, 0x4006, 0x31)  # Ctrl+Shift+1
-            u32.RegisterHotKey(None, 4, 0x4006, 0x32)  # Ctrl+Shift+2
-            u32.RegisterHotKey(None, 5, 0x4006, 0x33)  # Ctrl+Shift+3
+            sc_cfg = self.cfg.get("hud_shortcuts") or {}
+            for hk_id, kind in ((3, "notes"), (4, "farm"), (5, "dungeon")):
+                ent = sc_cfg.get(kind) if isinstance(sc_cfg, dict) else {}
+                hk_str = str(ent.get("hotkey", DEFAULT_HUD_HOTKEYS[kind])) if isinstance(ent, dict) else DEFAULT_HUD_HOTKEYS[kind]
+                parsed = parse_hotkey_str(hk_str)
+                if parsed is not None:
+                    u32.RegisterHotKey(None, hk_id, parsed[0], parsed[1])
             self._hotkey_filter = _WinHotkeyFilter(self)
             app.installNativeEventFilter(self._hotkey_filter)
         except Exception:
@@ -11760,18 +11766,24 @@ class OverlayWindow(WakfuWindow):
             ent = sc_cfg.get(kind)
             return str(ent.get("anchor", default_a)) if isinstance(ent, dict) else default_a
 
+        def _hk(kind: str) -> str:
+            ent = sc_cfg.get(kind)
+            return str(ent.get("hotkey", DEFAULT_HUD_HOTKEYS[kind])) if isinstance(ent, dict) else DEFAULT_HUD_HOTKEYS[kind]
+
         self.hud_notes_pill = NotesChecklistHudPill(
             items=list(self.cfg.get("hud_checklist", [])),
             note_text=str(self.cfg.get("hud_notes_text", "") or ""),
             on_save=self._save_hud_checklist,
             anchor=_a("notes", "top_left"),
             screen_index=scr_idx,
+            hotkey_hint=_hk("notes"),
             on_hide=lambda: self.set_hud_shortcut("notes", visible=False),
         )
         self.hud_farm_pill = FarmGoalHudPill(
             on_set_goal=self.set_farm_goal,
             anchor=_a("farm", "middle_left"),
             screen_index=scr_idx,
+            hotkey_hint=_hk("farm"),
             on_hide=lambda: self.set_hud_shortcut("farm", visible=False),
         )
         self.hud_dungeon_pill = DungeonTrackerHudPill(
@@ -11780,6 +11792,7 @@ class OverlayWindow(WakfuWindow):
             on_reset=self._reset_dungeon_stopwatch,
             anchor=_a("dungeon", "top_right"),
             screen_index=scr_idx,
+            hotkey_hint=_hk("dungeon"),
             on_hide=lambda: self.set_hud_shortcut("dungeon", visible=False),
         )
         self._hud_pills = {
@@ -11812,7 +11825,11 @@ class OverlayWindow(WakfuWindow):
         self._refresh_hud_shortcut_pills(time.monotonic())
 
     def set_hud_shortcut(
-        self, kind: str, visible: bool | None = None, anchor: str | None = None
+        self,
+        kind: str,
+        visible: bool | None = None,
+        anchor: str | None = None,
+        hotkey: str | None = None,
     ) -> None:
         sc_cfg = self.cfg.setdefault("hud_shortcuts", {})
         ent = sc_cfg.setdefault(kind, {})
@@ -11820,9 +11837,14 @@ class OverlayWindow(WakfuWindow):
             ent["visible"] = bool(visible)
         if anchor is not None:
             ent["anchor"] = str(anchor)
+        if hotkey is not None:
+            clean_hk = str(hotkey or "").strip() or DEFAULT_HUD_HOTKEYS[kind]
+            ent["hotkey"] = clean_hk
         save_config(self.cfg_path, self.cfg)
         pill = self._hud_pills.get(kind)
         if pill is not None:
+            if hotkey is not None:
+                pill.set_hotkey_hint(ent["hotkey"])
             scr_idx = int(self.cfg.get("narrator_screen", 0) or 0)
             pill.apply_anchor(anchor=ent.get("anchor"), screen_index=scr_idx)
             if visible is True:
@@ -11831,6 +11853,8 @@ class OverlayWindow(WakfuWindow):
                 pill.raise_()
             elif visible is False:
                 pill.hide()
+        if hotkey is not None and "unittest" not in sys.modules:
+            self.set_global_hotkeys(bool(self.cfg.get("global_hotkeys", True)))
         if self.dashboard_window is not None:
             self.dashboard_window.refresh()
 

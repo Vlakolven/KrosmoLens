@@ -38,6 +38,47 @@ HUD_ANCHORS: tuple[tuple[str, str], ...] = (
     ("bottom_right", "anchor_bottom_right"),
 )
 
+DEFAULT_HUD_HOTKEYS: dict[str, str] = {
+    "notes": "Ctrl+Shift+1",
+    "farm": "Ctrl+Shift+2",
+    "dungeon": "Ctrl+Shift+3",
+}
+
+
+def parse_hotkey_str(seq_str: str) -> tuple[int, int] | None:
+    """Parse a Qt hotkey string (e.g. 'Ctrl+Shift+1', 'Alt+F2') into Windows (mods, vk)."""
+    raw = str(seq_str or "").strip()
+    if not raw:
+        return None
+    parts = [p.strip() for p in raw.split("+") if p.strip()]
+    if not parts:
+        return None
+    mods = 0x4000  # MOD_NOREPEAT
+    key_tok = ""
+    for p in parts:
+        pl = p.lower()
+        if pl in ("ctrl", "control"):
+            mods |= 0x0002
+        elif pl == "shift":
+            mods |= 0x0004
+        elif pl == "alt":
+            mods |= 0x0001
+        else:
+            key_tok = p
+    if not key_tok:
+        return None
+    ku = key_tok.upper()
+    vk: int | None = None
+    if len(ku) == 1 and ("0" <= ku <= "9" or "A" <= ku <= "Z"):
+        vk = ord(ku)
+    elif ku.startswith("F") and ku[1:].isdigit():
+        fn = int(ku[1:])
+        if 1 <= fn <= 24:
+            vk = 0x70 + (fn - 1)
+    if vk is None:
+        return None
+    return (mods, vk)
+
 
 def compute_anchor_pos(
     anchor: str, w: int, h: int, screen_index: int = 0, margin: int = 16
@@ -124,12 +165,12 @@ class _PinnedHudCardBase(QWidget):
         )
         hdr.addWidget(self._title_lbl, 1)
 
-        hk_lbl = QLabel(hotkey_hint)
-        hk_lbl.setStyleSheet(
+        self._hk_lbl = QLabel(hotkey_hint)
+        self._hk_lbl.setStyleSheet(
             "color: #88b9c4; background: rgba(24, 38, 52, 200); border: 1px solid #355066; "
             "border-radius: 3px; font-size: 8.5px; font-weight: bold; padding: 1px 4px;"
         )
-        hdr.addWidget(hk_lbl)
+        hdr.addWidget(self._hk_lbl)
 
         close_btn = QPushButton("×")
         close_btn.setFixedSize(18, 18)
@@ -159,6 +200,9 @@ class _PinnedHudCardBase(QWidget):
         x, y = compute_anchor_pos(self._anchor, w, h, self._screen_index)
         self.move(x, y)
 
+    def set_hotkey_hint(self, text: str) -> None:
+        self._hk_lbl.setText(str(text or ""))
+
     def refresh_language(self) -> None:
         self._title_lbl.setText(tr(self._title_key))
 
@@ -173,12 +217,13 @@ class NotesChecklistHudPill(_PinnedHudCardBase):
         on_save: Callable[[list[dict[str, Any]], str], None],
         anchor: str = "top_left",
         screen_index: int = 0,
+        hotkey_hint: str = "Ctrl+Shift+1",
         on_hide: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(
             "hud_sc_notes_title",
             "book",
-            "Ctrl+Shift+1",
+            hotkey_hint,
             width=290,
             anchor=anchor,
             screen_index=screen_index,
@@ -308,12 +353,13 @@ class FarmGoalHudPill(_PinnedHudCardBase):
         on_set_goal: Callable[[str, int], None],
         anchor: str = "middle_left",
         screen_index: int = 0,
+        hotkey_hint: str = "Ctrl+Shift+2",
         on_hide: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(
             "hud_sc_farm_title",
             "collect",
-            "Ctrl+Shift+2",
+            hotkey_hint,
             width=295,
             anchor=anchor,
             screen_index=screen_index,
@@ -440,12 +486,13 @@ class DungeonTrackerHudPill(_PinnedHudCardBase):
         on_reset: Callable[[], None],
         anchor: str = "top_right",
         screen_index: int = 0,
+        hotkey_hint: str = "Ctrl+Shift+3",
         on_hide: Callable[[], None] | None = None,
     ) -> None:
         super().__init__(
             "hud_sc_dungeon_title",
             "dungeon",
-            "Ctrl+Shift+3",
+            hotkey_hint,
             width=318,
             anchor=anchor,
             screen_index=screen_index,

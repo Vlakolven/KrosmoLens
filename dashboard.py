@@ -7,7 +7,7 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from PyQt5.QtCore import QEvent, QPoint, QRect, QRectF, Qt
-from PyQt5.QtGui import QColor, QIcon, QMouseEvent, QPainter, QPainterPath, QPen
+from PyQt5.QtGui import QColor, QIcon, QKeySequence, QMouseEvent, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -15,6 +15,7 @@ from PyQt5.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QKeySequenceEdit,
     QLabel,
     QMainWindow,
     QMenu,
@@ -1881,12 +1882,7 @@ class DashboardWindow(QMainWindow):
         self.modes_xp_banner_test_btn.clicked.connect(self.main.trigger_test_xp_banner)
         fx_b.addWidget(self.modes_xp_banner_test_btn)
 
-        row.addWidget(nar_card, 10)
-        row.addWidget(pil_card, 12)
-        row.addWidget(fx_card, 9)
-        outer.addLayout(row, 1)
-
-        from hud_shortcuts import HUD_ANCHORS
+        from hud_shortcuts import DEFAULT_HUD_HOTKEYS, HUD_ANCHORS
 
         sc_card, sc_b = _make_neo_card("hud_sc_section", "compass")
         sc_sub = _bind_i18n(QLabel(tr("hud_sc_sub")), "hud_sc_sub")
@@ -1894,16 +1890,18 @@ class DashboardWindow(QMainWindow):
         sc_sub.setStyleSheet(sub_css)
         sc_b.addWidget(sc_sub)
 
-        sc_row = QHBoxLayout()
-        sc_row.setContentsMargins(0, 0, 0, 0)
-        sc_row.setSpacing(10)
-        self._hud_sc_controls: dict[str, tuple[QCheckBox, QComboBox]] = {}
+        self._hud_sc_controls: dict[str, tuple[QCheckBox, QComboBox, QKeySequenceEdit]] = {}
         combo_sc_css = (
             "QComboBox { background: #181c24; color: #f4ead2; border: 1px solid #485264; "
             "border-radius: 4px; padding: 2px 6px; font-size: 9.5px; }"
             "QComboBox:hover { border-color: #f6dc7e; }"
             "QComboBox QAbstractItemView { background: #151922; color: #f4ead2; "
             "selection-background-color: #26394e; border: 1px solid #5a503a; }"
+        )
+        hk_edit_css = (
+            "QKeySequenceEdit, QKeySequenceEdit QLineEdit { background: #121722; color: #8fd0da; "
+            "border: 1px solid #355066; border-radius: 4px; padding: 1px 6px; font-size: 9.5px; font-weight: bold; }"
+            "QKeySequenceEdit:focus { border-color: #f6dc7e; color: #fff4d2; }"
         )
         chk_sc_css = (
             "QCheckBox { color: #efe6d4; font-size: 10px; font-weight: bold; background: transparent; }"
@@ -1926,24 +1924,45 @@ class DashboardWindow(QMainWindow):
             cb = _bind_i18n(QCheckBox(tr(lbl_key)), lbl_key)
             cb.setCursor(Qt.PointingHandCursor)
             cb.setStyleSheet(chk_sc_css)
+
+            sub_r = QHBoxLayout()
+            sub_r.setContentsMargins(0, 0, 0, 0)
+            sub_r.setSpacing(5)
             cmb = QComboBox()
-            cmb.setFixedHeight(25)
+            cmb.setFixedHeight(24)
             cmb.setCursor(Qt.PointingHandCursor)
             cmb.setStyleSheet(combo_sc_css)
             for ak, a_lbl_k in HUD_ANCHORS:
                 cmb.addItem(tr(a_lbl_k), ak)
+
+            hk_ed = QKeySequenceEdit(QKeySequence(DEFAULT_HUD_HOTKEYS[kind]))
+            hk_ed.setFixedHeight(24)
+            hk_ed.setFixedWidth(104)
+            hk_ed.setStyleSheet(hk_edit_css)
+            hk_ed.editingFinished.connect(
+                lambda k=kind, ed=hk_ed: self.main.set_hud_shortcut(
+                    k, hotkey=ed.keySequence().toString(QKeySequence.PortableText)
+                )
+            )
             cb.toggled.connect(lambda v, k=kind: self.main.set_hud_shortcut(k, visible=v))
             cmb.currentIndexChanged.connect(
                 lambda _i, k=kind, c=cmb: self.main.set_hud_shortcut(
                     k, anchor=str(c.currentData() or "top_right")
                 )
             )
+            sub_r.addWidget(cmb, 1)
+            sub_r.addWidget(hk_ed)
             cl.addWidget(cb)
-            cl.addWidget(cmb)
-            sc_row.addWidget(col_f, 1)
-            self._hud_sc_controls[kind] = (cb, cmb)
-        sc_b.addLayout(sc_row)
-        outer.addWidget(sc_card)
+            cl.addLayout(sub_r)
+            sc_b.addWidget(col_f)
+            self._hud_sc_controls[kind] = (cb, cmb, hk_ed)
+        sc_b.addStretch(1)
+
+        row.addWidget(nar_card, 10)
+        row.addWidget(pil_card, 11)
+        row.addWidget(fx_card, 9)
+        row.addWidget(sc_card, 10)
+        outer.addLayout(row, 1)
         return page
 
     def _build_settings_page(self) -> QWidget:
@@ -2606,12 +2625,15 @@ class DashboardWindow(QMainWindow):
             self.cfg_hotkeys_chk.setChecked(hk_on)
             self.cfg_hotkeys_chk.blockSignals(False)
 
+        from hud_shortcuts import DEFAULT_HUD_HOTKEYS
+
         sc_cfg = self.main.cfg.get("hud_shortcuts") or {}
         defaults_a = {"notes": "top_left", "farm": "middle_left", "dungeon": "top_right"}
-        for kind, (cb, cmb) in getattr(self, "_hud_sc_controls", {}).items():
+        for kind, (cb, cmb, hk_ed) in getattr(self, "_hud_sc_controls", {}).items():
             ent = sc_cfg.get(kind) if isinstance(sc_cfg, dict) else {}
             vis = bool(ent.get("visible", False)) if isinstance(ent, dict) else False
             anc = str(ent.get("anchor", defaults_a[kind])) if isinstance(ent, dict) else defaults_a[kind]
+            hk_str = str(ent.get("hotkey", DEFAULT_HUD_HOTKEYS[kind])) if isinstance(ent, dict) else DEFAULT_HUD_HOTKEYS[kind]
             if cb.isChecked() != vis:
                 cb.blockSignals(True)
                 cb.setChecked(vis)
@@ -2621,6 +2643,10 @@ class DashboardWindow(QMainWindow):
                 cmb.blockSignals(True)
                 cmb.setCurrentIndex(idx_a)
                 cmb.blockSignals(False)
+            if not hk_ed.hasFocus() and hk_ed.keySequence().toString(QKeySequence.PortableText) != hk_str:
+                hk_ed.blockSignals(True)
+                hk_ed.setKeySequence(QKeySequence(hk_str))
+                hk_ed.blockSignals(False)
 
         cb_mode = str(self.main.cfg.get("close_behavior", "ask")).strip().lower()
         cb_labels = (
