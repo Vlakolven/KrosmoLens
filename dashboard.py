@@ -1885,6 +1885,65 @@ class DashboardWindow(QMainWindow):
         row.addWidget(pil_card, 12)
         row.addWidget(fx_card, 9)
         outer.addLayout(row, 1)
+
+        from hud_shortcuts import HUD_ANCHORS
+
+        sc_card, sc_b = _make_neo_card("hud_sc_section", "compass")
+        sc_sub = _bind_i18n(QLabel(tr("hud_sc_sub")), "hud_sc_sub")
+        sc_sub.setWordWrap(True)
+        sc_sub.setStyleSheet(sub_css)
+        sc_b.addWidget(sc_sub)
+
+        sc_row = QHBoxLayout()
+        sc_row.setContentsMargins(0, 0, 0, 0)
+        sc_row.setSpacing(10)
+        self._hud_sc_controls: dict[str, tuple[QCheckBox, QComboBox]] = {}
+        combo_sc_css = (
+            "QComboBox { background: #181c24; color: #f4ead2; border: 1px solid #485264; "
+            "border-radius: 4px; padding: 2px 6px; font-size: 9.5px; }"
+            "QComboBox:hover { border-color: #f6dc7e; }"
+            "QComboBox QAbstractItemView { background: #151922; color: #f4ead2; "
+            "selection-background-color: #26394e; border: 1px solid #5a503a; }"
+        )
+        chk_sc_css = (
+            "QCheckBox { color: #efe6d4; font-size: 10px; font-weight: bold; background: transparent; }"
+            "QCheckBox::indicator { width: 14px; height: 14px; border-radius: 3px; "
+            "border: 1px solid #566273; background: #141820; }"
+            "QCheckBox::indicator:checked { background: #b89646; border-color: #f6dc7e; }"
+        )
+        for kind, lbl_key in (
+            ("notes", "hud_sc_notes_lbl"),
+            ("farm", "hud_sc_farm_lbl"),
+            ("dungeon", "hud_sc_dungeon_lbl"),
+        ):
+            col_f = QFrame()
+            col_f.setStyleSheet(
+                "QFrame { background: rgba(16, 20, 28, 195); border: 1px solid #353f4e; border-radius: 5px; }"
+            )
+            cl = QVBoxLayout(col_f)
+            cl.setContentsMargins(8, 6, 8, 6)
+            cl.setSpacing(5)
+            cb = _bind_i18n(QCheckBox(tr(lbl_key)), lbl_key)
+            cb.setCursor(Qt.PointingHandCursor)
+            cb.setStyleSheet(chk_sc_css)
+            cmb = QComboBox()
+            cmb.setFixedHeight(25)
+            cmb.setCursor(Qt.PointingHandCursor)
+            cmb.setStyleSheet(combo_sc_css)
+            for ak, a_lbl_k in HUD_ANCHORS:
+                cmb.addItem(tr(a_lbl_k), ak)
+            cb.toggled.connect(lambda v, k=kind: self.main.set_hud_shortcut(k, visible=v))
+            cmb.currentIndexChanged.connect(
+                lambda _i, k=kind, c=cmb: self.main.set_hud_shortcut(
+                    k, anchor=str(c.currentData() or "top_right")
+                )
+            )
+            cl.addWidget(cb)
+            cl.addWidget(cmb)
+            sc_row.addWidget(col_f, 1)
+            self._hud_sc_controls[kind] = (cb, cmb)
+        sc_b.addLayout(sc_row)
+        outer.addWidget(sc_card)
         return page
 
     def _build_settings_page(self) -> QWidget:
@@ -1935,47 +1994,6 @@ class DashboardWindow(QMainWindow):
         self.cfg_hotkeys_chk.setStyleSheet(chk_css)
         self.cfg_hotkeys_chk.toggled.connect(self.main.set_global_hotkeys)
         sys_b.addWidget(self.cfg_hotkeys_chk)
-
-        from hud_shortcuts import HUD_ANCHORS
-
-        sys_b.addWidget(self._section_kicker("hud_sc_section"))
-        sc_sub = _bind_i18n(QLabel(tr("hud_sc_sub")), "hud_sc_sub")
-        sc_sub.setWordWrap(True)
-        sc_sub.setStyleSheet(sub_css)
-        sys_b.addWidget(sc_sub)
-
-        self._hud_sc_controls: dict[str, tuple[QCheckBox, QComboBox]] = {}
-        combo_sc_css = (
-            "QComboBox { background: #181c24; color: #f4ead2; border: 1px solid #485264; "
-            "border-radius: 4px; padding: 2px 6px; font-size: 9.5px; }"
-            "QComboBox:hover { border-color: #f6dc7e; }"
-            "QComboBox QAbstractItemView { background: #151922; color: #f4ead2; "
-            "selection-background-color: #26394e; border: 1px solid #5a503a; }"
-        )
-        for kind, lbl_key in (
-            ("notes", "hud_sc_notes_lbl"),
-            ("farm", "hud_sc_farm_lbl"),
-            ("dungeon", "hud_sc_dungeon_lbl"),
-        ):
-            r = QHBoxLayout()
-            r.setSpacing(6)
-            cb = _bind_i18n(QCheckBox(tr(lbl_key)), lbl_key)
-            cb.setCursor(Qt.PointingHandCursor)
-            cb.setStyleSheet(chk_css)
-            cmb = QComboBox()
-            cmb.setFixedHeight(24)
-            cmb.setCursor(Qt.PointingHandCursor)
-            cmb.setStyleSheet(combo_sc_css)
-            for ak, a_lbl_k in HUD_ANCHORS:
-                cmb.addItem(tr(a_lbl_k), ak)
-            cb.toggled.connect(lambda v, k=kind: self.main.set_hud_shortcut(k, visible=v))
-            cmb.currentIndexChanged.connect(
-                lambda _i, k=kind, c=cmb: self.main.set_hud_shortcut(k, anchor=str(c.currentData() or "top_right"))
-            )
-            r.addWidget(cb, 1)
-            r.addWidget(cmb)
-            sys_b.addLayout(r)
-            self._hud_sc_controls[kind] = (cb, cmb)
 
         sys_b.addWidget(self._section_kicker("cfg_close_behavior_lbl"))
         self.cfg_close_behavior_combo = QComboBox()
