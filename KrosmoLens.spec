@@ -6,7 +6,7 @@ a = Analysis(
     ['krosmolens.py'],
     pathex=[],
     binaries=[],
-    datas=[('voices', 'voices')] + collect_data_files('certifi'),
+    datas=[('voices', 'voices'), ('skins', 'skins')] + collect_data_files('certifi'),
     hiddenimports=['certifi'],
     hookspath=[],
     hooksconfig={},

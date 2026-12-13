@@ -111,6 +111,28 @@ _AURA_RE = re.compile(
 _STATE_REMOVE_RE = re.compile(
     r"^(.+?)\s*:\s+(?:ya no se encuentra bajo el estado|is no longer under the influence of|n'est plus sous l'emprise de|não está mais sob a influência de)\s+'([^']+)'"
 )
+_SUMMON_RE = re.compile(
+    r"^(.+?)\s*:\s*(?:Invoca un(?:\(a\)|a)?|Invoca um(?:\(a\))?|Summons a(?:\(n\)|n)?|Invoque un(?:\(e\)|e)?)\s+(.+?)\s*$",
+    re.I,
+)
+_ROGUE_BREED_ID = 13
+_ROGUE_BOMB_BREEDS: frozenset[int] = frozenset({3795, 3796, 3797})
+_ROGUE_BOMB_NAMES: frozenset[str] = frozenset(
+    {
+        "bomba cegadora",
+        "bomba inmolante",
+        "bomba paralizante",
+        "blinding bomb",
+        "burning bomb",
+        "paralyzing bomb",
+        "bombe aveuglante",
+        "bombe immolante",
+        "bombe paralysante",
+        "bomba ofuscante",
+        "bomba imolante",
+        "bomba paralisante",
+    }
+)
 
 _KAMAS_RE = re.compile(
     rf"^(?:Has|You've|Vous avez|Você)\s+(ganado|perdido|earned|lost|gagné|perdu|ganhou|perdeu)\s+{_NUM_GRP}\s+kamas?\.?$"
@@ -462,6 +484,9 @@ class FightStats:
     party_members: dict[str, PartyMemberStats] = field(default_factory=dict)
     enemies: set[str] = field(default_factory=set)
     enemy_breeds: dict[str, int] = field(default_factory=dict)
+    # shortcut: combat log lines omit fighter UIDs, so mirror PvP fights with both ally and enemy bombs of the same name share one display name
+    ally_bombs: set[str] = field(default_factory=set)
+    _pending_summon_ally: dict[str, bool] = field(default_factory=dict)
     enemy_ko_counts: dict[str, int] = field(default_factory=dict)
     enemy_damage_taken: dict[str, int] = field(default_factory=dict)
     enemy_damage_dealt: dict[str, int] = field(default_factory=dict)
@@ -1701,6 +1726,23 @@ class WakfuState:
             return name in fight.players
         return self.player_name is not None and name == self.player_name
 
+    @staticmethod
+    def _is_ally_bomb(name: str, fight: FightStats | None = None) -> bool:
+        return fight is not None and name.strip().lower() in fight.ally_bombs
+
+    def _is_ally_rogue_bomb_join(
+        self, fight: FightStats, name: str, breed_id: int
+    ) -> bool:
+        summoner_is_ally = fight._pending_summon_ally.pop(name.strip().lower(), None)
+        if breed_id not in _ROGUE_BOMB_BREEDS:
+            return False
+        if summoner_is_ally is not None:
+            return summoner_is_ally
+        return (
+            _ROGUE_BREED_ID in fight.ally_breeds.values()
+            or self.player_breed == _ROGUE_BREED_ID
+        )
+
     def _is_local_player(self, name: str, fight: FightStats | None = None) -> bool:
         if self.player_name is not None:
             if fight is not None and fight.players and self.player_name in fight.players:
@@ -1985,16 +2027,20 @@ class WakfuState:
                             self._active_profile.sex = self.player_sex
                             self._active_profile.sex_detected = True
                 else:
-                    fight.enemies.add(name)
-                    fight.enemy_breeds[name] = int(breed)
-                    if (
-                        fight.casts == 0
-                        and fight.hits == 0
-                        and uid not in fight.initial_enemy_uids
-                    ):
-                        fight.initial_enemy_uids.add(uid)
-                        fight.initial_enemy_names.append(name)
-                        fight.remaining_initial_enemies.append(name)
+                    b_id = int(breed)
+                    if self._is_ally_rogue_bomb_join(fight, name, b_id):
+                        fight.ally_bombs.add(name.strip().lower())
+                    else:
+                        fight.enemies.add(name)
+                        fight.enemy_breeds[name] = b_id
+                        if (
+                            fight.casts == 0
+                            and fight.hits == 0
+                            and uid not in fight.initial_enemy_uids
+                        ):
+                            fight.initial_enemy_uids.add(uid)
+                            fight.initial_enemy_names.append(name)
+                            fight.remaining_initial_enemies.append(name)
                 if fight.placement_phase and fight.enemies:
                     p_enemy, _ = fight.primary_enemy()
                     self._emit_combat_event(
@@ -2281,11 +2327,25 @@ class WakfuState:
                 return True
             return False
 
+        m_summon = _SUMMON_RE.match(msg)
+        if m_summon:
+            fight = self._ensure_fight(ts, line)
+            fight.mark_combat_started(ts)
+            summoner, summoned = m_summon.group(1).strip(), m_summon.group(2).strip()
+            is_ally_summoner = self._is_player(summoner, fight)
+            low_sum = summoned.lower()
+            fight._pending_summon_ally[low_sum] = is_ally_summoner
+            if is_ally_summoner and low_sum in _ROGUE_BOMB_NAMES:
+                fight.ally_bombs.add(low_sum)
+            return False
+
         m_cast = _SPELL_CAST_RE.match(msg)
         if m_cast:
             fight = self._ensure_fight(ts, line)
             fight.mark_combat_started(ts)
             caster, spell = m_cast.groups()
+            if self._is_ally_bomb(caster, fight):
+                return False
             is_crit = msg.endswith(_CRIT_SUFFIXES)
             fight.last_caster = caster
             fight.last_spell = spell
@@ -2324,6 +2384,8 @@ class WakfuState:
             fight.mark_combat_started(ts)
             turn = fight.current_turn
             target, sign, raw_amt, tail = m_pdv.groups()
+            if self._is_ally_bomb(target, fight):
+                return False
             amount = _parse_int(raw_amt)
             tags = _PAREN_RE.findall(tail)
             is_parry = any(any(pt in t for pt in _PARRY_TOKENS) for t in tags)
@@ -2638,6 +2700,8 @@ class WakfuState:
             fight = self._ensure_fight(ts, line)
             fight.mark_combat_started(ts)
             target, raw_amt = m_armor.groups()
+            if self._is_ally_bomb(target, fight):
+                return False
             amt = _parse_int(raw_amt)
             if self._is_player(target, fight):
                 pm_a = self._ensure_party_member(
@@ -2680,12 +2744,16 @@ class WakfuState:
             fight = self._ensure_fight(ts, line)
             fight.mark_combat_started(ts)
             target = m_ko.group(1).strip()
+            if self._is_ally_bomb(target, fight):
+                for k in [k for k in fight.active_states if k[0] == target]:
+                    fight.active_states.pop(k, None)
+                return False
             if self._is_player(target, fight):
                 pm_k = self._ensure_party_member(
                     fight, target, fight.ally_breeds.get(target)
                 )
                 pm_k.ko = True
-                cur_t = fight.current_turn()
+                cur_t = fight.current_turn
                 if cur_t is not None and target not in cur_t.deaths:
                     cur_t.deaths.append(target)
                 if self._is_local_player(target, fight):
@@ -2727,6 +2795,8 @@ class WakfuState:
             fight = self._ensure_fight(ts, line)
             fight.mark_combat_started(ts)
             target = m_rm.group(1).strip()
+            if self._is_ally_bomb(target, fight):
+                return False
             sname = m_rm.group(2).strip()
             key = (target, sname.lower())
             removed = fight.active_states.pop(key, None)
@@ -2748,6 +2818,8 @@ class WakfuState:
             fight.mark_combat_started(ts)
             target, sname, raw_lvl = m_set.groups()
             target = target.strip()
+            if self._is_ally_bomb(target, fight):
+                return False
             sname = sname.strip()
             lvl = int(raw_lvl)
             key = (target, sname.lower())
@@ -2784,6 +2856,8 @@ class WakfuState:
             fight.mark_combat_started(ts)
             target, sname, raw_delta = m_delta.groups()
             target = target.strip()
+            if self._is_ally_bomb(target, fight):
+                return False
             sname = sname.strip()
             delta = int(raw_delta)
             key = (target, sname.lower())
@@ -2821,6 +2895,8 @@ class WakfuState:
             fight.mark_combat_started(ts)
             target, sname = m_aura.groups()
             target = target.strip()
+            if self._is_ally_bomb(target, fight):
+                return False
             sname = sname.strip()
             if sname.lower().endswith(" aura"):
                 sname = sname[:-5].strip()
@@ -2850,6 +2926,8 @@ class WakfuState:
             fight.mark_combat_started(ts)
             target, raw_val, kind = m_res.groups()
             target = target.strip()
+            if self._is_ally_bomb(target, fight):
+                return False
             self._note_turn_actor(fight, target, authoritative=False)
             val = int(raw_val)
             if val == 0:
@@ -2889,6 +2967,8 @@ class WakfuState:
             fight.mark_combat_started(ts)
             target, raw_val, _pct, raw_stat = m_mod.groups()
             target = target.strip()
+            if self._is_ally_bomb(target, fight):
+                return False
             val = int(raw_val)
             skey = _normalize_stat_mod_key(raw_stat)
             if val == 0 or not skey:
@@ -2971,7 +3051,7 @@ class WakfuState:
                     self.current_fight.challenges_won += 1
                 self.current_fight.challenge_names.append((chal_name, won))
                 if not won:
-                    cur_t = self.current_fight.current_turn()
+                    cur_t = self.current_fight.current_turn
                     if cur_t is not None and chal_name not in cur_t.failed_challenges:
                         cur_t.failed_challenges.append(chal_name)
             self._emit_combat_event("challenge", name=chal_name, won=won)

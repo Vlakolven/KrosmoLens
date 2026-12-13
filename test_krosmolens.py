@@ -127,6 +127,8 @@ class TestWakfuParser(unittest.TestCase):
         self.assertEqual(fight.turn_history[0].damage_dealt, 1340)
         self.assertEqual(fight.turn_history[1].damage_dealt, 1096)
         self.assertEqual(fight.turn_history[1].damage_taken, 1251)
+        self.assertEqual(fight.turn_history[1].deaths, ["PlayerOne"])
+        self.assertEqual(fight.turn_history[1].failed_challenges, ["Nómada"])
         self.assertEqual(fight.last_hits_taken[-1][0], 1251)
 
         # Per-fight rewards
@@ -276,7 +278,8 @@ class TestWakfuParser(unittest.TestCase):
                 " INFO 16:00:01,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT\n"
                 " INFO 16:00:01,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=10 PlayerOne breed : 20 [1] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (1, 1, 0)}\n"
                 " WARN 16:00:01,200 [AWT-EventQueue-0] (bxa:67) - acteur gfxId=201 n'a pas une anim AnimStatique02-Debut valide\n"
-                " INFO 16:00:02,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Jefe: -500 PdV  (fuego)\n",
+                " INFO 16:00:02,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Jefe: -500 PdV  (fuego)\n"
+                " INFO 16:00:02,100 [AWT-EventQueue-0] (aOr:174) - [Información (juego)] No se ha superado el reto Nómada.\n",
                 encoding="utf-8",
             )
 
@@ -292,6 +295,7 @@ class TestWakfuParser(unittest.TestCase):
             self.assertIsNotNone(state.current_fight)
             assert state.current_fight is not None
             self.assertEqual(state.current_fight.damage_dealt, 500)
+            self.assertEqual(state.current_fight.current_turn.failed_challenges, ["Nómada"])
             # Bootstrap must not queue stale narration events (e.g. first_blood / victory)
             self.assertEqual(state.combat_events, [])
 
@@ -4132,6 +4136,67 @@ class TestWakfuParser(unittest.TestCase):
             finally:
                 app.processEvents()
                 win.close()
+
+    def test_ally_rogue_bombs_not_classified_as_enemies(self) -> None:
+        # 1. Allied Rogue (party member) summons all 3 bomb breeds before local player acts
+        state = WakfuState()
+        state.switch_character("Leunaam", breed_id=20)
+        for line in (
+            " INFO 19:52:22,193 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT",
+            " INFO 19:52:22,200 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=99 Desemplegüino breed : 5244 [-1] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (1, 1, 0)}",
+            " INFO 19:52:22,210 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=99 Fox-Pe breed : 13 [655] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (2, 2, 0)}",
+            " INFO 19:52:22,220 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=99 Leunaam breed : 20 [674] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (3, 3, 0)}",
+            " INFO 19:52:51,371 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Fox-Pe: Invoca un(a) Bomba cegadora ",
+            " INFO 19:52:51,372 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=99 Bomba cegadora breed : 3795 [-10] isControlledByAI=true obstacleId : 4 join the fight at {Point3 : (4, 4, 0)}",
+            " INFO 19:52:51,385 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Bomba cegadora: Bomba Cegadora (Niv. 2)",
+            # Fallback without summon line (relies on ally_breeds containing Rogue breed 13)
+            " INFO 19:52:57,107 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=99 Bomba paralizante breed : 3797 [-11] isControlledByAI=true obstacleId : 6 join the fight at {Point3 : (5, 5, 0)}",
+            " INFO 19:53:06,954 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Fox-Pe: Invoca un(a) Bomba inmolante ",
+            " INFO 19:53:06,956 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=99 Bomba inmolante breed : 3796 [-12] isControlledByAI=true obstacleId : 2 join the fight at {Point3 : (6, 6, 0)}",
+            # Enemy hitting an allied bomb must not register as enemy damage or fake local DPS
+            " INFO 19:53:07,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Desemplegüino lanza el hechizo Salto.",
+            " INFO 19:53:07,500 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Bomba inmolante: -891 PdV (tierra)",
+            # Ally detonating bomb against real enemy still attributes real enemy damage
+            " INFO 19:53:08,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Fox-Pe lanza el hechizo Detonación.",
+            " INFO 19:53:08,100 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Desemplegüino: -3.799 PdV  (aire) (Bomba Cegadora)",
+            " INFO 19:53:08,200 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] ¡Bomba cegadora está fuera de combate!",
+            " INFO 19:53:08,300 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] ¡Bomba paralizante está fuera de combate!",
+            " INFO 19:53:08,400 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] ¡Bomba inmolante está fuera de combate!",
+            # Dungeon monster bomb (breed 4974) is still an enemy even with an allied Rogue
+            " INFO 19:53:09,000 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=99 Bomba tymadora breed : 4974 [-13] isControlledByAI=true obstacleId : 7 join the fight at {Point3 : (7, 7, 0)}",
+        ):
+            state.feed_line(line)
+
+        fight = state.current_fight
+        self.assertIsNotNone(fight)
+        assert fight is not None
+        self.assertEqual(fight.enemies, {"Desemplegüino", "Bomba tymadora"})
+        self.assertNotIn("Bomba cegadora", fight.enemy_breeds)
+        self.assertNotIn("Bomba inmolante", fight.enemy_breeds)
+        self.assertNotIn("Bomba paralizante", fight.enemy_breeds)
+        self.assertEqual(fight.initial_enemy_names, ["Desemplegüino", "Bomba tymadora"])
+        self.assertEqual(fight.enemy_damage_taken, {"Desemplegüino": 3799})
+        self.assertEqual(fight.damage_dealt, 0)
+        self.assertEqual(fight.party_members["Fox-Pe"].damage_dealt, 3799)
+        self.assertEqual(fight.kills, 0)
+        self.assertEqual(fight.enemy_ko_counts, {})
+        self.assertEqual(fight.enemy_states(), [])
+        self.assertFalse(any(ev.get("kind") in ("enemy_ko", "ally_ko") for ev in state.combat_events))
+
+        # 2. Enemy-summoned Rogue bomb (no allied Rogue) MUST still be classified as an enemy
+        st_enemy = WakfuState()
+        for line in (
+            " INFO 20:00:00,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT",
+            " INFO 20:00:00,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=100 Tymador dominante breed : 5018 [-20] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (1, 1, 0)}",
+            " INFO 20:00:00,020 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=100 Leunaam breed : 20 [674] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (2, 2, 0)}",
+            " INFO 20:00:01,000 [AWT-EventQueue-0] (aOr:174) - [Fight Log] Tymador dominante: Summons a(n) Blinding Bomb ",
+            " INFO 20:00:01,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=100 Blinding Bomb breed : 3795 [-21] isControlledByAI=true obstacleId : 4 join the fight at {Point3 : (3, 3, 0)}",
+        ):
+            st_enemy.feed_line(line)
+        self.assertIsNotNone(st_enemy.current_fight)
+        assert st_enemy.current_fight is not None
+        self.assertIn("Blinding Bomb", st_enemy.current_fight.enemies)
+        self.assertEqual(st_enemy.current_fight.enemy_breeds.get("Blinding Bomb"), 3795)
 
 
 if __name__ == "__main__":

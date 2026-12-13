@@ -26,6 +26,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "tutorial_completed": False,
     "volume": 0.45,
     "opacity": 0.9,
+    "app_skin": "default",
     "window": {},
     "show_art_banner": True,
     "show_timer_strip": True,

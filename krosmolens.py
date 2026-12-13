@@ -11235,6 +11235,7 @@ class OverlayWindow(WakfuWindow):
         self._apply_app_icon()
         self._setup_tray_icon()
         self._refresh_ui()
+        self.set_app_skin(str(self.cfg.get("app_skin", "default")))
 
         self._last_ui_refresh_wall: float = 0.0
         self._timer = QTimer(self)
@@ -11696,6 +11697,26 @@ class OverlayWindow(WakfuWindow):
                     self.child_windows[key].show()
             self._hidden_overlay_keys = []
             self._overlays_hidden = False
+
+    def set_app_skin(self, skin_key: str) -> None:
+        """Apply and persist a visual skin (nation/zone backdrop + accent) across KrosmoLens."""
+        clean = str(skin_key or "default").strip().lower()
+        self.cfg["app_skin"] = clean
+        save_config(self.cfg_path, self.cfg)
+        if hasattr(self, "card") and hasattr(self.card, "set_skin"):
+            self.card.set_skin(clean, self.base_dir)
+        if self.dashboard_window is not None and hasattr(self.dashboard_window, "shell_frame"):
+            self.dashboard_window.shell_frame.set_skin(clean, self.base_dir)
+        for win in self.child_windows.values():
+            card = getattr(win, "card", None)
+            if card is not None and hasattr(card, "set_skin"):
+                card.set_skin(clean, self.base_dir)
+        for extra in (getattr(self, "hub_window", None), getattr(self, "orb_window", None)):
+            card = getattr(extra, "card", None)
+            if card is not None and hasattr(card, "set_skin"):
+                card.set_skin(clean, self.base_dir)
+        if self.dashboard_window is not None:
+            self.dashboard_window.refresh(False, time.monotonic())
 
     def set_global_hotkeys(self, enabled: bool) -> None:
         """Register or unregister Windows global hotkeys (Ctrl+Shift+H / Ctrl+Shift+L)."""

@@ -596,6 +596,8 @@ class DashboardWindow(QMainWindow):
         self.shell_frame = _WakfuShellFrame(self, opacity=0.98)
         self.shell_frame.setMouseTracking(True)
         self.setCentralWidget(self.shell_frame)
+        _skin_key = str(getattr(getattr(self, "main", None), "cfg", {}).get("app_skin", "default"))
+        self.shell_frame.set_skin(_skin_key, getattr(getattr(self, "main", None), "base_dir", None))
 
         self._shell_layout = QVBoxLayout(self.shell_frame)
         self._shell_layout.setContentsMargins(8, 6, 8, 6)
@@ -2090,6 +2092,33 @@ class DashboardWindow(QMainWindow):
         dofus_hint.setStyleSheet(hint_css)
         sys_b.addWidget(dofus_hint)
 
+        from skins import SKIN_ORDER, get_skin
+
+        sys_b.addWidget(self._section_kicker("cfg_skin_lbl"))
+        self.cfg_skin_combo = QComboBox()
+        self.cfg_skin_combo.setFixedHeight(28)
+        self.cfg_skin_combo.setCursor(Qt.PointingHandCursor)
+        self.cfg_skin_combo.setStyleSheet(
+            "QComboBox { background: #181c24; color: #f4ead2; border: 1px solid #485264; "
+            "border-radius: 4px; padding: 2px 8px; font-size: 10px; }"
+            "QComboBox:hover { border-color: #f6dc7e; }"
+            "QComboBox QAbstractItemView { background: #151922; color: #f4ead2; "
+            "selection-background-color: #26394e; border: 1px solid #5a503a; }"
+        )
+        _cur_skin = str(self.main.cfg.get("app_skin", "default"))
+        for _sk in SKIN_ORDER:
+            _spec = get_skin(_sk)
+            self.cfg_skin_combo.addItem(tr(str(_spec.get("label_key", _sk))), _sk)
+            if _sk == _cur_skin:
+                self.cfg_skin_combo.setCurrentIndex(self.cfg_skin_combo.count() - 1)
+        self.cfg_skin_combo.currentIndexChanged.connect(self._on_skin_changed)
+        sys_b.addWidget(self.cfg_skin_combo)
+
+        skin_hint = _bind_i18n(QLabel(tr("cfg_skin_desc")), "cfg_skin_desc")
+        skin_hint.setWordWrap(True)
+        skin_hint.setStyleSheet(hint_css)
+        sys_b.addWidget(skin_hint)
+
         sys_b.addWidget(self._section_kicker("cfg_wakfu_paths_lbl"))
         self.cfg_wakfu_dir_btn = _bind_i18n(
             QPushButton(tr("tool_wakfu_dir")), "tool_wakfu_dir", tip_key="cfg_wakfu_dir_desc"
@@ -2313,6 +2342,12 @@ class DashboardWindow(QMainWindow):
     def _on_volume_slider_changed(self, value: int) -> None:
         self.cfg_volume_val_lbl.setText(f"{int(value)}%")
         self.main.set_volume(float(value) / 100.0)
+
+    def _on_skin_changed(self, combo_idx: int) -> None:
+        if combo_idx < 0:
+            return
+        skin_key = str(self.cfg_skin_combo.itemData(combo_idx) or "default")
+        self.main.set_app_skin(skin_key)
 
     def _on_modes_narrator_screen_changed(self, combo_idx: int) -> None:
         if combo_idx < 0:

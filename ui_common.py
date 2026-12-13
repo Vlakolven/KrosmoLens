@@ -178,7 +178,7 @@ from parser import (
 )
 
 
-APP_VERSION = "1.0.11"
+APP_VERSION = "1.0.12"
 GITHUB_RELEASES_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases/latest"
 GITHUB_RELEASE_TAG_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases/tags/v{version}"
 GITHUB_RELEASES_PAGE_URL = "https://github.com/Vlakolven/KrosmoLens/releases/latest"
@@ -3241,6 +3241,15 @@ class _WakfuShellFrame(QFrame):
         self._opacity = opacity
         self._transparent_mode = False
         self._scrim_top_offset = 0
+        self._skin_key = "default"
+        self._skin_base_dir: Path | None = None
+
+    def set_skin(self, skin_key: str, base_dir: Path | None = None) -> None:
+        k = str(skin_key or "default").strip().lower()
+        if k != self._skin_key or base_dir != self._skin_base_dir:
+            self._skin_key = k
+            self._skin_base_dir = base_dir
+            self.update()
 
     def set_transparent_mode(self, enabled: bool) -> None:
         self._transparent_mode = bool(enabled)
@@ -3293,21 +3302,44 @@ class _WakfuShellFrame(QFrame):
         bg.setColorAt(1.0, QColor(18, 21, 27, min(255, alpha + 8)))
         p.fillPath(clip, bg)
 
-        # Authentic Wakfu Neo-UI hand-textured obsidian slate surface (NP-window-1.tga)
-        win_tex = load_texture_qpixmap("np_window" if self.width() > 360 else "np_window_small")
-        if win_tex is not None and not win_tex.isNull():
-            p.setOpacity(min(0.45, self._opacity * 0.48))
-            p.drawPixmap(
-                0,
-                0,
-                win_tex.scaled(
+        # Authentic Wakfu Neo-UI hand-textured obsidian slate surface (NP-window-1.tga) or custom Skin backdrop
+        if self._skin_key and self._skin_key != "default":
+            from skins import get_skin, load_skin_pixmap
+
+            spec = get_skin(self._skin_key)
+            spix = load_skin_pixmap(self._skin_key, self._skin_base_dir)
+            if not spix.isNull():
+                scaled = spix.scaled(
                     max(1, self.width()),
                     max(1, self.height()),
-                    Qt.IgnoreAspectRatio,
+                    Qt.KeepAspectRatioByExpanding,
                     Qt.SmoothTransformation,
-                ),
-            )
-            p.setOpacity(1.0)
+                )
+                sx = (self.width() - scaled.width()) // 2
+                sy = (self.height() - scaled.height()) // 2
+                p.setOpacity(min(0.95, self._opacity))
+                p.drawPixmap(sx, sy, scaled)
+                p.setOpacity(1.0)
+                vr, vg, vb, va = spec.get("veil", (10, 14, 22, 168))
+                p.fillPath(clip, QColor(vr, vg, vb, va))
+                p.setPen(QPen(QColor(spec.get("accent", "#f6dc7e")), 1.6))
+                p.setBrush(Qt.NoBrush)
+                p.drawRoundedRect(rect, 6.0, 6.0)
+        else:
+            win_tex = load_texture_qpixmap("np_window" if self.width() > 360 else "np_window_small")
+            if win_tex is not None and not win_tex.isNull():
+                p.setOpacity(min(0.45, self._opacity * 0.48))
+                p.drawPixmap(
+                    0,
+                    0,
+                    win_tex.scaled(
+                        max(1, self.width()),
+                        max(1, self.height()),
+                        Qt.IgnoreAspectRatio,
+                        Qt.SmoothTransformation,
+                    ),
+                )
+                p.setOpacity(1.0)
 
         if self.height() > 140:
             # Smash Bros. Ultimate diagonal geometric backdrop light-planes (Wakfu teal & gold)
