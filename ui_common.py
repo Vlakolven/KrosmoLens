@@ -178,7 +178,7 @@ from parser import (
 )
 
 
-APP_VERSION = "1.0.12"
+APP_VERSION = "1.0.13"
 GITHUB_RELEASES_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases/latest"
 GITHUB_RELEASE_TAG_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases/tags/v{version}"
 GITHUB_RELEASES_PAGE_URL = "https://github.com/Vlakolven/KrosmoLens/releases/latest"
@@ -327,6 +327,7 @@ def apply_windows_self_update(new_exe: Path, current_exe: Path) -> bool:
         bat = Path(tempfile.gettempdir()) / f"krosmolens_update_{pid}.bat"
         cur_s = str(current_exe.resolve())
         new_s = str(new_exe.resolve())
+        bak_s = cur_s + ".bak"
         work_s = str(current_exe.resolve().parent)
         script = (
             "@echo off\r\n"
@@ -337,6 +338,7 @@ def apply_windows_self_update(new_exe: Path, current_exe: Path) -> bool:
             "  timeout /t 1 /nobreak >NUL\r\n"
             "  goto wait\r\n"
             ")\r\n"
+            f"if exist \"{cur_s}\" copy /Y \"{cur_s}\" \"{bak_s}\" >NUL 2>&1\r\n"
             "set /a tries=0\r\n"
             ":swap\r\n"
             f"move /Y \"{new_s}\" \"{cur_s}\" >NUL 2>&1\r\n"
@@ -347,6 +349,7 @@ def apply_windows_self_update(new_exe: Path, current_exe: Path) -> bool:
             "    goto swap\r\n"
             "  )\r\n"
             ")\r\n"
+            f"if not exist \"{cur_s}\" if exist \"{bak_s}\" copy /Y \"{bak_s}\" \"{cur_s}\" >NUL 2>&1\r\n"
             f"start \"\" /D \"{work_s}\" \"{cur_s}\"\r\n"
             "del \"%~f0\"\r\n"
         )

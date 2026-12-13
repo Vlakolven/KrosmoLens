@@ -4237,8 +4237,8 @@ class FightCompareDialog(WakfuDialog):
         def _top_spell(f: FightStats) -> str:
             if not f.spells:
                 return "—"
-            top = max(f.spells.values(), key=lambda s: s.damage)
-            return f"{spell_display_name(top.name)} ({fmt_int(top.damage)})"
+            top_name, top = max(f.spells.items(), key=lambda kv: kv[1].damage)
+            return f"{spell_display_name(top_name)} ({fmt_int(top.damage)})"
 
         def _crit_pct(f: FightStats) -> float:
             return (f.crits * 100.0 / f.casts) if f.casts > 0 else 0.0
@@ -10048,6 +10048,7 @@ class _HeroShowcaseCard(QFrame):
         name_row.setContentsMargins(0, 0, 0, 0)
         name_row.setSpacing(6)
         self.hero_player_lbl = QLabel(tr("waiting_wakfu"))
+        self.hero_player_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.hero_player_lbl.setStyleSheet(
             "color: #fbf4e4; font-size: 16px; font-weight: bold; "
             "background: transparent; border: none; padding-left: 2px;"
@@ -10533,6 +10534,7 @@ class WakfuHubWindow(WakfuWindow):
 
         # 1. Single Compact Top Strip: Brand + 4 Flags + 2nd-Screen Command Center Launcher
         top_bar = QFrame()
+        top_bar.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         top_bar.setStyleSheet(
             "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
             "stop:0 rgba(36, 40, 48, 240), stop:0.65 rgba(26, 29, 36, 242), stop:1 rgba(52, 46, 36, 236)); "
@@ -10598,6 +10600,7 @@ class WakfuHubWindow(WakfuWindow):
 
         # 2. Animated Horizontal 3-Tab Sanctuary Bar (Eliminates Vertical Scrolling!)
         self.hub_stack = _WakfuAnimatedStack()
+        self.hub_stack.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         self.hub_tabs = _WakfuAnimatedTabBar(
             lambda idx: self.hub_stack.switch_to(idx, animate=True),
             compact=True,
@@ -10792,6 +10795,7 @@ class WakfuHubWindow(WakfuWindow):
 
         # 3. Persistent Compact Legal Links & Quit Footer Bar
         foot_bar = QFrame()
+        foot_bar.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         foot_bar.setStyleSheet(
             "QFrame { background: rgba(16, 19, 24, 200); border: 1px solid #30353f; border-radius: 5px; }"
         )
@@ -11877,7 +11881,7 @@ class OverlayWindow(WakfuWindow):
         if hotkey is not None and "unittest" not in sys.modules:
             self.set_global_hotkeys(bool(self.cfg.get("global_hotkeys", True)))
         if self.dashboard_window is not None:
-            self.dashboard_window.refresh()
+            self.dashboard_window.refresh(False, time.monotonic())
 
     def toggle_hud_shortcut(self, kind: str) -> None:
         pill = self._hud_pills.get(kind)
@@ -14136,6 +14140,15 @@ class _SingleInstanceGuard:
             self._server = None
 
 
+def _rotate_crash_log(path: Path, max_bytes: int = 512 * 1024) -> None:
+    """Keep crash log size bounded by rotating oversized logs to .log.old."""
+    try:
+        if path.is_file() and path.stat().st_size > max_bytes:
+            os.replace(path, path.with_name(path.name + ".old"))
+    except OSError:
+        pass
+
+
 def main() -> int:
     """Launch the KrosmoLens overlay or standalone second-screen dashboard (--window)."""
     sys.modules.setdefault("krosmolens", sys.modules[__name__])
@@ -14159,6 +14172,7 @@ def main() -> int:
         / "krosmolens_crash.log"
     )
     try:
+        _rotate_crash_log(crash_log_path)
         crash_log = open(crash_log_path, "a", encoding="utf-8")
         faulthandler.enable(file=crash_log)
 

@@ -2864,7 +2864,7 @@ class TestWakfuParser(unittest.TestCase):
                 self.assertEqual(dash.alerts_view.list_layout.count(), 2)  # AllyOne thread + stretch
                 dash.alerts_view._set_mode("friends")
                 self.assertTrue(dash.alerts_view.friend_bar.isVisibleTo(dash.alerts_view))
-                self.assertEqual(dash.alerts_view.list_layout.count(), 3)  # AllyThree + Foxcra + stretch
+                self.assertEqual(dash.alerts_view.list_layout.count(), 4)  # AllyThree + AllyTwo (watched) + Foxcra + stretch
                 self.assertIn("AllyTwo", dash.alerts_view.friend_watch_lbl.text())
             finally:
                 app.processEvents()
@@ -3627,12 +3627,14 @@ class TestWakfuParser(unittest.TestCase):
         st = wakfu_parser.WakfuState()
         f1 = wakfu_parser.FightStats(number=1, damage_dealt=4000, damage_taken=500, turns=3, xp=1200, kamas=150, build_tag="Fuego")
         f1.enemies.add("Jalató")
+        f1.spells["Hidrólisis"] = wakfu_parser.SpellStats(uses=2, hits=2, damage=2500)
         f1.turn_history = [
             wakfu_parser.TurnStats(number=1, damage_dealt=1500, healing=200, damage_taken=100),
             wakfu_parser.TurnStats(number=2, damage_dealt=2500, healing=0, damage_taken=400),
         ]
         f2 = wakfu_parser.FightStats(number=2, damage_dealt=9500, damage_taken=1200, turns=4, xp=3500, kamas=600, player_ko=True, build_tag="Agua")
         f2.enemies.add("Abráknido")
+        f2.spells["¡Fondo!"] = wakfu_parser.SpellStats(uses=3, hits=3, damage=5100)
         st.fight_history.extend([f1, f2])
 
         hv = kl.HistoryView()
@@ -4162,6 +4164,14 @@ class TestWakfuParser(unittest.TestCase):
             " INFO 19:53:08,200 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] ¡Bomba cegadora está fuera de combate!",
             " INFO 19:53:08,300 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] ¡Bomba paralizante está fuera de combate!",
             " INFO 19:53:08,400 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] ¡Bomba inmolante está fuera de combate!",
+            # Allied Tymobot (breed 1236) cast attributes explosion damage to its owner Fox-Pe
+            " INFO 19:53:08,500 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Fox-Pe: Invoca un(a) Tymobot ",
+            " INFO 19:53:08,505 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=99 Tymobot breed : 1236 [-14] isControlledByAI=true obstacleId : 3 join the fight at {Point3 : (6, 7, 0)}",
+            " INFO 19:53:08,600 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Desemplegüino lanza el hechizo Salto.",
+            " INFO 19:53:08,650 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Tymobot: -262 PdV (agua)",
+            " INFO 19:53:08,700 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Tymobot lanza el hechizo Detonación.",
+            " INFO 19:53:08,750 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Desemplegüino: -1.201 PdV (fuego) (Bomba Inmolante)",
+            " INFO 19:53:08,800 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] ¡Tymobot está fuera de combate!",
             # Dungeon monster bomb (breed 4974) is still an enemy even with an allied Rogue
             " INFO 19:53:09,000 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=99 Bomba tymadora breed : 4974 [-13] isControlledByAI=true obstacleId : 7 join the fight at {Point3 : (7, 7, 0)}",
         ):
@@ -4174,10 +4184,11 @@ class TestWakfuParser(unittest.TestCase):
         self.assertNotIn("Bomba cegadora", fight.enemy_breeds)
         self.assertNotIn("Bomba inmolante", fight.enemy_breeds)
         self.assertNotIn("Bomba paralizante", fight.enemy_breeds)
+        self.assertNotIn("Tymobot", fight.enemy_breeds)
         self.assertEqual(fight.initial_enemy_names, ["Desemplegüino", "Bomba tymadora"])
-        self.assertEqual(fight.enemy_damage_taken, {"Desemplegüino": 3799})
+        self.assertEqual(fight.enemy_damage_taken, {"Desemplegüino": 5000})
         self.assertEqual(fight.damage_dealt, 0)
-        self.assertEqual(fight.party_members["Fox-Pe"].damage_dealt, 3799)
+        self.assertEqual(fight.party_members["Fox-Pe"].damage_dealt, 5000)
         self.assertEqual(fight.kills, 0)
         self.assertEqual(fight.enemy_ko_counts, {})
         self.assertEqual(fight.enemy_states(), [])
@@ -4197,6 +4208,36 @@ class TestWakfuParser(unittest.TestCase):
         assert st_enemy.current_fight is not None
         self.assertIn("Blinding Bomb", st_enemy.current_fight.enemies)
         self.assertEqual(st_enemy.current_fight.enemy_breeds.get("Blinding Bomb"), 3795)
+
+    def test_crash_log_rotation_and_hud_shortcut_dashboard_refresh(self) -> None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt5.QtWidgets import QApplication
+        import krosmolens
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            cl = base / "krosmolens_crash.log"
+            cl.write_bytes(b"x" * 100)
+            krosmolens._rotate_crash_log(cl, max_bytes=200)
+            self.assertTrue(cl.exists())
+            self.assertFalse((base / "krosmolens_crash.log.old").exists())
+
+            cl.write_bytes(b"y" * 300)
+            krosmolens._rotate_crash_log(cl, max_bytes=200)
+            self.assertFalse(cl.exists())
+            self.assertTrue((base / "krosmolens_crash.log.old").exists())
+
+            app = QApplication.instance() or QApplication(sys.argv)
+            lf = base / "wakfu.log"
+            lf.write_text("", encoding="utf-8")
+            win = krosmolens.OverlayWindow(base_dir=base, log_path=lf, enable_audio=False)
+            try:
+                win.open_dashboard(hide_overlay=True)
+                win.set_hud_shortcut("notes", visible=True)
+                win.set_hud_shortcut("notes", visible=False)
+            finally:
+                app.processEvents()
+                win.close()
 
 
 if __name__ == "__main__":

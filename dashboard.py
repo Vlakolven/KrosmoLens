@@ -3128,9 +3128,14 @@ class DashboardWindow(QMainWindow):
             self._sync_modes_page(force=True)
 
     def refresh(
-        self, rebuild_lists: bool, now_wall: float, defer_hidden_tabs: bool = False
+        self,
+        rebuild_lists: bool = False,
+        now_wall: float | None = None,
+        defer_hidden_tabs: bool = False,
     ) -> None:
         """Synchronize every widescreen cockpit panel and multi-character tier with live state."""
+        if now_wall is None:
+            now_wall = time.monotonic()
         state = self.main.state
         ses = state.session
         glb = state.global_session_summary(now_wall)
