@@ -1135,12 +1135,19 @@ class UpdateAvailableDialog(WakfuDialog):
         self.accept()
 
 
-def _resolve_whats_new_banner_path(version_tag: str, lang: str | None = None) -> Path | None:
-    """Locate bundled localized release banner image (skins/releases/whats_new_vX.Y.Z_<lang>.png)."""
+def _resolve_whats_new_banner_path(
+    version_tag: str, lang: str | None = None, prev_version: str = ""
+) -> Path | None:
+    """Locate bundled localized release banner in (prev_version, version_tag] (or exact version_tag)."""
+    from ui_common import _parse_semver
+
     raw = str(version_tag or "").strip()
     if not raw:
         return None
     tag = raw if raw.lower().startswith("v") else f"v{raw}"
+    tgt_sv = _parse_semver(tag)
+    prev_raw = str(prev_version or "").strip()
+    prev_sv = _parse_semver(prev_raw) if prev_raw else None
     lc = str(lang or get_language() or "es").strip().lower()[:2]
     lang_order: list[str] = []
     for code in (lc, "es", "en"):
@@ -1151,6 +1158,30 @@ def _resolve_whats_new_banner_path(version_tag: str, lang: str | None = None) ->
     if meipass:
         roots.append(Path(meipass))
     roots.append(Path(__file__).resolve().parent)
+
+    if prev_sv is not None and tgt_sv > prev_sv:
+        # Pick the newest bundled banner whose version falls inside (prev_version, version_tag].
+        by_ver: dict[tuple[int, ...], dict[str, Path]] = {}
+        pat = re.compile(r"^whats_new_(v\d+(?:\.\d+)*)_([a-z]{2})\.png$", re.I)
+        for root in roots:
+            rel_dir = root / "skins" / "releases"
+            if not rel_dir.is_dir():
+                continue
+            for fp in rel_dir.glob("whats_new_v*_*.png"):
+                m = pat.match(fp.name)
+                if not m:
+                    continue
+                f_sv = _parse_semver(m.group(1))
+                f_lc = m.group(2).lower()
+                if prev_sv < f_sv <= tgt_sv:
+                    by_ver.setdefault(f_sv, {}).setdefault(f_lc, fp)
+        for ver_sv in sorted(by_ver.keys(), reverse=True):
+            lang_map = by_ver[ver_sv]
+            for code in lang_order:
+                if code in lang_map:
+                    return lang_map[code]
+        return None
+
     for root in roots:
         rel_dir = root / "skins" / "releases"
         if not rel_dir.is_dir():
@@ -1171,6 +1202,8 @@ class WhatsNewDialog(WakfuDialog):
         release_notes: str = "",
         html_url: str = "",
         parent: QWidget | None = None,
+        *,
+        prev_version: str = "",
     ) -> None:
         super().__init__(
             parent,
@@ -1184,7 +1217,7 @@ class WhatsNewDialog(WakfuDialog):
         if tag and not tag.lower().startswith("v"):
             tag = f"v{tag}"
 
-        banner_path = _resolve_whats_new_banner_path(tag)
+        banner_path = _resolve_whats_new_banner_path(tag, prev_version=prev_version)
         banner_pm = QPixmap(str(banner_path)) if banner_path is not None else QPixmap()
         has_banner = not banner_pm.isNull()
         self.banner_path: Path | None = banner_path if has_banner else None
@@ -1249,7 +1282,8 @@ class WhatsNewDialog(WakfuDialog):
             self.banner_label = banner_lbl
             self.body_layout.addWidget(banner_lbl, 0, Qt.AlignHCenter)
             if str(release_notes or "").strip():
-                self.body_layout.addWidget(_make_changelog_view(release_notes, max_height=135))
+                notes_h = 185 if ("\n---\n" in str(release_notes) or bool(prev_version)) else 135
+                self.body_layout.addWidget(_make_changelog_view(release_notes, max_height=notes_h))
         else:
             self.body_layout.addWidget(_make_changelog_view(release_notes, max_height=270))
 

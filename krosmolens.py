@@ -11752,6 +11752,9 @@ class OverlayWindow(WakfuWindow):
         self._active_beliade_dragon: str = ""
         self._beliade_belaura_pending: bool = False
         self._anutrof_drhell_cycle: int = 0
+        self._active_beliade_dragon_by_actor: dict[str, str] = {}
+        self._beliade_belaura_pending_by_actor: dict[str, bool] = {}
+        self._anutrof_drhell_cycle_by_actor: dict[str, int] = {}
         self._vfx_preview_token: int = 0
         self._last_unread_alerts_rendered: int = -1
         self.delta_overlay = FloatingDeltaOverlayWindow(
@@ -13945,6 +13948,8 @@ class OverlayWindow(WakfuWindow):
             self._last_class_vfx_seq = self.state.combat_event_seq
             self._active_beliade_dragon = ""
             self._beliade_belaura_pending = False
+            self._active_beliade_dragon_by_actor.clear()
+            self._beliade_belaura_pending_by_actor.clear()
             self.pill_hud.reset_tracking()
             self.history_view.close_detail()
             self._rendered_version = -1
@@ -13954,6 +13959,8 @@ class OverlayWindow(WakfuWindow):
                 self.stopwatch.on_combat_started()
             if self.state.current_fight is not self._last_active_fight_obj:
                 self._last_active_fight_obj = self.state.current_fight
+                self._beliade_belaura_pending = False
+                self._beliade_belaura_pending_by_actor.clear()
                 self.focus_module("combat")
         else:
             self._last_active_fight_obj = None
@@ -14240,41 +14247,82 @@ class OverlayWindow(WakfuWindow):
             self._last_class_vfx_seq = self.state.combat_event_seq
             cls_vfx_on = bool(self.cfg.get("class_vfx_enabled", True)) and hud_allowed
             scr_idx = int(self.cfg.get("pills_screen_index", 0))
-            p_breed = self.state.player_breed
+            cur_fight_vfx = self.state.current_fight or self.state.last_fight
             _pk_vfx, eff_sex_vfx, _ci_vfx = _get_player_art_prefs(
                 self.cfg, self.state.player_name, self.state.player_sex
             )
             chosen_key: str | None = None
             chosen_cd = 2.4
             chosen_prio = 0
+            chosen_actor_key = "__primary__"
+            chosen_is_hero = False
             for cev in self.state.combat_events:
                 if int(cev.get("seq", 0)) <= prev_cv_seq:
                     continue
                 ckind = cev.get("kind")
+                is_hero_ev = bool(cev.get("is_hero", False))
+                ev_actor = str(
+                    cev.get("actor") or ("" if is_hero_ev else (self.state.player_name or ""))
+                ).strip()
+                actor_key = ev_actor.lower() or "__primary__"
+                raw_ev_breed = cev.get("breed_id")
+                ev_breed: int | None = int(raw_ev_breed) if isinstance(raw_ev_breed, int) else None
+                if ev_breed is None and ev_actor:
+                    if cur_fight_vfx is not None and ev_actor in cur_fight_vfx.ally_breeds:
+                        ev_breed = int(cur_fight_vfx.ally_breeds[ev_actor])
+                    elif ev_actor in self.state.session.party_breeds:
+                        ev_breed = int(self.state.session.party_breeds[ev_actor])
+                    elif ev_actor in self.state.characters and self.state.characters[ev_actor].breed_id is not None:
+                        ev_breed = int(self.state.characters[ev_actor].breed_id)
+                if ev_breed is None and not is_hero_ev:
+                    ev_breed = self.state.player_breed
+                if is_hero_ev:
+                    h_prof = self.state.characters.get(ev_actor)
+                    _, ev_sex, _ = _get_player_art_prefs(
+                        self.cfg, ev_actor, h_prof.sex if h_prof is not None else 0
+                    )
+                else:
+                    ev_sex = eff_sex_vfx
+                act_dragon = self._active_beliade_dragon_by_actor.get(
+                    actor_key, "" if is_hero_ev else self._active_beliade_dragon
+                )
+                act_pending = self._beliade_belaura_pending_by_actor.get(
+                    actor_key, False if is_hero_ev else self._beliade_belaura_pending
+                )
+                act_cycle = self._anutrof_drhell_cycle_by_actor.get(
+                    actor_key, 0 if is_hero_ev else self._anutrof_drhell_cycle
+                )
                 if ckind == "player_state":
                     s_name = str(cev.get("name", ""))
-                    if p_breed is None:
+                    if ev_breed is None:
                         inferred = infer_breed_from_state_text(s_name)
                         if inferred is not None:
-                            p_breed = inferred
-                            self.state.player_breed = inferred
-                            self.state._active_profile.breed_id = inferred
+                            ev_breed = inferred
+                            if not is_hero_ev:
+                                self.state.player_breed = inferred
+                                self.state._active_profile.breed_id = inferred
                     vk, upd_dr = resolve_class_state_vfx(
-                        p_breed,
+                        ev_breed,
                         s_name,
                         is_aura=bool(cev.get("is_aura", False)),
                         delta=int(cev.get("delta", 0)),
-                        active_dragon=self._active_beliade_dragon,
-                        player_sex=eff_sex_vfx,
+                        active_dragon=act_dragon,
+                        player_sex=ev_sex,
                         state_level=int(cev.get("level", 0)),
-                        variant_cycle=self._anutrof_drhell_cycle,
+                        variant_cycle=act_cycle,
                     )
                     if upd_dr:
-                        self._active_beliade_dragon = upd_dr
+                        self._active_beliade_dragon_by_actor[actor_key] = upd_dr
+                        if not is_hero_ev:
+                            self._active_beliade_dragon = upd_dr
                         if bool(cev.get("is_aura", False)) and resolve_beliade_dragon_from_text(s_name):
-                            self._beliade_belaura_pending = True
+                            self._beliade_belaura_pending_by_actor[actor_key] = True
+                            if not is_hero_ev:
+                                self._beliade_belaura_pending = True
                     elif vk and chosen_prio < 3:
                         chosen_key = vk
+                        chosen_actor_key = actor_key
+                        chosen_is_hero = is_hero_ev
                         chosen_cd = (
                             1.6
                             if vk.startswith(("zobal_", "sacro_"))
@@ -14283,26 +14331,31 @@ class OverlayWindow(WakfuWindow):
                         chosen_prio = 3 if vk.startswith(("osamodas_dragon_", "zobal_", "sacro_", "uginak_", "anutrof_", "steamer_")) else 2
                 elif ckind == "player_spell":
                     sp_name = str(cev.get("name", ""))
-                    if p_breed is None:
+                    if ev_breed is None:
                         inferred = infer_breed_from_state_text(sp_name)
                         if inferred is not None:
-                            p_breed = inferred
-                            self.state.player_breed = inferred
-                            self.state._active_profile.breed_id = inferred
+                            ev_breed = inferred
+                            if not is_hero_ev:
+                                self.state.player_breed = inferred
+                                self.state._active_profile.breed_id = inferred
                     vk = resolve_class_action_vfx(
-                        p_breed,
+                        ev_breed,
                         "player_spell",
-                        active_dragon=self._active_beliade_dragon,
+                        active_dragon=act_dragon,
                         spell_name=sp_name,
-                        player_sex=eff_sex_vfx,
-                        variant_cycle=self._anutrof_drhell_cycle,
+                        player_sex=ev_sex,
+                        variant_cycle=act_cycle,
                     )
                     if vk:
                         if vk.startswith("beliade_"):
-                            self._beliade_belaura_pending = False
+                            self._beliade_belaura_pending_by_actor[actor_key] = False
+                            if not is_hero_ev:
+                                self._beliade_belaura_pending = False
                         sp_prio = 3 if vk.startswith(("beliade_", "osamodas_dragon_", "zobal_", "sacro_", "uginak_", "anutrof_", "steamer_")) else 2
                         if sp_prio >= chosen_prio:
                             chosen_key = vk
+                            chosen_actor_key = actor_key
+                            chosen_is_hero = is_hero_ev
                             chosen_cd = (
                                 0.0
                                 if vk.startswith("beliade_")
@@ -14313,52 +14366,62 @@ class OverlayWindow(WakfuWindow):
                                 )
                             )
                             chosen_prio = sp_prio
-                elif ckind == "turn_end" and bool(cev.get("is_local", True)):
-                    if p_breed == 20 and self._beliade_belaura_pending:
+                elif ckind == "turn_end" and bool(cev.get("is_owned", cev.get("is_local", True))):
+                    if ev_breed == 20 and act_pending:
                         vk = resolve_class_action_vfx(
-                            p_breed,
+                            ev_breed,
                             "turn_end",
-                            active_dragon=self._active_beliade_dragon,
-                            player_sex=eff_sex_vfx,
+                            active_dragon=act_dragon,
+                            player_sex=ev_sex,
                         )
-                        self._beliade_belaura_pending = False
+                        self._beliade_belaura_pending_by_actor[actor_key] = False
+                        if not is_hero_ev:
+                            self._beliade_belaura_pending = False
                         if vk and chosen_prio < 3:
                             chosen_key = vk
+                            chosen_actor_key = actor_key
+                            chosen_is_hero = is_hero_ev
                             chosen_cd = 0.0
                             chosen_prio = 3
                 elif ckind == "player_summon" and chosen_prio < 3:
                     vk = resolve_class_action_vfx(
-                        p_breed,
+                        ev_breed,
                         "player_summon",
-                        active_dragon=self._active_beliade_dragon,
+                        active_dragon=act_dragon,
                         spell_name=str(cev.get("name", "")),
-                        player_sex=eff_sex_vfx,
+                        player_sex=ev_sex,
                     )
                     if vk:
                         chosen_key = vk
+                        chosen_actor_key = actor_key
+                        chosen_is_hero = is_hero_ev
                         chosen_cd = 1.8
                         chosen_prio = 2
                 elif ckind == "enemy_ko" and chosen_prio < 2:
                     vk = resolve_class_action_vfx(
-                        p_breed,
+                        ev_breed,
                         "enemy_ko",
-                        active_dragon=self._active_beliade_dragon,
-                        player_sex=eff_sex_vfx,
+                        active_dragon=act_dragon,
+                        player_sex=ev_sex,
                     )
                     if vk:
                         chosen_key = vk
+                        chosen_actor_key = actor_key
+                        chosen_is_hero = is_hero_ev
                         chosen_cd = 2.4
                         chosen_prio = 1
                 elif ckind == "player_hit" and bool(cev.get("is_crit")) and chosen_prio == 0:
                     vk = resolve_class_action_vfx(
-                        p_breed,
+                        ev_breed,
                         "big_crit",
-                        active_dragon=self._active_beliade_dragon,
+                        active_dragon=act_dragon,
                         element=str(cev.get("element", "")),
-                        player_sex=eff_sex_vfx,
+                        player_sex=ev_sex,
                     )
                     if vk:
                         chosen_key = vk
+                        chosen_actor_key = actor_key
+                        chosen_is_hero = is_hero_ev
                         chosen_cd = 3.0
                         chosen_prio = 1
             if cls_vfx_on and chosen_key:
@@ -14369,7 +14432,15 @@ class OverlayWindow(WakfuWindow):
                     now_wall=now_m,
                 )
                 if fired and chosen_key.startswith("anutrof_"):
-                    self._anutrof_drhell_cycle = (self._anutrof_drhell_cycle + 1) % 5
+                    nxt_c = (
+                        self._anutrof_drhell_cycle_by_actor.get(
+                            chosen_actor_key, 0 if chosen_is_hero else self._anutrof_drhell_cycle
+                        )
+                        + 1
+                    ) % 5
+                    self._anutrof_drhell_cycle_by_actor[chosen_actor_key] = nxt_c
+                    if not chosen_is_hero:
+                        self._anutrof_drhell_cycle = nxt_c
 
         if self.state.xp_gain_seq > self._last_xp_gain_seq:
             self._last_xp_gain_seq = self.state.xp_gain_seq
@@ -14866,10 +14937,43 @@ class OverlayWindow(WakfuWindow):
                 tag = str(pending.get("tag") or f"v{APP_VERSION}").strip()
                 notes = str(pending.get("notes") or "").strip()
                 url = str(pending.get("url") or "").strip()
+                prev_v = str(pending.get("prev_version") or last_seen or "").strip()
+                already_acc = bool(pending.get("accumulated", False))
                 self.cfg.pop("pending_changelog", None)
                 self.cfg["last_seen_version"] = APP_VERSION
                 save_config(self.cfg_path, self.cfg)
-                WhatsNewDialog(tag, notes, html_url=url, parent=host).exec_()
+                if (not already_acc) and prev_v and _parse_semver(APP_VERSION) > _parse_semver(prev_v):
+                    worker = _ReleaseNotesWorker(
+                        APP_VERSION,
+                        self,
+                        prev_version=prev_v,
+                        fallback_notes=notes,
+                        fallback_url=url,
+                    )
+
+                    def _on_pending_notes(r_tag: str, r_body: str, r_url: str) -> None:
+                        if self._quitting_app:
+                            return
+                        cur_host = (
+                            self.dashboard_window
+                            if (self.dashboard_window is not None and self.dashboard_window.isVisible())
+                            else (self if self.isVisible() else None)
+                        )
+                        WhatsNewDialog(
+                            r_tag or tag,
+                            r_body or notes,
+                            html_url=r_url or url,
+                            parent=cur_host,
+                            prev_version=prev_v,
+                        ).exec_()
+
+                    worker.finished_notes.connect(_on_pending_notes)
+                    self._notes_worker = worker
+                    worker.start()
+                    return
+                WhatsNewDialog(
+                    tag, notes, html_url=url, parent=host, prev_version=prev_v
+                ).exec_()
                 return
             self.cfg.pop("pending_changelog", None)
             save_config(self.cfg_path, self.cfg)
@@ -14877,7 +14981,7 @@ class OverlayWindow(WakfuWindow):
         if last_seen and _parse_semver(APP_VERSION) > _parse_semver(last_seen):
             self.cfg["last_seen_version"] = APP_VERSION
             save_config(self.cfg_path, self.cfg)
-            worker = _ReleaseNotesWorker(APP_VERSION, self)
+            worker = _ReleaseNotesWorker(APP_VERSION, self, prev_version=last_seen)
 
             def _on_notes(tag: str, body: str, url: str) -> None:
                 if self._quitting_app:
@@ -14887,7 +14991,9 @@ class OverlayWindow(WakfuWindow):
                     if (self.dashboard_window is not None and self.dashboard_window.isVisible())
                     else (self if self.isVisible() else None)
                 )
-                WhatsNewDialog(tag, body, html_url=url, parent=cur_host).exec_()
+                WhatsNewDialog(
+                    tag, body, html_url=url, parent=cur_host, prev_version=last_seen
+                ).exec_()
 
             worker.finished_notes.connect(_on_notes)
             self._notes_worker = worker
@@ -14916,6 +15022,8 @@ class OverlayWindow(WakfuWindow):
                 def _apply_and_restart(new_exe: Path) -> None:
                     self.cfg["pending_changelog"] = {
                         "version": str(info).lstrip("vV").strip(),
+                        "prev_version": APP_VERSION,
+                        "accumulated": True,
                         "tag": info,
                         "notes": notes,
                         "url": url,

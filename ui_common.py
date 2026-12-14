@@ -178,8 +178,9 @@ from parser import (
 )
 
 
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 GITHUB_RELEASES_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases/latest"
+GITHUB_RELEASES_LIST_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases?per_page=20"
 GITHUB_RELEASE_TAG_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases/tags/v{version}"
 GITHUB_RELEASES_PAGE_URL = "https://github.com/Vlakolven/KrosmoLens/releases/latest"
 
@@ -187,6 +188,54 @@ GITHUB_RELEASES_PAGE_URL = "https://github.com/Vlakolven/KrosmoLens/releases/lat
 def _parse_semver(tag: str) -> tuple[int, ...]:
     nums = [int(m) for m in re.findall(r"\d+", str(tag or ""))]
     return tuple(nums[:3]) if nums else (0,)
+
+
+def collect_accumulated_release_notes(
+    releases: list[dict[str, Any]],
+    prev_version: str = "",
+    target_version: str = "",
+) -> tuple[str, str, str]:
+    """Combine release notes for all non-draft releases in (prev_version, target_version], newest first."""
+    clean_rels: list[tuple[tuple[int, ...], dict[str, Any]]] = []
+    for rel in releases or []:
+        if not isinstance(rel, dict):
+            continue
+        if rel.get("draft") or rel.get("prerelease"):
+            continue
+        tag = str(rel.get("tag_name") or "").strip()
+        if not tag:
+            continue
+        clean_rels.append((_parse_semver(tag), rel))
+    if not clean_rels:
+        return ("", "", "")
+    clean_rels.sort(key=lambda pair: pair[0], reverse=True)
+
+    tgt_raw = str(target_version or "").strip()
+    tgt_sv = _parse_semver(tgt_raw) if tgt_raw else clean_rels[0][0]
+    prev_raw = str(prev_version or "").strip()
+    prev_sv = _parse_semver(prev_raw) if prev_raw else None
+
+    if prev_sv is not None and tgt_sv > prev_sv:
+        matched = [rel for sv, rel in clean_rels if prev_sv < sv <= tgt_sv]
+    else:
+        matched = [rel for sv, rel in clean_rels if sv == tgt_sv]
+    if not matched:
+        return ("", "", "")
+
+    newest = matched[0]
+    newest_tag = str(newest.get("tag_name") or "").strip()
+    newest_url = str(newest.get("html_url") or GITHUB_RELEASES_PAGE_URL).strip()
+    if len(matched) == 1:
+        return (newest_tag, str(newest.get("body") or "").strip(), newest_url)
+
+    sections: list[str] = []
+    for rel in matched:
+        r_tag = str(rel.get("tag_name") or "").strip()
+        r_name = str(rel.get("name") or "").strip()
+        heading = r_name if (r_name and r_tag.lower() in r_name.lower()) else (f"{r_name} ({r_tag})" if r_name else r_tag)
+        r_body = str(rel.get("body") or "").strip()
+        sections.append(f"## {heading}\n{r_body}" if r_body else f"## {heading}")
+    return (newest_tag, "\n\n---\n\n".join(sections), newest_url)
 
 
 def _https_ssl_context() -> ssl.SSLContext:
@@ -214,15 +263,42 @@ class _UpdateCheckWorker(QThread):
 
     def run(self) -> None:
         try:
-            req = urllib.request.Request(
-                GITHUB_RELEASES_API_URL,
-                headers={"User-Agent": f"KrosmoLens/{APP_VERSION}", "Accept": "application/vnd.github+json"},
-            )
-            with urllib.request.urlopen(req, timeout=8, context=_https_ssl_context()) as resp:
-                data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            headers = {
+                "User-Agent": f"KrosmoLens/{APP_VERSION}",
+                "Accept": "application/vnd.github+json",
+            }
+            ctx = _https_ssl_context()
+            releases_list: list[dict[str, Any]] = []
+            data: dict[str, Any] = {}
+            try:
+                req_list = urllib.request.Request(GITHUB_RELEASES_LIST_API_URL, headers=headers)
+                with urllib.request.urlopen(req_list, timeout=8, context=ctx) as resp:
+                    raw_list = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                if isinstance(raw_list, list):
+                    releases_list = [
+                        r for r in raw_list
+                        if isinstance(r, dict) and not r.get("draft") and not r.get("prerelease")
+                    ]
+                    if releases_list:
+                        releases_list.sort(
+                            key=lambda r: _parse_semver(str(r.get("tag_name") or "")),
+                            reverse=True,
+                        )
+                        data = releases_list[0]
+            except Exception:
+                data = {}
+            if not data:
+                req = urllib.request.Request(GITHUB_RELEASES_API_URL, headers=headers)
+                with urllib.request.urlopen(req, timeout=8, context=ctx) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="ignore"))
             tag = str(data.get("tag_name") or "").strip()
             html_url = str(data.get("html_url") or GITHUB_RELEASES_PAGE_URL).strip()
-            self.release_notes = str(data.get("body") or "").strip()
+            acc_notes = ""
+            if releases_list and tag and _parse_semver(tag) > _parse_semver(APP_VERSION):
+                _, acc_notes, _ = collect_accumulated_release_notes(
+                    releases_list, prev_version=APP_VERSION, target_version=tag
+                )
+            self.release_notes = acc_notes or str(data.get("body") or "").strip()
             asset_url = ""
             for asset in data.get("assets") or []:
                 nm = str(asset.get("name") or "").lower()
@@ -240,30 +316,57 @@ class _UpdateCheckWorker(QThread):
 
 
 class _ReleaseNotesWorker(QThread):
-    """Background worker that fetches release notes for a specific version tag after an update."""
+    """Background worker that fetches accumulated release notes for (prev_version, version]."""
 
     finished_notes = pyqtSignal(str, str, str)  # tag, body, html_url
 
-    def __init__(self, version: str, parent: QObject | None = None) -> None:
+    def __init__(
+        self,
+        version: str,
+        parent: QObject | None = None,
+        *,
+        prev_version: str = "",
+        fallback_notes: str = "",
+        fallback_url: str = "",
+    ) -> None:
         super().__init__(parent)
         self._version = str(version or APP_VERSION).lstrip("vV").strip()
+        self._prev_version = str(prev_version or "").lstrip("vV").strip()
+        self._fallback_notes = str(fallback_notes or "").strip()
+        self._fallback_url = str(fallback_url or "").strip()
 
     def run(self) -> None:
         tag_fallback = f"v{self._version}"
+        url_fallback = self._fallback_url or GITHUB_RELEASES_PAGE_URL
+        headers = {
+            "User-Agent": f"KrosmoLens/{APP_VERSION}",
+            "Accept": "application/vnd.github+json",
+        }
+        ctx = _https_ssl_context()
         try:
+            if self._prev_version and _parse_semver(self._version) > _parse_semver(self._prev_version):
+                req_list = urllib.request.Request(GITHUB_RELEASES_LIST_API_URL, headers=headers)
+                with urllib.request.urlopen(req_list, timeout=8, context=ctx) as resp:
+                    raw_list = json.loads(resp.read().decode("utf-8", errors="ignore"))
+                if isinstance(raw_list, list):
+                    tag, body, html_url = collect_accumulated_release_notes(
+                        raw_list,
+                        prev_version=self._prev_version,
+                        target_version=self._version,
+                    )
+                    if tag:
+                        self.finished_notes.emit(tag, body or self._fallback_notes, html_url or url_fallback)
+                        return
             url = GITHUB_RELEASE_TAG_API_URL.format(version=self._version)
-            req = urllib.request.Request(
-                url,
-                headers={"User-Agent": f"KrosmoLens/{APP_VERSION}", "Accept": "application/vnd.github+json"},
-            )
-            with urllib.request.urlopen(req, timeout=8, context=_https_ssl_context()) as resp:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=8, context=ctx) as resp:
                 data = json.loads(resp.read().decode("utf-8", errors="ignore"))
             tag = str(data.get("tag_name") or tag_fallback).strip()
             body = str(data.get("body") or "").strip()
-            html_url = str(data.get("html_url") or GITHUB_RELEASES_PAGE_URL).strip()
-            self.finished_notes.emit(tag, body, html_url)
+            html_url = str(data.get("html_url") or url_fallback).strip()
+            self.finished_notes.emit(tag, body or self._fallback_notes, html_url)
         except Exception:
-            self.finished_notes.emit(tag_fallback, "", GITHUB_RELEASES_PAGE_URL)
+            self.finished_notes.emit(tag_fallback, self._fallback_notes, url_fallback)
 
 
 class _UpdateDownloadWorker(QThread):

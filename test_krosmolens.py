@@ -3714,9 +3714,9 @@ class TestWakfuParser(unittest.TestCase):
         try:
             for lc in ("es", "en", "fr", "pt"):
                 i18n.set_language(lc)
-                wn = dialogs.WhatsNewDialog(f"v{kl.APP_VERSION}", release_notes="Test notes")
+                wn = dialogs.WhatsNewDialog("v1.1.0", release_notes="Test notes")
                 self.assertIsNotNone(wn.banner_path)
-                self.assertEqual(wn.banner_path.name, f"whats_new_v{kl.APP_VERSION}_{lc}.png")
+                self.assertEqual(wn.banner_path.name, f"whats_new_v1.1.0_{lc}.png")
                 self.assertIsNotNone(wn.banner_label)
                 self.assertFalse(wn.grab().isNull())
                 wn.close()
@@ -5547,6 +5547,197 @@ class TestWakfuParser(unittest.TestCase):
             finally:
                 app.processEvents()
                 win.close()
+
+    def test_multi_hero_automatic_detection_and_class_vfx(self) -> None:
+        """Heroes owned by the local account fire their own Class VFX; external allies do not."""
+        from PyQt5.QtWidgets import QApplication
+        from krosmolens import OverlayWindow
+
+        app = QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            logs_dir = root / "logs"
+            pref_dir = root / "preferences"
+            logs_dir.mkdir()
+            pref_dir.mkdir()
+            # Disk preferences seed local-account Heroes automatically
+            (pref_dir / "characterPreferences-Raikamas.properties").write_text("", encoding="utf-8")
+            (pref_dir / "characterPreferences-Manukex.properties").write_text("", encoding="utf-8")
+            log_path = logs_dir / "wakfu.log"
+            log_path.write_text("", encoding="utf-8")
+
+            win = OverlayWindow(root / "app", log_path=log_path, enable_audio=False)
+            try:
+                # Seeded from preferences dir
+                self.assertTrue(win.state.is_owned_hero("Raikamas"))
+                self.assertTrue(win.state.is_owned_hero("Manukex"))
+                self.assertFalse(win.state.is_owned_hero("AmigoOnline"))
+
+                # Live Hero added via characterPreferences creation + party join + achievements deserialization
+                win.state.feed_line(
+                    " INFO 19:00:01,000 [AWT-EventQueue-0] - Fichier de préférences "
+                    "C:\\wakfu\\preferences\\characterPreferences-BelHero.properties inexistant, on le crée"
+                )
+                win.state.feed_line(
+                    " INFO 19:00:02,000 [AWT-EventQueue-0] - [Información (juego)] Raigy se ha unido al grupo."
+                )
+                win.state.feed_line(
+                    " INFO 19:00:02,200 [AWT-EventQueue-0] - Déserialisation des achievements : size=18142"
+                )
+                # External player joins WITHOUT achievements deserialization -> NOT owned
+                win.state.feed_line(
+                    " INFO 19:00:10,000 [AWT-EventQueue-0] - [Información (juego)] AmigoOnline se ha unido al grupo."
+                )
+                self.assertTrue(win.state.is_owned_hero("BelHero"))
+                self.assertTrue(win.state.is_owned_hero("Raigy"))
+                self.assertFalse(win.state.is_owned_hero("AmigoOnline"))
+
+                # Multi-Hero combat: Raikamas (Anutrof 3) + Manukex (Zobal 14) + BelHero (Beliade 20) + AmigoOnline (Zobal 14)
+                win.cfg["pills_only_when_wakfu_focused"] = False
+                win.class_vfx_overlay._last_trigger_wall.clear()
+                for ln in (
+                    " INFO 19:01:00,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT",
+                    " INFO 19:01:00,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=950 Raikamas breed : 3 [1] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (1, 1, 0)}",
+                    " INFO 19:01:00,020 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=950 Manukex breed : 14 [2] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (1, 2, 0)}",
+                    " INFO 19:01:00,030 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=950 BelHero breed : 20 [3] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (1, 3, 0)}",
+                    " INFO 19:01:00,040 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=950 AmigoOnline breed : 14 [4] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (1, 4, 0)}",
+                ):
+                    win.state.feed_line(ln)
+                self.assertEqual(win.state.player_name, "Raikamas")
+                self.assertEqual(win.state.player_breed, 3)
+
+                # 1. External online ally Zobal casts Máscara del Saikopat -> MUST NOT fire VFX
+                win.state.feed_line(
+                    " INFO 19:01:02,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "AmigoOnline lanza el hechizo Máscara del Saikopat."
+                )
+                win.tick()
+                self.assertIsNone(win.class_vfx_overlay._active_spec)
+
+                # 2. Owned Hero Zobal (Manukex) casts Máscara del Saikopat -> FIRES zobal_saikopat!
+                win.state.feed_line(
+                    " INFO 19:01:04,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "Manukex lanza el hechizo Máscara del Saikopat."
+                )
+                win.tick()
+                self.assertIsNotNone(win.class_vfx_overlay._active_spec)
+                self.assertEqual(win.class_vfx_overlay._active_spec.key, "zobal_saikopat")
+                # Main player's stats & breed must remain untouched
+                self.assertEqual(win.state.player_breed, 3)
+                self.assertEqual(win.state.current_fight.casts, 0)
+                win.class_vfx_overlay.stop()
+
+                # 3. Main Anutrof (Raikamas) activates Perfórserker -> FIRES anutrof_drhell_5
+                win.state.feed_line(
+                    " INFO 19:01:06,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "Raikamas lanza el hechizo Perfórserker."
+                )
+                win.tick()
+                self.assertIsNotNone(win.class_vfx_overlay._active_spec)
+                self.assertEqual(win.class_vfx_overlay._active_spec.key, "anutrof_drhell_5")
+                win.class_vfx_overlay.stop()
+
+                # 4. Owned Hero Belíade (BelHero) gains Belaura ébano & casts Aurora -> FIRES beliade_grougalorasalar
+                win.state.feed_line(
+                    " INFO 19:01:08,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "BelHero: Aplica el aura Belaura ébano"
+                )
+                win.tick()
+                self.assertIsNone(win.class_vfx_overlay._active_spec)
+                win.state.feed_line(
+                    " INFO 19:01:09,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "BelHero lanza el hechizo Aurora."
+                )
+                win.tick()
+                self.assertIsNotNone(win.class_vfx_overlay._active_spec)
+                self.assertEqual(win.class_vfx_overlay._active_spec.key, "beliade_grougalorasalar")
+                win.class_vfx_overlay.stop()
+
+                # 5. Owned Hero Belíade gains Belaura turquesa & ends turn without Aurora -> FIRES beliade_aguabrial
+                win.state.feed_line(
+                    " INFO 19:01:12,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "BelHero: Aplica el aura Belaura turquesa"
+                )
+                win.state.feed_line(
+                    " INFO 19:01:13,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "12 segundos devueltos para el siguiente turno."
+                )
+                win.tick()
+                self.assertIsNotNone(win.class_vfx_overlay._active_spec)
+                self.assertEqual(win.class_vfx_overlay._active_spec.key, "beliade_aguabrial")
+                win.class_vfx_overlay.stop()
+
+                # 6. Post-fight multi-Hero XP lines must NOT switch away from main character or corrupt main XP bar
+                win.state.feed_line(" INFO 19:01:15,000 [AWT-EventQueue-0] - [FIGHT] End fight with id 950")
+                win.state.feed_line(
+                    " INFO 19:01:15,100 [AWT-EventQueue-0] - [Información (combate)] "
+                    "Manukex: +582.132 puntos de XP. Próximo nivel en: 3.151.151.363."
+                )
+                win.state.feed_line(
+                    " INFO 19:01:15,200 [AWT-EventQueue-0] - [Información (combate)] "
+                    "Raikamas: +2.914.078 puntos de XP. Próximo nivel en: 1.071.111.268."
+                )
+                self.assertEqual(win.state.player_name, "Raikamas")
+                self.assertEqual(win.state.session.xp, 2914078)
+                self.assertEqual(win.state.session.xp_to_next_level, 1071111268)
+            finally:
+                app.processEvents()
+                win.close()
+
+    def test_accumulated_whats_new_releases_and_banner(self) -> None:
+        """Users jumping across versions get all accumulated release notes plus the newest intermediate banner."""
+        from PyQt5.QtWidgets import QApplication
+        from dialogs import WhatsNewDialog
+        from i18n import get_language, set_language
+        from ui_common import collect_accumulated_release_notes
+
+        app = QApplication.instance() or QApplication([])
+        sample_releases = [
+            {"tag_name": "v1.1.2-rc1", "name": "Draft RC", "body": "rc", "prerelease": True, "html_url": "https://ex/rc"},
+            {"tag_name": "v1.1.1", "name": "KrosmoLens v1.1.1", "body": "- Multi-Hero VFX\n- Accumulated updates", "html_url": "https://ex/1.1.1"},
+            {"tag_name": "v1.1.0", "name": "KrosmoLens v1.1.0", "body": "- 7 classes VFX\n- kxm UI", "html_url": "https://ex/1.1.0"},
+            {"tag_name": "v1.0.13", "name": "KrosmoLens v1.0.13", "body": "- Old release", "html_url": "https://ex/1.0.13"},
+        ]
+
+        # Jump from v1.0.13 -> v1.1.1 combines BOTH v1.1.1 and v1.1.0 (excludes v1.0.13 & prerelease)
+        tag_j, body_j, url_j = collect_accumulated_release_notes(sample_releases, "1.0.13", "1.1.1")
+        self.assertEqual(tag_j, "v1.1.1")
+        self.assertEqual(url_j, "https://ex/1.1.1")
+        self.assertIn("KrosmoLens v1.1.1", body_j)
+        self.assertIn("KrosmoLens v1.1.0", body_j)
+        self.assertIn("---", body_j)
+        self.assertNotIn("Old release", body_j)
+        self.assertNotIn("Draft RC", body_j)
+
+        # Single-step update v1.1.0 -> v1.1.1 shows ONLY v1.1.1
+        tag_s, body_s, _ = collect_accumulated_release_notes(sample_releases, "1.1.0", "1.1.1")
+        self.assertEqual(tag_s, "v1.1.1")
+        self.assertIn("Multi-Hero VFX", body_s)
+        self.assertNotIn("7 classes VFX", body_s)
+
+        prev_lang = get_language()
+        try:
+            # Jumping v1.0.13 -> v1.1.1 MUST show the v1.1.0 localized 4-language banner
+            for lc in ("es", "en", "fr", "pt"):
+                set_language(lc)
+                dlg_jump = WhatsNewDialog("v1.1.1", body_j, html_url=url_j, prev_version="1.0.13")
+                try:
+                    self.assertIsNotNone(dlg_jump.banner_path, f"Missing accumulated v1.1.0 banner for {lc}")
+                    self.assertEqual(dlg_jump.banner_path.name, f"whats_new_v1.1.0_{lc}.png")
+                    self.assertIsNotNone(dlg_jump.banner_label)
+                finally:
+                    dlg_jump.close()
+
+            # Updating v1.1.0 -> v1.1.1 must NOT re-show the v1.1.0 banner
+            set_language("es")
+            dlg_step = WhatsNewDialog("v1.1.1", body_s, html_url=url_j, prev_version="1.1.0")
+            try:
+                self.assertIsNone(dlg_step.banner_path)
+            finally:
+                dlg_step.close()
+        finally:
+            set_language(prev_lang)
+            app.processEvents()
 
 
 if __name__ == "__main__":

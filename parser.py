@@ -207,6 +207,15 @@ _FRIEND_LEAVE_RE = re.compile(
     r"|vient de quitter notre monde|acabou de sair do nosso mundo)\.?$",
     re.I,
 )
+_CHAR_PREF_RE = re.compile(r"characterPreferences-([^\\/]+?)\.properties", re.I)
+_PARTY_JOIN_RE = re.compile(
+    r"^(.+?)\s+(?:se ha unido al grupo|has joined the group"
+    r"|a rejoint le groupe|entrou no grupo)\.?$",
+    re.I,
+)
+_ACHIEVEMENTS_DESER_RE = re.compile(
+    r"D[eé]serialisation des achievements\s*:\s*size=\d+", re.I
+)
 _AP_MP_WP_RE = re.compile(
     r"^(.+?):\s*([+-]?\d+)\s+(PA|PM|PW|AP|MP|WP)(?:\s+m[aá]x\.?)?(?:\s*\(.*\))?$"
 )
@@ -1022,6 +1031,9 @@ class WakfuState:
         self.player_sex: int = 0
         self.player_sex_detected: bool = False
         self._recent_gfx_by_breed: dict[int, int] = {}
+        self.owned_characters: set[str] = set()
+        self._owned_characters_lower: set[str] = set()
+        self._recent_party_joins: list[tuple[float, str]] = []
         self.in_fight: bool = False
         self.current_fight: FightStats | None = None
         self.last_fight: FightStats | None = None
@@ -1354,6 +1366,7 @@ class WakfuState:
         clean = (name or "").strip()
         if not clean:
             return False
+        self.register_owned_character(clean)
 
         if self.player_name is None and not self.characters:
             prof = self._active_profile
@@ -1791,6 +1804,8 @@ class WakfuState:
             ]
             if not name and not parsed_fights:
                 continue
+            if name:
+                self.register_owned_character(name)
 
             if not name:
                 prof = self._active_profile if not self._active_profile.name else None
@@ -2016,6 +2031,71 @@ class WakfuState:
             return (True, self.player_name)
         return (False, None)
 
+    def register_owned_character(self, name: str) -> bool:
+        """Record a character belonging to the local Wakfu account (main or Hero)."""
+        clean = (name or "").strip()
+        if not clean:
+            return False
+        low = clean.lower()
+        if low in self._owned_characters_lower:
+            return False
+        self._owned_characters_lower.add(low)
+        self.owned_characters.add(clean)
+        return True
+
+    def seed_owned_characters_from_log_path(self, log_path: Path | str | None) -> int:
+        """Scan sibling Wakfu preferences/characterPreferences-*.properties for account-owned Heroes."""
+        if not log_path:
+            return 0
+        try:
+            pref_dir = Path(log_path).resolve().parent.parent / "preferences"
+            if not pref_dir.is_dir():
+                return 0
+            added = 0
+            for fp in pref_dir.glob("characterPreferences-*.properties"):
+                m = _CHAR_PREF_RE.search(fp.name)
+                if m and self.register_owned_character(m.group(1)):
+                    added += 1
+            return added
+        except Exception:
+            return 0
+
+    def _note_party_join(self, name: str, ts: float | None = None) -> None:
+        clean = (name or "").strip()
+        if not clean:
+            return
+        stamp = float(ts) if ts is not None else time.monotonic()
+        self._recent_party_joins.append((stamp, clean))
+        if len(self._recent_party_joins) > 6:
+            del self._recent_party_joins[:-6]
+
+    def _confirm_recent_hero_joins(self, ts: float | None = None) -> int:
+        """Promote recent party joins followed immediately by achievement deserialization as owned Heroes."""
+        if not self._recent_party_joins:
+            return 0
+        now_t = float(ts) if ts is not None else time.monotonic()
+        added = 0
+        kept: list[tuple[float, str]] = []
+        for stamp, nm in self._recent_party_joins:
+            if abs(now_t - stamp) <= 3.0:
+                if self.register_owned_character(nm):
+                    added += 1
+            elif now_t - stamp < 15.0:
+                kept.append((stamp, nm))
+        self._recent_party_joins = kept
+        return added
+
+    def is_owned_hero(self, name: str, fight: FightStats | None = None) -> bool:
+        """Return True when `name` is the local player or one of the account's own Heroes."""
+        clean = (name or "").strip()
+        if not clean:
+            return False
+        if self._is_local_player(clean, fight):
+            return True
+        if clean.lower() in self._owned_characters_lower:
+            return True
+        return clean in self.characters
+
     def _is_local_player(self, name: str, fight: FightStats | None = None) -> bool:
         if self.player_name is not None:
             if fight is not None and fight.players and self.player_name in fight.players:
@@ -2035,7 +2115,7 @@ class WakfuState:
             return
         if authoritative:
             fight.turn_actor = clean
-        elif fight.turn_actor is None and self._is_local_player(clean, fight):
+        elif fight.turn_actor is None and self.is_owned_hero(clean, fight):
             # Resource aura ticks (e.g. Belaura marfil on summons/mobs) must never overwrite the turn owner.
             fight.turn_actor = clean
 
@@ -2388,6 +2468,16 @@ class WakfuState:
                 self._finalize_fight(ts, bootstrap)
                 return
 
+        if "characterPreferences-" in line:
+            m_pref = _CHAR_PREF_RE.search(line)
+            if m_pref:
+                self.register_owned_character(m_pref.group(1))
+            return
+
+        if "achievements" in line.lower() and _ACHIEVEMENTS_DESER_RE.search(line):
+            self._confirm_recent_hero_joins(ts)
+            return
+
         if "! Achievement unlocked !" in line:
             if not bootstrap:
                 m = _ACHIEVEMENT_RE.search(line)
@@ -2403,8 +2493,10 @@ class WakfuState:
                 return
             if bootstrap:
                 m_xp = _XP_RE.match(combat_msg)
-                if m_xp and self.player_name is None:
-                    self.switch_character(m_xp.group(1), keep_active_fight=True)
+                if m_xp:
+                    self.register_owned_character(m_xp.group(1))
+                    if self.player_name is None:
+                        self.switch_character(m_xp.group(1), keep_active_fight=True)
                 return
             if self._handle_combat_info(combat_msg, ts, line, bootstrap=bootstrap):
                 self.version += 1
@@ -2418,7 +2510,9 @@ class WakfuState:
 
         if not bootstrap:
             game_msg = _split_tagged_msg(line, _GAME_TAGS)
-            if game_msg is not None and self._handle_game_info(game_msg, clock=parse_clock(line)):
+            if game_msg is not None and self._handle_game_info(
+                game_msg, clock=parse_clock(line), ts=ts
+            ):
                 self.version += 1
 
     def _ensure_fight(self, ts: float | None, line: str = "") -> FightStats:
@@ -2549,12 +2643,27 @@ class WakfuState:
         m_xp = _XP_RE.match(msg)
         if m_xp:
             who, raw_xp, raw_lvl, raw_next = m_xp.groups()
+            xp_who = who.strip()
             xp_amt = _parse_int(raw_xp)
             lvls = int(raw_lvl) if raw_lvl else 0
-            if not bootstrap and who.strip() and who.strip() != self.player_name:
-                self.switch_character(who.strip(), keep_active_fight=True)
-            elif self.player_name is None:
-                self.switch_character(who.strip(), keep_active_fight=True)
+            if xp_who:
+                self.register_owned_character(xp_who)
+            ref_fight = self.current_fight or self.last_fight
+            is_co_hero = bool(
+                self.player_name
+                and xp_who
+                and xp_who != self.player_name
+                and ref_fight is not None
+                and self.player_name in ref_fight.players
+                and xp_who in ref_fight.players
+            )
+            if is_co_hero:
+                # Secondary Hero XP line in multi-Hero mode: record ownership without switching active profile/XP bar.
+                return True
+            if not bootstrap and xp_who and xp_who != self.player_name:
+                self.switch_character(xp_who, keep_active_fight=True)
+            elif self.player_name is None and xp_who:
+                self.switch_character(xp_who, keep_active_fight=True)
             prev_this_lvl = int(self.session.xp_this_level or 0)
             prev_rem = int(self.session.xp_to_next_level or 0)
             self.session.xp += xp_amt
@@ -2616,6 +2725,7 @@ class WakfuState:
                 )
                 fight.last_turn_actor = actor or None
                 is_local_turn = bool(actor and self._is_local_player(actor, fight))
+                is_owned_turn = bool(actor and (is_local_turn or self.is_owned_hero(actor, fight)))
                 if is_local_turn:
                     fight.local_turn_ends += 1
                 fight.turn_actor = None
@@ -2632,6 +2742,10 @@ class WakfuState:
                     bootstrap=bootstrap,
                     turn=closed_turn.number,
                     is_local=is_local_turn,
+                    is_owned=is_owned_turn,
+                    actor=actor,
+                    breed_id=fight.ally_breeds.get(actor) if actor else None,
+                    is_hero=bool(is_owned_turn and not is_local_turn),
                     damage=closed_turn.damage_dealt,
                     healing=closed_turn.healing,
                     armor=closed_turn.armor,
@@ -2666,8 +2780,16 @@ class WakfuState:
             if is_ally_summoner and low_sum in _ROGUE_BOMB_NAMES:
                 fight.ally_summons.add(low_sum)
                 fight.ally_summon_owners[low_sum] = summoner
-            if self._is_local_player(summoner, fight):
-                self._emit_combat_event("player_summon", bootstrap=bootstrap, name=summoned)
+            is_loc_sum = self._is_local_player(summoner, fight)
+            if is_loc_sum or self.is_owned_hero(summoner, fight):
+                self._emit_combat_event(
+                    "player_summon",
+                    bootstrap=bootstrap,
+                    name=summoned,
+                    actor=summoner,
+                    breed_id=fight.ally_breeds.get(summoner) or (self.player_breed if is_loc_sum else None),
+                    is_hero=not is_loc_sum,
+                )
             return False
 
         m_cast = _SPELL_CAST_RE.match(msg)
@@ -2694,7 +2816,8 @@ class WakfuState:
                 pm.casts += 1
                 if is_crit:
                     pm.crits += 1
-                if self._is_local_player(caster, fight):
+                is_loc_cast = self._is_local_player(caster, fight)
+                if is_loc_cast:
                     turn = fight.current_turn
                     fight.casts += 1
                     turn.casts += 1
@@ -2706,9 +2829,6 @@ class WakfuState:
                     t_sp.uses += 1
                     s_sp.uses += 1
                     turn.cast_list.append(TurnCast(spell=spell, is_crit=is_crit))
-                    self._emit_combat_event(
-                        "player_spell", bootstrap=bootstrap, name=spell, is_crit=is_crit
-                    )
                     if is_crit:
                         fight.crits += 1
                         turn.crits += 1
@@ -2716,6 +2836,16 @@ class WakfuState:
                         f_sp.crits += 1
                         t_sp.crits += 1
                         s_sp.crits += 1
+                if is_loc_cast or self.is_owned_hero(caster, fight):
+                    self._emit_combat_event(
+                        "player_spell",
+                        bootstrap=bootstrap,
+                        name=spell,
+                        is_crit=is_crit,
+                        actor=caster,
+                        breed_id=fight.ally_breeds.get(caster) or (self.player_breed if is_loc_cast else None),
+                        is_hero=not is_loc_cast,
+                    )
             return True
 
         m_pdv = _PDV_RE.match(msg)
@@ -3200,7 +3330,8 @@ class WakfuState:
                 st.last_clock = parse_clock(line)
             self._apply_rule_to_state(st, reset_remaining=True)
             self._check_state_alert(fight, st, bootstrap=bootstrap)
-            if self._is_local_player(target, fight):
+            is_loc_st = self._is_local_player(target, fight)
+            if is_loc_st or self.is_owned_hero(target, fight):
                 self._emit_combat_event(
                     "player_state",
                     bootstrap=bootstrap,
@@ -3208,6 +3339,9 @@ class WakfuState:
                     level=lvl,
                     delta=0,
                     is_aura=False,
+                    actor=target,
+                    breed_id=fight.ally_breeds.get(target) or (self.player_breed if is_loc_st else None),
+                    is_hero=not is_loc_st,
                 )
             return True
 
@@ -3237,7 +3371,8 @@ class WakfuState:
                 fight.active_states[key] = st
                 self._apply_rule_to_state(st, reset_remaining=True)
                 self._check_state_alert(fight, st, bootstrap=bootstrap)
-                if self._is_local_player(target, fight) and delta > 0:
+                is_loc_d1 = self._is_local_player(target, fight)
+                if (is_loc_d1 or self.is_owned_hero(target, fight)) and delta > 0:
                     self._emit_combat_event(
                         "player_state",
                         bootstrap=bootstrap,
@@ -3245,6 +3380,9 @@ class WakfuState:
                         level=st.level,
                         delta=delta,
                         is_aura=False,
+                        actor=target,
+                        breed_id=fight.ally_breeds.get(target) or (self.player_breed if is_loc_d1 else None),
+                        is_hero=not is_loc_d1,
                     )
             else:
                 new_lvl = st.level + delta
@@ -3259,7 +3397,8 @@ class WakfuState:
                     st.last_clock = parse_clock(line)
                     self._apply_rule_to_state(st, reset_remaining=True)
                     self._check_state_alert(fight, st, bootstrap=bootstrap)
-                    if self._is_local_player(target, fight) and delta > 0:
+                    is_loc_d2 = self._is_local_player(target, fight)
+                    if (is_loc_d2 or self.is_owned_hero(target, fight)) and delta > 0:
                         self._emit_combat_event(
                             "player_state",
                             bootstrap=bootstrap,
@@ -3267,6 +3406,9 @@ class WakfuState:
                             level=st.level,
                             delta=delta,
                             is_aura=False,
+                            actor=target,
+                            breed_id=fight.ally_breeds.get(target) or (self.player_breed if is_loc_d2 else None),
+                            is_hero=not is_loc_d2,
                         )
             return True
 
@@ -3299,7 +3441,8 @@ class WakfuState:
                 st.applied_turn = fight.turns
                 st.last_clock = parse_clock(line)
             self._apply_rule_to_state(st, reset_remaining=True)
-            if self._is_local_player(target, fight):
+            is_loc_au = self._is_local_player(target, fight)
+            if is_loc_au or self.is_owned_hero(target, fight):
                 if "belaura" in sname.lower() or "bellaura" in sname.lower():
                     self._note_turn_actor(fight, target, authoritative=True)
                 self._emit_combat_event(
@@ -3309,6 +3452,9 @@ class WakfuState:
                     level=st.level,
                     delta=0,
                     is_aura=True,
+                    actor=target,
+                    breed_id=fight.ally_breeds.get(target) or (self.player_breed if is_loc_au else None),
+                    is_hero=not is_loc_au,
                 )
             return True
 
@@ -3325,7 +3471,24 @@ class WakfuState:
             if val == 0:
                 return False
             res_k = {"AP": "PA", "MP": "PM", "WP": "PW"}.get(kind.upper(), kind.upper())
-            if self._is_local_player(target, fight):
+            is_loc_res = self._is_local_player(target, fight)
+            is_owned_res = is_loc_res or self.is_owned_hero(target, fight)
+            if is_owned_res and val > 0:
+                for tag_p in _PAREN_RE.findall(msg):
+                    low_p = tag_p.lower()
+                    if any(k in low_p for k in ("belaura", "bellaura", "dracón", "dracon")):
+                        self._emit_combat_event(
+                            "player_state",
+                            bootstrap=bootstrap,
+                            name=tag_p.strip(),
+                            level=val,
+                            delta=0,
+                            is_aura=False,
+                            actor=target,
+                            breed_id=fight.ally_breeds.get(target) or (self.player_breed if is_loc_res else None),
+                            is_hero=not is_loc_res,
+                        )
+            if is_loc_res:
                 if val > 0:
                     if res_k == "PA":
                         fight.ap_gained += val
@@ -3333,17 +3496,6 @@ class WakfuState:
                         fight.mp_gained += val
                     elif res_k == "PW":
                         fight.wp_gained += val
-                    for tag_p in _PAREN_RE.findall(msg):
-                        low_p = tag_p.lower()
-                        if any(k in low_p for k in ("belaura", "bellaura", "dracón", "dracon")):
-                            self._emit_combat_event(
-                                "player_state",
-                                bootstrap=bootstrap,
-                                name=tag_p.strip(),
-                                level=val,
-                                delta=0,
-                                is_aura=False,
-                            )
                 else:
                     amt = abs(val)
                     if res_k == "PA":
@@ -3406,7 +3558,7 @@ class WakfuState:
                 self.current_fight.is_rift = True
                 self.current_fight.rift_waves = max(1, self.current_fight.rift_waves)
 
-    def _handle_game_info(self, msg: str, clock: str = "") -> bool:
+    def _handle_game_info(self, msg: str, clock: str = "", ts: float | None = None) -> bool:
         m_kamas = _KAMAS_RE.match(msg)
         if m_kamas:
             verb, raw_amt = m_kamas.groups()
@@ -3508,6 +3660,11 @@ class WakfuState:
             self.friend_presence[char_nm] = ("offline", clock, meta)
             self.friend_seq += 1
             return True
+
+        m_pj = _PARTY_JOIN_RE.match(msg)
+        if m_pj:
+            self._note_party_join(m_pj.group(1), ts)
+            return False
 
         return False
 
@@ -4072,6 +4229,7 @@ class LogTailer:
 
     def bootstrap(self, state: WakfuState, max_bytes: int = 262_144) -> None:
         """Seed player/zone and any ongoing fight from the log tail without locking."""
+        state.seed_owned_characters_from_log_path(self.path)
         try:
             st = os.stat(self.path)
         except FileNotFoundError:
@@ -4129,6 +4287,14 @@ class LogTailer:
             if state.player_name is not None:
                 state.awaiting_character = True
                 state.version += 1
+            return
+        if "characterPreferences-" in line:
+            m_pref = _CHAR_PREF_RE.search(line)
+            if m_pref:
+                state.register_owned_character(m_pref.group(1))
+            return
+        if "achievements" in line.lower() and _ACHIEVEMENTS_DESER_RE.search(line):
+            state._confirm_recent_hero_joins(parse_timestamp(line))
             return
         if "on quitte le monde " in line:
             m = _LEFT_WORLD_RE.search(line)
@@ -4194,18 +4360,22 @@ class LogTailer:
                     state.characters[uname] = state._active_profile
                     state.awaiting_character = False
                     state.version += 1
-        elif (state.player_name is None or state.awaiting_character) and (
-            combat_msg := _split_tagged_msg(line, _COMBAT_TAGS)
-        ) is not None:
+        elif (combat_msg := _split_tagged_msg(line, _COMBAT_TAGS)) is not None:
             m_xp = _XP_RE.match(combat_msg)
             if m_xp:
-                name = m_xp.group(1)
-                state.player_name = name
-                state._active_profile.name = name
-                state._sync_active_profile_fields()
-                state.characters = {name: state._active_profile}
-                state.awaiting_character = False
-                state.version += 1
+                name = m_xp.group(1).strip()
+                state.register_owned_character(name)
+                if state.player_name is None or state.awaiting_character:
+                    state.player_name = name
+                    state._active_profile.name = name
+                    state._sync_active_profile_fields()
+                    state.characters = {name: state._active_profile}
+                    state.awaiting_character = False
+                    state.version += 1
+        elif (game_msg := _split_tagged_msg(line, _GAME_TAGS)) is not None:
+            m_pj = _PARTY_JOIN_RE.match(game_msg)
+            if m_pj:
+                state._note_party_join(m_pj.group(1), parse_timestamp(line))
 
     def poll(self, state: WakfuState) -> int:
         """Read complete newly appended lines since last poll and feed them to state."""
