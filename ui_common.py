@@ -178,7 +178,7 @@ from parser import (
 )
 
 
-APP_VERSION = "1.0.13"
+APP_VERSION = "1.1.0"
 GITHUB_RELEASES_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases/latest"
 GITHUB_RELEASE_TAG_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases/tags/v{version}"
 GITHUB_RELEASES_PAGE_URL = "https://github.com/Vlakolven/KrosmoLens/releases/latest"
@@ -626,23 +626,47 @@ def localized_record_label(
 _SCROLLBAR_QSS = (
     "QScrollArea { background: transparent; border: none; }"
     "QScrollArea > QWidget > QWidget { background: transparent; }"
-    "QScrollBar:vertical { background: #14171c; width: 6px; margin: 0; border-radius: 3px; }"
-    "QScrollBar::handle:vertical { background: #5a5242; min-height: 20px; border-radius: 3px; }"
-    "QScrollBar::handle:vertical:hover { background: #8c7e62; }"
+    "QScrollBar:vertical { "
+    "background: rgba(11, 15, 23, 238); width: 11px; margin: 2px 1px; "
+    "border: 1px solid #3c4a5e; border-radius: 5px; }"
+    "QScrollBar::handle:vertical { "
+    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #fff0a8, stop:0.45 #f0c452, stop:1 #48c9e0); "
+    "min-height: 36px; border: 1px solid #fff4c2; border-radius: 4px; }"
+    "QScrollBar::handle:vertical:hover { "
+    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #fffbe6, stop:0.5 #ffd85c, stop:1 #7cf2ff); "
+    "border-color: #ffffff; }"
+    "QScrollBar::handle:vertical:pressed { "
+    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #96ff84, stop:1 #48c9e0); "
+    "border-color: #fffbe6; }"
     "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
-    "QScrollBar:horizontal { background: #14171c; height: 6px; margin: 0; border-radius: 3px; }"
-    "QScrollBar::handle:horizontal { background: #5a5242; min-width: 20px; border-radius: 3px; }"
-    "QScrollBar::handle:horizontal:hover { background: #8c7e62; }"
+    "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: none; }"
+    "QScrollBar:horizontal { "
+    "background: rgba(11, 15, 23, 238); height: 11px; margin: 1px 2px; "
+    "border: 1px solid #3c4a5e; border-radius: 5px; }"
+    "QScrollBar::handle:horizontal { "
+    "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #fff0a8, stop:0.45 #f0c452, stop:1 #48c9e0); "
+    "min-width: 36px; border: 1px solid #fff4c2; border-radius: 4px; }"
+    "QScrollBar::handle:horizontal:hover { "
+    "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #fffbe6, stop:0.5 #ffd85c, stop:1 #7cf2ff); "
+    "border-color: #ffffff; }"
+    "QScrollBar::handle:horizontal:pressed { "
+    "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #96ff84, stop:1 #48c9e0); "
+    "border-color: #fffbe6; }"
     "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0px; }"
+    "QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: none; }"
 )
 
-# Authentic Wakfu Neo-UI surfaces (sampled from gui.jar NP-window-1 / NP-BG-1 / HeaderMediumCopper)
+# kxm (KrosmoLens x Smash) obsidian surfaces shared across all internal panels & tabs
 _PANEL_QSS = (
-    "QFrame { background: rgba(31, 35, 42, 232); border: 1px solid #353b45; border-radius: 5px; }"
+    "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+    "stop:0 rgba(29, 34, 47, 238), stop:0.55 rgba(17, 21, 31, 244), stop:1 rgba(22, 23, 34, 246)); "
+    "border: 1px solid #424f64; border-top: 1px solid rgba(246, 220, 126, 125); border-radius: 6px; }"
 )
 
 _DOCK_CARD_QSS = (
-    "QFrame { background: rgba(26, 29, 36, 234); border: 1px solid #383e48; border-radius: 6px; }"
+    "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+    "stop:0 rgba(26, 31, 43, 240), stop:1 rgba(15, 19, 27, 246)); "
+    "border: 1px solid #3f4b5e; border-top: 1px solid rgba(232, 209, 137, 110); border-radius: 6px; }"
 )
 
 _WAKFU_BTN_HERO_TEAL = (
@@ -788,16 +812,20 @@ def _make_monster_portrait_label(
     breed_id: int | None,
     name: str,
     width: int = 38,
-    height: int = 22,
+    height: int = 32,
     ko: bool = False,
 ) -> QLabel:
     lbl = QLabel()
     lbl.setFixedSize(width, height)
     lbl.setAlignment(Qt.AlignCenter)
-    border_col = "#963b42" if ko else "#346e78"
-    bg_col = "rgba(38, 16, 18, 200)" if ko else "rgba(12, 24, 30, 210)"
+    border_col = "#9e434a" if ko else "#4895a4"
+    bg_css = (
+        "qradialgradient(cx:0.5, cy:0.45, radius:0.65, stop:0 rgba(58, 22, 26, 220), stop:1 rgba(22, 10, 12, 232))"
+        if ko
+        else "qradialgradient(cx:0.5, cy:0.45, radius:0.65, stop:0 rgba(30, 48, 62, 225), stop:1 rgba(11, 16, 23, 236))"
+    )
     lbl.setStyleSheet(
-        f"background: {bg_col}; border: 1px solid {border_col}; border-radius: 3px;"
+        f"background: {bg_css}; border: 1px solid {border_col}; border-radius: 5px;"
     )
     pm = load_monster_qpixmap(
         breed_id=breed_id, name=name, width=width - 2, height=height - 2
@@ -1680,23 +1708,33 @@ class _WakfuCopperBar(QFrame):
         # Bold slanted left Wakfu gold accent wedge
         wedge = QPainterPath()
         wedge.moveTo(0.0, 0.0)
-        wedge.lineTo(10.0, 0.0)
+        wedge.lineTo(10.5, 0.0)
         wedge.lineTo(4.0, h)
         wedge.lineTo(0.0, h)
         wedge.closeSubpath()
         wg = QLinearGradient(0.0, 0.0, 0.0, h)
-        wg.setColorAt(0.0, QColor("#fae492"))
-        wg.setColorAt(1.0, QColor("#b89545"))
+        wg.setColorAt(0.0, QColor("#fff4c4"))
+        wg.setColorAt(0.45, QColor("#fae492"))
+        wg.setColorAt(1.0, QColor("#b88832"))
         p.fillPath(wedge, wg)
 
-        # Subtle top specular glint + bold angled gold bottom trim
-        p.setPen(QPen(QColor(255, 244, 210, 48), 1.0))
+        # Signature kxm slanted right champagne-gold tooth
+        tooth = QPainterPath()
+        tooth.moveTo(w - 6.0, 0.0)
+        tooth.lineTo(w, 0.0)
+        tooth.lineTo(w, h)
+        tooth.lineTo(w - 2.5, h)
+        tooth.closeSubpath()
+        p.fillPath(tooth, QColor(255, 229, 116, 165))
+
+        # Subtle top specular glint + bold angled gold-cyan bottom trim
+        p.setPen(QPen(QColor(255, 250, 226, 62), 1.0))
         p.drawLine(0, 1, self.width(), 1)
         bot_g = QLinearGradient(0.0, h - 1.0, w, h - 1.0)
-        bot_g.setColorAt(0.0, QColor(246, 220, 126, 220))
-        bot_g.setColorAt(0.45, QColor(232, 209, 137, 135))
-        bot_g.setColorAt(1.0, QColor(95, 201, 178, 85))
-        p.setPen(QPen(bot_g, 1.5))
+        bot_g.setColorAt(0.0, QColor(255, 232, 134, 235))
+        bot_g.setColorAt(0.45, QColor(232, 209, 137, 150))
+        bot_g.setColorAt(1.0, QColor(72, 201, 224, 130))
+        p.setPen(QPen(bot_g, 1.6))
         p.drawLine(0, int(h) - 1, self.width(), int(h) - 1)
 
 
@@ -1891,18 +1929,20 @@ class _WakfuAnimatedTabBar(QFrame):
         poly.closeSubpath()
 
         fill_g = QLinearGradient(x0, y0, x1, y1)
-        fill_g.setColorAt(0.0, QColor(126, 106, 62, 185))
-        fill_g.setColorAt(0.55, QColor(78, 86, 74, 175))
-        fill_g.setColorAt(1.0, QColor(42, 92, 92, 180))
-        p.setPen(QPen(QColor(244, 218, 140, 190), 1.2))
+        fill_g.setColorAt(0.0, QColor(142, 114, 58, 205))
+        fill_g.setColorAt(0.52, QColor(74, 88, 76, 185))
+        fill_g.setColorAt(1.0, QColor(36, 102, 114, 198))
+        p.setPen(QPen(QColor(250, 226, 146, 215), 1.3))
         p.setBrush(fill_g)
         p.drawPath(poly)
 
-        # Bright angled gold-cyan energy underline
+        # Crisp kxm top specular hairline + bright angled gold-cyan energy underline
+        p.setPen(QPen(QColor(255, 250, 226, 95), 1.0))
+        p.drawLine(QPointF(x0 + skew + 3.0, y0 + 1.0), QPointF(x1 + skew * 0.35 - 4.0, y0 + 1.0))
         bar_grad = QLinearGradient(x0, y1, x1, y1)
-        bar_grad.setColorAt(0.0, QColor("#fae492"))
-        bar_grad.setColorAt(0.55, QColor("#fff3c2"))
-        bar_grad.setColorAt(1.0, QColor("#5fc9b2"))
+        bar_grad.setColorAt(0.0, QColor("#ffe574"))
+        bar_grad.setColorAt(0.55, QColor("#fff7d2"))
+        bar_grad.setColorAt(1.0, QColor("#48c9e0"))
         p.setPen(Qt.NoPen)
         p.setBrush(bar_grad)
         p.drawRoundedRect(QRectF(x0 + 2.0, h - 3.6, max(8.0, (x1 - x0) - 6.0), 2.8), 1.4, 1.4)
@@ -2186,45 +2226,72 @@ class _SmashKpiTile(QFrame):
         p.setClipPath(path)
 
         bg = QLinearGradient(0.0, 0.0, w, h)
-        bg.setColorAt(0.0, QColor(33, 39, 50, 244))
-        bg.setColorAt(0.65, QColor(22, 26, 35, 246))
-        bg.setColorAt(1.0, QColor(15, 19, 26, 250))
+        bg.setColorAt(0.0, QColor(34, 40, 54, 246))
+        bg.setColorAt(0.55, QColor(19, 23, 33, 248))
+        bg.setColorAt(1.0, QColor(24, 24, 36, 250))
         p.fillPath(path, bg)
 
-        # Diagonal colored accent wash on the left side
-        wash = QLinearGradient(0.0, 0.0, w * 0.65, h * 0.4)
-        a_wash = int(round(46 + 34 * self._hover_t))
+        # Diagonal colored accent wash + faint kxm speed-slash bands
+        wash = QLinearGradient(0.0, 0.0, w * 0.72, h * 0.45)
+        a_wash = int(round(52 + 38 * self._hover_t))
         wash.setColorAt(0.0, QColor(self._accent.red(), self._accent.green(), self._accent.blue(), a_wash))
         wash.setColorAt(1.0, QColor(self._accent.red(), self._accent.green(), self._accent.blue(), 0))
         p.fillPath(path, wash)
 
-        # Bold slanted left Smash accent stripe
+        p.setPen(Qt.NoPen)
+        for x_frac, width_frac, col_a in ((0.52, 0.14, 15), (0.72, 0.07, 13)):
+            sl = QPainterPath()
+            sl.moveTo(w * x_frac, 0.0)
+            sl.lineTo(w * (x_frac + width_frac), 0.0)
+            sl.lineTo(w * (x_frac + width_frac) - h * 0.45, h)
+            sl.lineTo(w * x_frac - h * 0.45, h)
+            sl.closeSubpath()
+            p.fillPath(sl, QColor(255, 242, 196, col_a))
+
+        # Bold slanted left metallic Smash accent blade
         stripe = QPainterPath()
         stripe.moveTo(rect.left(), rect.top())
-        stripe.lineTo(rect.left() + 9.0, rect.top())
-        stripe.lineTo(rect.left() + 3.0, rect.bottom())
+        stripe.lineTo(rect.left() + 9.5, rect.top())
+        stripe.lineTo(rect.left() + 3.5, rect.bottom())
         stripe.lineTo(rect.left(), rect.bottom())
         stripe.closeSubpath()
-        p.fillPath(stripe, self._accent)
+        bg_b = QLinearGradient(0.0, rect.top(), 0.0, rect.bottom())
+        bg_b.setColorAt(0.0, QColor("#fff7d6"))
+        bg_b.setColorAt(0.35, self._accent)
+        bg_b.setColorAt(1.0, self._accent.darker(145))
+        p.fillPath(stripe, bg_b)
+
+        # Signature kxm right champagne-gold tooth
+        tooth = QPainterPath()
+        tooth.moveTo(rect.right() - 5.5, rect.top() + cut)
+        tooth.lineTo(rect.right(), rect.top() + cut)
+        tooth.lineTo(rect.right(), rect.bottom())
+        tooth.lineTo(rect.right() - 2.2, rect.bottom())
+        tooth.closeSubpath()
+        p.fillPath(tooth, QColor(255, 229, 116, int(145 + 75 * self._hover_t)))
+
+        # Crisp top specular hairline
+        p.setPen(QPen(QColor(255, 250, 226, 56), 1.0))
+        p.drawLine(QPointF(rect.left() + 10.0, rect.top() + 1.0), QPointF(rect.right() - cut, rect.top() + 1.0))
 
         # Animated diagonal hover sheen sweep
         if 0.0 <= self._sheen_t < 1.0:
             sx = -40.0 + (w + 80.0) * self._sheen_t
             sh = QLinearGradient(sx - 24.0, 0.0, sx + 24.0, h)
             sh.setColorAt(0.0, QColor(255, 255, 255, 0))
-            sh.setColorAt(0.5, QColor(255, 246, 214, 58))
+            sh.setColorAt(0.5, QColor(255, 246, 214, 62))
             sh.setColorAt(1.0, QColor(255, 255, 255, 0))
             p.fillRect(rect, sh)
         p.restore()
 
-        # Crisp border that brightens smoothly on hover
-        b_col = QColor(
-            self._accent.red(),
-            self._accent.green(),
-            self._accent.blue(),
-            int(round(110 + 115 * self._hover_t)),
+        # Dual-tone metallic border (accent -> champagne gold) brightening on hover
+        b_grad = QLinearGradient(rect.left(), rect.top(), rect.right(), rect.bottom())
+        b_grad.setColorAt(
+            0.0,
+            QColor(self._accent.red(), self._accent.green(), self._accent.blue(), int(round(145 + 100 * self._hover_t))),
         )
-        p.setPen(QPen(b_col, 1.35 if self._hover_t > 0.2 else 1.1))
+        b_grad.setColorAt(1.0, QColor(255, 229, 116, int(round(105 + 115 * self._hover_t))))
+        p.setPen(QPen(b_grad, 1.45 if self._hover_t > 0.2 else 1.2))
         p.setBrush(Qt.NoBrush)
         p.drawPath(path)
 
@@ -2535,20 +2602,82 @@ class _SpellTipPopup(QWidget):
 
 
 class _SpellTipRow(QWidget):
-    """Spell table row that shows the shared artistic tooltip card on hover."""
+    """Spell table row with kxm proportional damage backdrop + artistic tooltip card on hover."""
 
-    def __init__(self, payload: dict[str, Any], parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        payload: dict[str, Any],
+        parent: QWidget | None = None,
+        dmg_ratio: float = 0.0,
+        accent_hex: str = "#f2ead9",
+    ) -> None:
         super().__init__(parent)
         self._tip_payload = payload
+        self._dmg_ratio = max(0.0, min(1.0, float(dmg_ratio)))
+        self._accent_col = QColor(accent_hex or "#f2ead9")
+        self._hovered = False
         self.setCursor(Qt.WhatsThisCursor)
+        self.setAttribute(Qt.WA_Hover, True)
 
     def enterEvent(self, event) -> None:
+        self._hovered = True
+        self.update()
         super().enterEvent(event)
         _SpellTipPopup.shared().show_for(self, self._tip_payload)
 
     def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self.update()
         super().leaveEvent(event)
         _SpellTipPopup.shared().hide()
+
+    def paintEvent(self, _event) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        w, h = float(self.width()), float(self.height())
+        if w < 12 or h < 12:
+            return
+        cut = 6.0
+        r = QRectF(0.5, 0.5, w - 1.0, h - 1.0)
+        path = QPainterPath()
+        path.moveTo(r.left(), r.top())
+        path.lineTo(r.right() - cut, r.top())
+        path.lineTo(r.right(), r.top() + cut)
+        path.lineTo(r.right(), r.bottom())
+        path.lineTo(r.left() + cut, r.bottom())
+        path.lineTo(r.left(), r.bottom() - cut)
+        path.closeSubpath()
+
+        p.save()
+        p.setClipPath(path)
+        bg = QLinearGradient(0.0, 0.0, w, h)
+        bg.setColorAt(0.0, QColor(32, 38, 50, 232) if self._hovered else QColor(24, 29, 39, 224))
+        bg.setColorAt(1.0, QColor(18, 22, 30, 238) if self._hovered else QColor(15, 19, 26, 232))
+        p.fillPath(path, bg)
+
+        # Proportional elemental damage wash across row width
+        if self._dmg_ratio > 0.005:
+            fw = max(12.0, (w - 8.0) * self._dmg_ratio)
+            fill_g = QLinearGradient(6.0, 0.0, 6.0 + fw, 0.0)
+            fill_g.setColorAt(0.0, QColor(self._accent_col.red(), self._accent_col.green(), self._accent_col.blue(), 46))
+            fill_g.setColorAt(0.8, QColor(self._accent_col.red(), self._accent_col.green(), self._accent_col.blue(), 22))
+            fill_g.setColorAt(1.0, QColor(self._accent_col.red(), self._accent_col.green(), self._accent_col.blue(), 0))
+            p.fillRect(QRectF(6.0, 0.0, fw, h), fill_g)
+
+        # Slanted kxm elemental left blade
+        blade = QPainterPath()
+        blade.moveTo(r.left(), r.top())
+        blade.lineTo(r.left() + 6.5, r.top())
+        blade.lineTo(r.left() + 2.5, r.bottom())
+        blade.lineTo(r.left(), r.bottom())
+        blade.closeSubpath()
+        p.fillPath(blade, self._accent_col)
+        p.restore()
+
+        b_col = QColor(246, 220, 126, 170) if self._hovered else QColor(68, 78, 94, 145)
+        p.setPen(QPen(b_col, 1.0))
+        p.setBrush(Qt.NoBrush)
+        p.drawPath(path)
 
 
 def _seal_spell_row(row_w: QWidget) -> None:
@@ -2661,20 +2790,20 @@ def _populate_spell_table(
                     if ev > 0
                 )
             )
+        dmg_ratio = (float(sp.damage) / float(max_dmg)) if (max_dmg > 0 and sp.damage > 0) else 0.0
         row_w = _SpellTipRow(
             {
                 "name": disp_name,
                 "desc": sp_desc,
                 "stats_html": html.escape("  ·  ".join(stat_bits)),
                 "elem_col": dmg_col,
-            }
+            },
+            dmg_ratio=dmg_ratio,
+            accent_hex=dmg_col,
         )
         row_w.setMinimumHeight(40)
         row_w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        row_w.setStyleSheet(
-            f"QWidget {{ background: rgba(24, 29, 39, 215); "
-            f"border: 1px solid rgba(64, 74, 88, 130); border-left: 3px solid {dmg_col}; border-radius: 5px; }}"
-        )
+        row_w.setStyleSheet("background: transparent; border: none;")
         avg_dmg = sp.avg_damage()
         elem_tip = (
             " · ".join(

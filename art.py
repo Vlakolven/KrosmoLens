@@ -13,7 +13,9 @@ import subprocess
 import sys
 import tempfile
 import threading
+import urllib.request
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
 
@@ -128,6 +130,7 @@ _STATE_ID_TO_NAME: dict[str, dict[str, str]] = {}
 _STATE_ID_TO_DESC: dict[str, dict[str, str]] = {}
 _STATE_NAME_TO_DESC: dict[str, dict[str, str]] = {}
 _MONSTER_NAME_TO_ID: dict[str, int] = {}
+_MONSTER_NAME_TO_IDS: dict[str, list[int]] = {}
 _MONSTER_ID_TO_NAME: dict[str, dict[int, str]] = {}
 _ITEM_NAME_TO_IDS: dict[str, list[int]] = {}
 _ITEM_ID_TO_NAME: dict[str, dict[int, str]] = {}
@@ -136,8 +139,20 @@ _BREED_TITLES_BY_LANG: dict[str, dict[int, str]] = {}
 _BREED_DESCS_BY_LANG: dict[str, dict[int, str]] = {}
 _BDATA_INDEX_KEY: tuple[str, str] | None = None
 _MONSTER_ID_TO_ICON_PATH: dict[int, str] = {}
+_MONSTER_ID_TO_GFX: dict[int, int] = {}
+_MONSTER_ID_TO_TIER: dict[int, str] = {}
 _ITEM_ID_TO_GFX: dict[int, int] = {}
 _ITEM_ID_TO_RARITY: dict[int, int] = {}
+_MONSTER_CDN_URL_TMPL = "https://static.ankama.com/wakfu/portal/game/monster/200/{gfx}.png"
+_MONSTER_CDN_MAX_BYTES = 512 * 1024
+_MONSTER_CDN_ENABLED: bool = True
+_MONSTER_CACHE_DIR: Path | None = None
+_MONSTER_CDN_LOCK = threading.RLock()
+_MONSTER_CDN_INFLIGHT: set[int] = set()
+_MONSTER_CDN_FAILED: set[int] = set()
+_MONSTER_CDN_POOL: ThreadPoolExecutor | None = None
+_MONSTER_CDN_LISTENERS: list[Callable[[int], None]] = []
+_MONSTER_CDN_FETCHER: Callable[[int], bytes | None] | None = None
 AnyKey = str | int | None
 
 # Official Wakfu ItemBinaryData rarity codes -> (i18n key, Wakfu rarity hex color)
@@ -776,7 +791,7 @@ def _ensure_i18n_index(gui_jar: Path, i18n_jar: Path) -> None:
     global _I18N_INDEX_KEY, _SPELL_NAME_TO_ID, _SPELL_NAME_TO_SID, _SPELL_ID_TO_NAME, _SPELL_ID_TO_DESC
     global _SPELL_NAME_TO_DESC, _SPELL_NAME_TO_DESC_CANDIDATES
     global _STATE_NAME_TO_ID, _STATE_ID_TO_NAME, _STATE_ID_TO_DESC, _STATE_NAME_TO_DESC
-    global _MONSTER_NAME_TO_ID, _MONSTER_ID_TO_NAME, _ITEM_NAME_TO_IDS, _ITEM_ID_TO_NAME
+    global _MONSTER_NAME_TO_ID, _MONSTER_NAME_TO_IDS, _MONSTER_ID_TO_NAME, _ITEM_NAME_TO_IDS, _ITEM_ID_TO_NAME
     global _BREED_NAMES_BY_LANG, _BREED_TITLES_BY_LANG, _BREED_DESCS_BY_LANG
     pair_key = (str(gui_jar), str(i18n_jar))
     if pair_key in _LOADED_I18N_JARS:
@@ -797,6 +812,7 @@ def _ensure_i18n_index(gui_jar: Path, i18n_jar: Path) -> None:
             _STATE_ID_TO_DESC = {}
             _STATE_NAME_TO_DESC = {}
             _MONSTER_NAME_TO_ID = {}
+            _MONSTER_NAME_TO_IDS = {}
             _MONSTER_ID_TO_NAME = {}
             _ITEM_NAME_TO_IDS = {}
             _ITEM_ID_TO_NAME = {}
@@ -904,6 +920,9 @@ def _index_i18n_properties(
                     if mname:
                         mid_i = int(mid)
                         _MONSTER_NAME_TO_ID.setdefault(mname, mid_i)
+                        mids_list = _MONSTER_NAME_TO_IDS.setdefault(mname, [])
+                        if mid_i not in mids_list:
+                            mids_list.append(mid_i)
                         lang_monster_id_name.setdefault(mid_i, raw_mname)
         elif ln.startswith("content.8."):
             eq = ln.find("=")
@@ -1603,6 +1622,12 @@ class _BDataReader:
         self.pos += 8
         return ((v + (1 << 63)) & ((1 << 64) - 1)) - (1 << 63)
 
+    def r_f32(self) -> float:
+        self._inc()
+        v = struct.unpack_from("<f", self.buf, self.pos)[0]
+        self.pos += 4
+        return float(v)
+
     def r_str(self) -> str:
         n = self.r_i32()
         s = self.buf[self.pos : self.pos + n].decode("utf-8", errors="replace")
@@ -1638,8 +1663,9 @@ def _parse_bdata_table(
 
 
 def _ensure_bdata_index(gui_jar: Path, bdata_dir: Path) -> None:
-    """Lazy-index item gfxIds, rarities, and monster portraits from read-only static Wakfu jars."""
-    global _BDATA_INDEX_KEY, _MONSTER_ID_TO_ICON_PATH, _ITEM_ID_TO_GFX, _ITEM_ID_TO_RARITY
+    """Lazy-index item gfxIds, rarities, monster portraits and boss tiers from read-only static Wakfu jars."""
+    global _BDATA_INDEX_KEY, _MONSTER_ID_TO_ICON_PATH, _MONSTER_ID_TO_GFX, _MONSTER_ID_TO_TIER
+    global _ITEM_ID_TO_GFX, _ITEM_ID_TO_RARITY
     key = (str(gui_jar), str(bdata_dir))
     if _BDATA_INDEX_KEY == key:
         return
@@ -1647,20 +1673,26 @@ def _ensure_bdata_index(gui_jar: Path, bdata_dir: Path) -> None:
         if _BDATA_INDEX_KEY == key:
             return
         mon_map: dict[int, str] = {}
+        mon_gfx: dict[int, int] = {}
+        mon_tier: dict[int, str] = {}
         item_gfx: dict[int, int] = {}
         item_rar: dict[int, int] = {}
         if not gui_jar.is_file() or not bdata_dir.is_dir():
             _MONSTER_ID_TO_ICON_PATH = mon_map
+            _MONSTER_ID_TO_GFX = mon_gfx
+            _MONSTER_ID_TO_TIER = mon_tier
             _ITEM_ID_TO_GFX = item_gfx
             _ITEM_ID_TO_RARITY = item_rar
             _BDATA_INDEX_KEY = key
             return
         try:
             names = _jar_namelist(gui_jar)
-            _populate_bdata_maps(names, bdata_dir, mon_map, item_gfx, item_rar)
+            _populate_bdata_maps(names, bdata_dir, mon_map, item_gfx, item_rar, mon_tier, mon_gfx)
         except Exception:
-            mon_map, item_gfx, item_rar = {}, {}, {}
+            mon_map, mon_gfx, mon_tier, item_gfx, item_rar = {}, {}, {}, {}, {}
         _MONSTER_ID_TO_ICON_PATH = mon_map
+        _MONSTER_ID_TO_GFX = mon_gfx
+        _MONSTER_ID_TO_TIER = mon_tier
         _ITEM_ID_TO_GFX = item_gfx
         _ITEM_ID_TO_RARITY = item_rar
         _BDATA_INDEX_KEY = key
@@ -1672,6 +1704,8 @@ def _populate_bdata_maps(
     mon_map: dict[int, str],
     item_gfx: dict[int, int],
     item_rar: dict[int, int],
+    mon_tier: dict[int, str] | None = None,
+    mon_gfx: dict[int, int] | None = None,
 ) -> None:
     monster_illus = {
         int(n[27:-4])
@@ -1743,7 +1777,37 @@ def _populate_bdata_maps(
             dr = _BDataReader(data42, 42, ver42, pos=off, seed=seed)
             mid = dr.r_i32()
             fam_id = dr.r_i32()
+            if mon_tier is not None and sz >= 280:
+                try:
+                    lv_min = dr.r_i16()
+                    dr.r_i16()  # lv_max
+                    xp_m = dr.r_f32()
+                    dr.r_f32()  # arcade_m
+                    base_hp = dr.r_i32()
+                    for _ in range(12):
+                        dr.r_i32()
+                    for _ in range(12):
+                        dr.r_f32()
+                    for _ in range(16):
+                        dr.r_i32()
+                    for _ in range(14):
+                        dr.r_f32()
+                    can_catch = dr.r_i8()
+                    dr.r_i16()
+                    dr.r_i16()
+                    dr.r_i16()
+                    big_boss_flag = dr.r_i16()
+                    # Dominants (>=2x XP), Archmonsters (3x), Dungeon Bosses (4-16x), UBs (20x / giant / scripted)
+                    if (
+                        xp_m >= 2.0
+                        or (big_boss_flag > 0 and can_catch == 0)
+                        or (base_hp >= 50000 and base_hp != 999999 and can_catch == 0 and lv_min >= 100)
+                    ):
+                        mon_tier[mid] = "epic"
+                except Exception:
+                    pass
             found: int | None = None
+            cdn_gfx: int | None = None
 
             # Pass 1: exact 16-byte tail checksum when trailing arrays are empty
             p1 = off + sz - 16
@@ -1753,6 +1817,10 @@ def _populate_bdata_maps(
                 s1 = _sb(s2 - (42 * (p1 + 4) + ver42))
                 gfx = r0 - s1
                 tgfx = r1 - s2
+                if gfx >= 10000:
+                    cdn_gfx = gfx
+                elif tgfx >= 10000:
+                    cdn_gfx = tgfx
                 if tgfx in monster_illus:
                     found = tgfx
                 elif gfx in monster_illus:
@@ -1772,6 +1840,10 @@ def _populate_bdata_maps(
                             found = cand
                             break
 
+            if mon_gfx is not None:
+                chosen_gfx = cdn_gfx or found
+                if chosen_gfx is not None and chosen_gfx > 0:
+                    mon_gfx[mid] = chosen_gfx
             if found is not None:
                 mon_map[mid] = f"icons/monsterIllustrations/{found}.tga"
             elif fam_id in monster_fams:
@@ -1812,27 +1884,308 @@ def warmup_game_indices_async(
     return t
 
 
+_BOSS_NAME_HINTS: tuple[str, ...] = (
+    "jefe",
+    "boss",
+    "royal",
+    " real",
+    "archimonst",
+    "archmonst",
+    "dominan",
+    "supremo",
+    "ultimate",
+    "ogrest",
+    "excarnus",
+    "milkar",
+    "nogord",
+    "dragocerdo",
+    "tal kasha",
+    "rushu",
+    "toross",
+    "cire momore",
+    "kontatrás",
+    "harebourg",
+    "roble blando",
+    "soft oak",
+    "wa wabbit",
+    "cuervo negro",
+    "black crow",
+    "magmog",
+    "aguabrial",
+    "steel beak",
+    "garra púrpura",
+    "shadofang",
+    "kali",
+    "nox",
+    "sombra",
+)
+
+
+def monster_ko_tier(
+    breed_id: int | None = None,
+    name: str = "",
+    gui_jar: Path | None = None,
+    bdata_dir: Path | None = None,
+) -> str:
+    """Return 'epic' for Dungeon Bosses, Archmonsters, Dominants and Ultimate Bosses; else 'normal'."""
+    g_jar = Path(gui_jar) if gui_jar is not None else default_gui_jar_path()
+    b_dir = Path(bdata_dir) if bdata_dir is not None else default_bdata_dir()
+    _ensure_bdata_index(g_jar, b_dir)
+    mid = breed_id
+    low = (name or "").strip().lower()
+    if mid is None and low:
+        _ensure_all_i18n_langs(g_jar)
+        mid = _MONSTER_NAME_TO_ID.get(low)
+    if mid is not None and int(mid) in _MONSTER_ID_TO_TIER:
+        return _MONSTER_ID_TO_TIER[int(mid)]
+    if mid is not None and _MONSTER_ID_TO_TIER:
+        return "normal"
+    if low and any(h in low for h in _BOSS_NAME_HINTS):
+        return "epic"
+    return "normal"
+
+
+def get_monster_cache_dir() -> Path:
+    """Return local user disk cache directory for on-demand official Wakfu CDN monster portraits."""
+    if _MONSTER_CACHE_DIR is not None:
+        return _MONSTER_CACHE_DIR
+    base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
+    return Path(base) / "KrosmoLens" / "monster_cache"
+
+
+def set_monster_cache_dir(path: str | Path | None) -> Path:
+    """Override the local cache directory for official Wakfu CDN monster portraits."""
+    global _MONSTER_CACHE_DIR
+    with _MONSTER_CDN_LOCK:
+        _MONSTER_CACHE_DIR = Path(path) if path is not None else None
+        _clear_monster_pixmap_caches()
+    return get_monster_cache_dir()
+
+
+def set_monster_cdn_enabled(enabled: bool) -> None:
+    """Enable or disable on-demand full-body monster portraits from Wakfu's official static CDN."""
+    global _MONSTER_CDN_ENABLED
+    flag = bool(enabled)
+    with _MONSTER_CDN_LOCK:
+        if flag == _MONSTER_CDN_ENABLED:
+            return
+        _MONSTER_CDN_ENABLED = flag
+        _clear_monster_pixmap_caches()
+
+
+def is_monster_cdn_enabled() -> bool:
+    return bool(_MONSTER_CDN_ENABLED)
+
+
+def monster_cache_count() -> int:
+    """Count cached full-body monster PNGs stored locally on disk."""
+    cdir = get_monster_cache_dir()
+    try:
+        if not cdir.is_dir():
+            return 0
+        return sum(1 for p in cdir.iterdir() if p.suffix.lower() == ".png" and p.is_file())
+    except OSError:
+        return 0
+
+
+def register_monster_art_listener(cb: Callable[[int], None]) -> None:
+    """Register a callback fired (from worker thread) when an official CDN monster portrait finishes caching."""
+    with _MONSTER_CDN_LOCK:
+        if cb not in _MONSTER_CDN_LISTENERS:
+            _MONSTER_CDN_LISTENERS.append(cb)
+
+
+def unregister_monster_art_listener(cb: Callable[[int], None]) -> None:
+    with _MONSTER_CDN_LOCK:
+        if cb in _MONSTER_CDN_LISTENERS:
+            _MONSTER_CDN_LISTENERS.remove(cb)
+
+
+def _clear_monster_pixmap_caches() -> None:
+    for k in [k for k in list(_QPIXMAP_CACHE.keys()) if isinstance(k[0], str) and k[0].startswith("monster:")]:
+        _QPIXMAP_CACHE.pop(k, None)
+    for k in [k for k in list(_ART_CACHE.keys()) if k and k[0] == "cdn_monster"]:
+        _ART_CACHE.pop(k, None)
+
+
+def _fetch_official_monster_png(gfx_id: int) -> bytes | None:
+    """Fetch a single 200x200 RGBA monster PNG from Wakfu's official static CDN (on-demand only)."""
+    gid = int(gfx_id)
+    if gid <= 0:
+        return None
+    if _MONSTER_CDN_FETCHER is not None:
+        return _MONSTER_CDN_FETCHER(gid)
+    # Keep automated offscreen test suites deterministic and zero-network unless mocked.
+    if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+        return None
+    url = _MONSTER_CDN_URL_TMPL.format(gfx=gid)
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "KrosmoLens/1.0 (+https://github.com/Vlakolven/KrosmoLens)"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            if getattr(resp, "status", 200) != 200:
+                return None
+            data = resp.read(_MONSTER_CDN_MAX_BYTES + 1)
+            if not data or len(data) > _MONSTER_CDN_MAX_BYTES:
+                return None
+            return data
+    except Exception:
+        return None
+
+
+def _read_cached_cdn_monster(gfx_id: int) -> Image.Image | None:
+    gid = int(gfx_id)
+    if gid <= 0:
+        return None
+    cdir = get_monster_cache_dir()
+    cache_key = ("cdn_monster", str(cdir), gid)
+    if cache_key in _ART_CACHE:
+        return _ART_CACHE[cache_key]
+    fp = cdir / f"{gid}.png"
+    if not fp.is_file():
+        return None
+    try:
+        with Image.open(fp) as raw_im:
+            im = _crop_rgba_bbox(raw_im.convert("RGBA"), pad=2)
+        _ART_CACHE[cache_key] = im
+        return im
+    except Exception:
+        try:
+            fp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return None
+
+
+def _schedule_monster_cdn_fetch(candidates: tuple[int, ...]) -> None:
+    global _MONSTER_CDN_POOL
+    if not _MONSTER_CDN_ENABLED or not candidates:
+        return
+    if _MONSTER_CDN_FETCHER is None and os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+        return
+    with _MONSTER_CDN_LOCK:
+        pending = tuple(
+            g for g in candidates
+            if g > 0 and g not in _MONSTER_CDN_INFLIGHT and g not in _MONSTER_CDN_FAILED
+        )
+        if not pending:
+            return
+        for g in pending:
+            _MONSTER_CDN_INFLIGHT.add(g)
+        if _MONSTER_CDN_POOL is None:
+            _MONSTER_CDN_POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="KrosmoLensCdn")
+        pool = _MONSTER_CDN_POOL
+
+    def _job() -> None:
+        loaded_gid: int | None = None
+        cdir = get_monster_cache_dir()
+        try:
+            for gid in pending:
+                raw = _fetch_official_monster_png(gid)
+                if raw:
+                    try:
+                        with Image.open(io.BytesIO(raw)) as test_im:
+                            rgba = test_im.convert("RGBA")
+                        cdir.mkdir(parents=True, exist_ok=True)
+                        tmp_fp = cdir / f"{gid}.{threading.get_ident()}.tmp"
+                        dst_fp = cdir / f"{gid}.png"
+                        tmp_fp.write_bytes(raw)
+                        os.replace(tmp_fp, dst_fp)
+                        cropped = _crop_rgba_bbox(rgba, pad=2)
+                        with _MONSTER_CDN_LOCK:
+                            _ART_CACHE[("cdn_monster", str(cdir), gid)] = cropped
+                            for k in [
+                                k for k in list(_QPIXMAP_CACHE.keys())
+                                if isinstance(k[0], str) and k[0].startswith("monster:")
+                            ]:
+                                _QPIXMAP_CACHE.pop(k, None)
+                        loaded_gid = gid
+                        break
+                    except Exception:
+                        with _MONSTER_CDN_LOCK:
+                            _MONSTER_CDN_FAILED.add(gid)
+                else:
+                    with _MONSTER_CDN_LOCK:
+                        _MONSTER_CDN_FAILED.add(gid)
+        finally:
+            with _MONSTER_CDN_LOCK:
+                for g in pending:
+                    _MONSTER_CDN_INFLIGHT.discard(g)
+                listeners = list(_MONSTER_CDN_LISTENERS)
+        if loaded_gid is not None:
+            for cb in listeners:
+                try:
+                    cb(loaded_gid)
+                except Exception:
+                    pass
+
+    try:
+        pool.submit(_job)
+    except Exception:
+        with _MONSTER_CDN_LOCK:
+            for g in pending:
+                _MONSTER_CDN_INFLIGHT.discard(g)
+
+
+def _monster_gfx_candidates(breed_id: int | None, clean_name: str) -> tuple[int, ...]:
+    out: list[int] = []
+    if breed_id is not None:
+        g = _MONSTER_ID_TO_GFX.get(int(breed_id))
+        if g and g > 0:
+            out.append(g)
+    if clean_name:
+        for mid in _MONSTER_NAME_TO_IDS.get(clean_name, ()):
+            g = _MONSTER_ID_TO_GFX.get(int(mid))
+            if g and g > 0 and g not in out:
+                out.append(g)
+                if len(out) >= 4:
+                    break
+    return tuple(out)
+
+
 def load_monster_icon(
     breed_id: int | None = None,
     name: str = "",
     gui_jar: Path | None = None,
     i18n_jar: Path | None = None,
     bdata_dir: Path | None = None,
+    use_cdn: bool | None = None,
 ) -> Image.Image | None:
-    """Load monster or boss portrait from static Wakfu gui.jar + bdata (read-only)."""
+    """Load monster full-body render (official Wakfu CDN cached locally) with instant gui.jar fallback."""
     g_jar = Path(gui_jar) if gui_jar is not None else default_gui_jar_path()
     b_dir = Path(bdata_dir) if bdata_dir is not None else default_bdata_dir()
     _ensure_bdata_index(g_jar, b_dir)
-    mid = breed_id
-    if mid is None and name:
+    clean_name = (name or "").strip().lower()
+    if clean_name:
         if i18n_jar is not None:
             _ensure_i18n_index(g_jar, Path(i18n_jar))
         else:
             _ensure_all_i18n_langs(g_jar)
-        mid = _MONSTER_NAME_TO_ID.get(name.strip().lower())
-    if mid is None:
+    mid = breed_id
+    if mid is None and clean_name:
+        mid = _MONSTER_NAME_TO_ID.get(clean_name)
+    if mid is None and not clean_name:
         return None
-    rel_path = _MONSTER_ID_TO_ICON_PATH.get(int(mid))
+
+    allow_cdn = _MONSTER_CDN_ENABLED if use_cdn is None else bool(use_cdn)
+    if allow_cdn:
+        cands = _monster_gfx_candidates(mid, clean_name)
+        for gid in cands:
+            cdn_im = _read_cached_cdn_monster(gid)
+            if cdn_im is not None:
+                return cdn_im
+        if cands:
+            _schedule_monster_cdn_fetch(cands)
+
+    rel_path = _MONSTER_ID_TO_ICON_PATH.get(int(mid)) if mid is not None else None
+    if not rel_path and clean_name:
+        for cand_mid in _MONSTER_NAME_TO_IDS.get(clean_name, ()):
+            rp = _MONSTER_ID_TO_ICON_PATH.get(int(cand_mid))
+            if rp:
+                rel_path = rp
+                break
     if not rel_path:
         return None
     cache_key = ("jar_monster", str(g_jar), rel_path)

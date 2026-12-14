@@ -38,6 +38,7 @@ from PyQt5.QtCore import (
 )
 from PyQt5.QtGui import (
     QColor,
+    QCursor,
     QDesktopServices,
     QFont,
     QGuiApplication,
@@ -119,30 +120,41 @@ from art import (
     load_spell_qpixmap,
     load_state_qpixmap,
     load_texture_qpixmap,
+    monster_cache_count,
     monster_display_name,
+    monster_ko_tier,
     pil_to_qpixmap,
+    register_monster_art_listener,
     resolve_launch_target,
     save_dofus_ico,
+    set_monster_cache_dir,
+    set_monster_cdn_enabled,
     set_wakfu_dir,
     set_windows_startup_enabled,
     spell_description,
     spell_display_name,
     state_description,
     state_display_name,
+    unregister_monster_art_listener,
     update_windows_shortcut_icon,
     warmup_game_indices_async,
 )
 from narrator import (
     VALID_VOICE_FX,
+    VOICE_LANG_ORDER,
     NarrationBeat,
     NarratorEngine,
     build_rich_subtitle_html,
     ensure_voice_folders,
     generate_voice_script_markdown,
+    has_voice_pack_for,
+    normalize_voice_lang,
     play_voice_wav,
 )
 from audio import (
     ensure_defaults,
+    export_backup_zip,
+    import_backup_zip,
     play_alert_chime,
     play_alert_sound,
     play_state_expire_chime,
@@ -173,8 +185,10 @@ from parser import (
     TurnStats,
     WakfuState,
     default_log_path,
+    estimate_drops_value,
     export_session_csv,
     export_session_json,
+    format_discord_party_summary,
     load_persisted_history,
     save_persisted_history,
 )
@@ -281,6 +295,14 @@ from pills_hud import (
     FloatingDeltaOverlayWindow,
     ScreenVignetteOverlayWindow,
     XpProgressBannerWindow,
+    CombatTimelineOverlayWindow,
+)
+from class_vfx import (
+    ClassVfxOverlayWindow,
+    infer_breed_from_state_text,
+    resolve_beliade_dragon_from_text,
+    resolve_class_action_vfx,
+    resolve_class_state_vfx,
 )
 from dialogs import (
     NoticeDialog,
@@ -1305,9 +1327,10 @@ class TurnCardWidget(QFrame):
 
         self.setStyleSheet(
             "QFrame#turnCardRoot { "
-            "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-            "stop:0 rgba(33, 37, 45, 236), stop:1 rgba(22, 25, 31, 242)); "
-            "border: 1px solid #383e48; border-top: 2px solid #c9b37a; border-radius: 6px; }"
+            "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            "stop:0 rgba(30, 35, 48, 242), stop:0.6 rgba(17, 21, 31, 246), stop:1 rgba(22, 23, 34, 248)); "
+            "border: 1px solid #455268; border-top: 2px solid #f6dc7e; border-left: 3.5px solid #48c9e0; "
+            "border-radius: 7px; }"
         )
         self.setObjectName("turnCardRoot")
         outer = QVBoxLayout(self)
@@ -2195,8 +2218,10 @@ class _LiveTacticalStage(QWidget):
         turn_box.setObjectName("liveTurnBox")
         turn_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         turn_box.setStyleSheet(
-            "QFrame#liveTurnBox { background: rgba(17, 21, 29, 236); "
-            "border: 1px solid rgba(88, 102, 122, 145); border-left: 3px solid #e8d189; border-radius: 8px; }"
+            "QFrame#liveTurnBox { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            "stop:0 rgba(28, 33, 46, 240), stop:0.6 rgba(16, 20, 30, 244), stop:1 rgba(22, 22, 34, 248)); "
+            "border: 1px solid rgba(94, 112, 136, 155); border-top: 1.5px solid rgba(250, 228, 146, 160); "
+            "border-left: 4px solid #f6dc7e; border-radius: 7px; }"
         )
         tl = QVBoxLayout(turn_box)
         tl.setContentsMargins(12, 9, 12, 9)
@@ -2263,8 +2288,10 @@ class _LiveTacticalStage(QWidget):
         party_box.setObjectName("livePartyBox")
         party_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         party_box.setStyleSheet(
-            "QFrame#livePartyBox { background: rgba(16, 20, 27, 222); "
-            "border: 1px solid rgba(74, 86, 102, 130); border-left: 3px solid #45c9d8; border-radius: 8px; }"
+            "QFrame#livePartyBox { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            "stop:0 rgba(24, 31, 44, 238), stop:1 rgba(15, 19, 28, 246)); "
+            "border: 1px solid rgba(82, 102, 124, 145); border-top: 1.5px solid rgba(72, 201, 224, 150); "
+            "border-left: 4px solid #48c9e0; border-radius: 7px; }"
         )
         ptl = QVBoxLayout(party_box)
         ptl.setContentsMargins(11, 8, 9, 8)
@@ -2877,6 +2904,7 @@ class FightDetailView(QWidget):
         section: str = "all",
         landscape: bool = False,
         on_export_png: Callable[[], None] | None = None,
+        on_copy_discord: Callable[[], None] | None = None,
     ) -> None:
         super().__init__()
         self.show_session_compare = show_session_compare
@@ -2890,12 +2918,17 @@ class FightDetailView(QWidget):
         self._last_session_ref: SessionStats | None = None
         self._last_now_wall: float = 0.0
         self.export_png_btn: QPushButton | None = None
+        self.copy_discord_btn: QPushButton | None = None
         self._elem_bar: _ElementBarWidget | None = None
         self._quick_strip_lbl: QLabel | None = None
         self._insp_stack: QStackedWidget | None = None
         self._btn_insp_turns: QPushButton | None = None
         self._btn_insp_details: QPushButton | None = None
         self._btn_insp_rewards: QPushButton | None = None
+        self._btn_insp_timeline: QPushButton | None = None
+        self._timeline_layout: QVBoxLayout | None = None
+        self._timeline_sig: Any = None
+        self._timeline_plain: str = ""
         self._view_stack: QStackedWidget | None = None
         self.live_stage: _LiveTacticalStage | None = None
         self.btn_mode_live: QPushButton | None = None
@@ -3100,6 +3133,23 @@ class FightDetailView(QWidget):
             meta_row.addWidget(self.title_lbl, 0)
             meta_row.addWidget(self.sub_lbl, 1)
             meta_row.addWidget(self.clock_lbl, 0)
+            if on_copy_discord is not None:
+                self.copy_discord_btn = _bind_i18n(
+                    QPushButton(tr("btn_copy_discord")),
+                    "btn_copy_discord",
+                    tip_key="btn_copy_discord_tip",
+                )
+                self.copy_discord_btn.setCursor(Qt.PointingHandCursor)
+                self.copy_discord_btn.setFixedHeight(25)
+                self.copy_discord_btn.setMaximumWidth(104)
+                self.copy_discord_btn.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Fixed)
+                self.copy_discord_btn.setStyleSheet(
+                    "QPushButton { background: rgba(46, 56, 98, 225); color: #eef2ff; "
+                    "border: 1px solid #7289da; border-radius: 5px; font-size: 9.5px; font-weight: bold; padding: 0px 9px; }"
+                    "QPushButton:hover { background: rgba(66, 80, 138, 245); border-color: #9bb0ff; }"
+                )
+                self.copy_discord_btn.clicked.connect(on_copy_discord)
+                meta_row.addWidget(self.copy_discord_btn, 0)
             if on_export_png is not None:
                 self.export_png_btn = _bind_i18n(
                     QPushButton(tr("btn_export_png")),
@@ -3187,11 +3237,13 @@ class FightDetailView(QWidget):
             self._btn_insp_turns = QPushButton(tr("combat_tab_turns"))
             self._btn_insp_details = QPushButton(tr("combat_tab_details"))
             self._btn_insp_rewards = QPushButton(tr("sec_rewards"))
+            self._btn_insp_timeline = QPushButton(tr("combat_tab_timeline"))
             for idx, (btn, ico_nm) in enumerate(
                 (
                     (self._btn_insp_turns, "hourglass"),
                     (self._btn_insp_details, "hp"),
                     (self._btn_insp_rewards, "trophy"),
+                    (self._btn_insp_timeline, "timeline"),
                 )
             ):
                 btn.setCursor(Qt.PointingHandCursor)
@@ -3259,6 +3311,36 @@ class FightDetailView(QWidget):
             pr_l.addWidget(rew_panel)
             pr_l.addStretch(1)
             self._insp_stack.addWidget(p_rew)
+
+            # Page 3: Chronological Turn-by-Turn Combat Timeline / Text Replay
+            p_tl = QWidget()
+            p_tl.setStyleSheet("background: transparent;")
+            tl_outer = QVBoxLayout(p_tl)
+            tl_outer.setContentsMargins(2, 2, 2, 2)
+            tl_outer.setSpacing(5)
+            tl_hdr = QHBoxLayout()
+            tl_hdr.setContentsMargins(0, 0, 0, 0)
+            tl_hdr.addStretch(1)
+            self._tl_copy_btn = _bind_i18n(QPushButton(tr("timeline_copy_btn")), "timeline_copy_btn")
+            self._tl_copy_btn.setCursor(Qt.PointingHandCursor)
+            self._tl_copy_btn.setFixedHeight(22)
+            self._tl_copy_btn.setStyleSheet(_WAKFU_PILL_OFF)
+            self._tl_copy_btn.clicked.connect(self._copy_timeline_text)
+            tl_hdr.addWidget(self._tl_copy_btn)
+            tl_outer.addLayout(tl_hdr)
+            tl_scroll = _FitWidthScrollArea()
+            tl_scroll.setWidgetResizable(True)
+            tl_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            tl_scroll.setStyleSheet(_SCROLLBAR_QSS)
+            tl_host = QWidget()
+            tl_host.setStyleSheet("background: transparent;")
+            self._timeline_layout = QVBoxLayout(tl_host)
+            self._timeline_layout.setContentsMargins(0, 0, 2, 0)
+            self._timeline_layout.setSpacing(4)
+            self._timeline_layout.addStretch(1)
+            tl_scroll.setWidget(tl_host)
+            tl_outer.addWidget(tl_scroll, 1)
+            self._insp_stack.addWidget(p_tl)
 
             self._insp_stack.setCurrentIndex(0)
             self._sync_insp_tab_styles()
@@ -3407,17 +3489,163 @@ class FightDetailView(QWidget):
     def _set_insp_tab(self, idx: int) -> None:
         if self._insp_stack is None:
             return
-        self._insp_idx = max(0, min(int(idx), 2))
+        self._insp_idx = max(0, min(int(idx), 3))
         self._insp_stack.setCurrentIndex(self._insp_idx)
         self._sync_insp_tab_styles()
 
     def _sync_insp_tab_styles(self) -> None:
-        if self._btn_insp_turns is None or self._btn_insp_details is None or self._btn_insp_rewards is None:
+        if (
+            self._btn_insp_turns is None
+            or self._btn_insp_details is None
+            or self._btn_insp_rewards is None
+            or self._btn_insp_timeline is None
+        ):
             return
         for idx, btn in enumerate(
-            (self._btn_insp_turns, self._btn_insp_details, self._btn_insp_rewards)
+            (
+                self._btn_insp_turns,
+                self._btn_insp_details,
+                self._btn_insp_rewards,
+                self._btn_insp_timeline,
+            )
         ):
             btn.setStyleSheet(_make_segmented_pill_css(idx == self._insp_idx))
+
+    def _copy_timeline_text(self) -> None:
+        if not self._timeline_plain:
+            return
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(self._timeline_plain)
+            _notify(self, tr("combat_tab_timeline"), tr("timeline_copied"), icon_name="timeline")
+
+    def _sync_timeline(self, fight: FightStats | None) -> None:
+        if self._timeline_layout is None:
+            return
+        rows = fight.build_timeline() if fight is not None else []
+        cur_lang = get_language()
+        sig = (
+            cur_lang,
+            tuple(
+                (
+                    r["turn"],
+                    r["damage_dealt"],
+                    r["damage_taken"],
+                    r["healing"],
+                    tuple(r["top_spells"]),
+                    tuple(r["deaths"]),
+                    tuple(r["failed_challenges"]),
+                    tuple(r["notable_states"]),
+                )
+                for r in rows
+            ),
+        )
+        if sig == self._timeline_sig:
+            return
+        self._timeline_sig = sig
+        _clear_layout(self._timeline_layout)
+        if not rows:
+            self._timeline_plain = ""
+            empty = QLabel(tr("timeline_empty"))
+            empty.setAlignment(Qt.AlignCenter)
+            empty.setStyleSheet("color: #7c8d96; font-size: 10px; background: transparent; border: none; padding: 12px;")
+            self._timeline_layout.addWidget(empty)
+            self._timeline_layout.addStretch(1)
+            return
+        plain_lines: list[str] = []
+        for r in rows:
+            sp_txt = ", ".join(
+                f"{spell_display_name(sn)} ({fmt_int(dmg)})" if dmg > 0 else f"{spell_display_name(sn)} x{uses}"
+                for sn, dmg, uses, _c in r["top_spells"]
+            )
+            ev_bits: list[str] = []
+            if r["notable_states"]:
+                ev_bits.append("⚡ " + ", ".join(r["notable_states"]))
+            if r["deaths"]:
+                ev_bits.append("☠ " + ", ".join(r["deaths"]))
+            if r["failed_challenges"]:
+                ev_bits.append("✗ " + ", ".join(r["failed_challenges"]))
+            plain_lines.append(
+                f"T{r['turn']}: DMG {fmt_int(r['damage_dealt'])} | REC {fmt_int(r['damage_taken'])}"
+                + (f" | {sp_txt}" if sp_txt else "")
+                + (f" | {' · '.join(ev_bits)}" if ev_bits else "")
+            )
+            card = QFrame()
+            border_c = "#d66b72" if (r["deaths"] or r["failed_challenges"]) else ("#e8c468" if r["notable_states"] else "#364652")
+            card.setStyleSheet(
+                f"QFrame {{ background: rgba(20, 25, 33, 215); border: 1px solid #303a45; "
+                f"border-left: 3px solid {border_c}; border-radius: 5px; }}"
+            )
+            cl = QVBoxLayout(card)
+            cl.setContentsMargins(7, 5, 7, 5)
+            cl.setSpacing(2)
+            head_html = (
+                f'<b style="color:#f6dc7e;">T{r["turn"]}</b> · '
+                f'<b style="color:#6fd4e2;">{fmt_int(r["damage_dealt"])}</b> {html.escape(tr("dmg_lower"))} · '
+                f'<span style="color:#df6972;">{fmt_int(r["damage_taken"])} {html.escape(tr("rec_word"))}</span>'
+            )
+            if r["healing"] > 0:
+                head_html += f' · <span style="color:#84c644;">+{fmt_int(r["healing"])}</span>'
+            hl = QLabel(head_html)
+            hl.setTextFormat(Qt.RichText)
+            hl.setWordWrap(True)
+            hl.setStyleSheet("font-size: 10px; background: transparent; border: none;")
+            cl.addWidget(hl)
+            if sp_txt:
+                sl = QLabel(sp_txt)
+                sl.setWordWrap(True)
+                sl.setStyleSheet("color: #c9d5dc; font-size: 9.5px; background: transparent; border: none;")
+                cl.addWidget(sl)
+            if ev_bits:
+                el = QLabel("  ·  ".join(ev_bits))
+                el.setWordWrap(True)
+                el.setStyleSheet("color: #f4b8c0; font-size: 9px; font-weight: bold; background: transparent; border: none;")
+                cl.addWidget(el)
+            self._timeline_layout.addWidget(card)
+        self._timeline_plain = "\n".join(plain_lines)
+        self._timeline_layout.addStretch(1)
+
+    def _open_enemy_breakdown(self, enemy_name: str) -> None:
+        fight = self._last_fight_ref
+        if fight is None:
+            return
+        info = fight.enemy_breakdown(enemy_name)
+        disp = monster_display_name(enemy_name, breed_id=info.get("breed_id"))
+        dlg = WakfuDialog(self, title=tr("enemy_dlg_title", enemy=disp), icon_name="battle", on_top=True)
+        dlg.setMinimumWidth(340)
+        dlg.setStyleSheet(_WAKFU_DIALOG_QSS)
+        lay = dlg.body_layout
+        tot = max(1, int(info["total_damage"]))
+        if info["total_damage"] <= 0:
+            lbl = QLabel(tr("enemy_dlg_empty"))
+            lbl.setStyleSheet("color: #8fa0a8; font-size: 11px;")
+            lay.addWidget(lbl)
+        else:
+            hdr = QLabel(f"<b style='color:#f6dc7e;'>{html.escape(disp)}</b> · <b>{fmt_int(info['total_damage'])}</b> {html.escape(tr('dmg_lower'))}")
+            hdr.setTextFormat(Qt.RichText)
+            hdr.setStyleSheet("font-size: 11.5px;")
+            lay.addWidget(hdr)
+            for sec_key, items, is_spell in (
+                ("enemy_dlg_by_actor", info["by_actor"], False),
+                ("enemy_dlg_by_spell", info["by_spell"], True),
+            ):
+                if not items:
+                    continue
+                sh = QLabel(tr(sec_key).upper())
+                sh.setStyleSheet("color: #9ec4cc; font-size: 9.5px; font-weight: bold; margin-top: 4px;")
+                lay.addWidget(sh)
+                for nm, dmg in items[:6]:
+                    pct = int(round((dmg * 100.0) / tot))
+                    disp_n = spell_display_name(nm) if is_spell else nm
+                    rl = QLabel(f"<b style='color:#f4ede0;'>{html.escape(disp_n)}</b> — <span style='color:#f6dc7e;'>{fmt_int(dmg)}</span> <span style='color:#8fa4b0;'>({pct}%)</span>")
+                    rl.setTextFormat(Qt.RichText)
+                    rl.setStyleSheet("font-size: 10.5px; padding: 2px 4px; background: rgba(20,25,34,185); border-radius: 4px;")
+                    lay.addWidget(rl)
+        ok_btn = QPushButton("OK")
+        ok_btn.setObjectName("saveBtn")
+        ok_btn.clicked.connect(dlg.accept)
+        lay.addWidget(ok_btn, 0, Qt.AlignRight)
+        dlg.exec_()
 
     def refresh_language(self) -> None:
         if self.btn_mode_live is not None and self.btn_mode_summary is not None:
@@ -3436,6 +3664,8 @@ class FightDetailView(QWidget):
             self._btn_insp_rewards.setText(
                 f"{tr('sec_rewards')} ({d_cnt})" if d_cnt > 0 else tr("sec_rewards")
             )
+            if self._btn_insp_timeline is not None:
+                self._btn_insp_timeline.setText(tr("combat_tab_timeline"))
 
     def _sync_enemy_strip(self, fight: FightStats | None) -> None:
         roster = fight.enemy_roster() if fight is not None else []
@@ -3451,9 +3681,9 @@ class FightDetailView(QWidget):
         for idx, (name, breed_id, cnt, ko_cnt) in enumerate(roster[:4]):
             all_ko = ko_cnt >= cnt
             disp_name = monster_display_name(name, breed_id=breed_id, lang=cur_lang)
-            chip = QFrame()
+            chip = _ClickableStateCard(lambda en=name: self._open_enemy_breakdown(en))
             chip.setMinimumHeight(30 if self._landscape else 26)
-            chip.setToolTip(disp_name)
+            chip.setToolTip(f"{disp_name}\n{tr('enemy_click_tip')}")
             bcol = "#8c4248" if all_ko else "#387886"
             bgcol = "rgba(42, 18, 22, 200)" if all_ko else "rgba(14, 28, 35, 218)"
             chip.setStyleSheet(
@@ -3464,7 +3694,7 @@ class FightDetailView(QWidget):
             cl.setSpacing(6 if self._landscape else 4)
             cl.addWidget(
                 _make_monster_portrait_label(
-                    breed_id, name, width=32 if self._landscape else 28, height=21 if self._landscape else 18, ko=all_ko
+                    breed_id, name, width=32 if self._landscape else 28, height=30 if self._landscape else 24, ko=all_ko
                 )
             )
             max_nm = 24 if self._landscape else 15
@@ -3541,7 +3771,7 @@ class FightDetailView(QWidget):
             row.setSpacing(6)
             enemy_name = src.split(" · ", 1)[0].strip()
             breed_id = fight.enemy_breeds.get(enemy_name)
-            row.addWidget(_make_monster_portrait_label(breed_id, enemy_name, width=30, height=19))
+            row.addWidget(_make_monster_portrait_label(breed_id, enemy_name, width=30, height=28))
             dmg_html = _format_damage_html(fmt_int(sp.damage), dom)
             disp_src = localized_source_label(src, fight.enemy_breeds, lang=cur_lang)
             pct = int(round(100.0 * sp.damage / tot_taken))
@@ -3869,6 +4099,7 @@ class FightDetailView(QWidget):
             else:
                 self.rew_extra_lbl.setVisible(False)
             self._update_challenges_box(fight.challenge_names)
+        self._sync_timeline(fight)
 
     def _update_challenges_box(self, challenge_names: list[tuple[str, bool]]) -> None:
         """Render Wakfu/Smash-styled challenge cards with medal icons in the rewards panel."""
@@ -4306,12 +4537,13 @@ class FightCompareDialog(WakfuDialog):
 
 
 class _SmashHistoryCard(QFrame):
-    """Smash Bros. Vault match card with slanted outcome slash, hover sheen, and active gold glow."""
+    """Smash Bros. Vault match card with slanted outcome slash, proportional damage bar, and hover sheen."""
 
-    def __init__(self, is_defeat: bool, active: bool = False) -> None:
+    def __init__(self, is_defeat: bool, active: bool = False, dmg_ratio: float = 0.0) -> None:
         super().__init__()
         self._is_defeat = bool(is_defeat)
         self._active = bool(active)
+        self._dmg_ratio = max(0.0, min(1.0, float(dmg_ratio)))
         self._hovered = False
         self._sheen_t: float = -1.0
         self.setCursor(Qt.PointingHandCursor)
@@ -4401,6 +4633,32 @@ class _SmashHistoryCard(QFrame):
         sg.setColorAt(0.0, c_top)
         sg.setColorAt(1.0, c_bot)
         p.fillPath(slash, sg)
+
+        # Proportional kxm damage bar along card base so peak fights stand out at a glance
+        if self._dmg_ratio > 0.01:
+            bar_w = max(14.0, (w - 18.0) * self._dmg_ratio)
+            bg_tint = QLinearGradient(8.0, 0.0, 8.0 + bar_w, 0.0)
+            bg_tint.setColorAt(0.0, QColor(c_bot.red(), c_bot.green(), c_bot.blue(), 34))
+            bg_tint.setColorAt(0.75, QColor(72, 201, 224, 24))
+            bg_tint.setColorAt(1.0, QColor(72, 201, 224, 0))
+            p.fillRect(QRectF(8.0, 0.0, bar_w, h), bg_tint)
+
+            meter = QLinearGradient(8.0, h - 3.5, 8.0 + bar_w, h - 3.5)
+            meter.setColorAt(0.0, c_bot)
+            meter.setColorAt(0.65, QColor("#48c9e0"))
+            meter.setColorAt(1.0, QColor("#fae282"))
+            p.setPen(Qt.NoPen)
+            p.setBrush(meter)
+            p.drawRoundedRect(QRectF(9.0, h - 4.0, bar_w, 2.8), 1.4, 1.4)
+
+        if self._active:
+            tooth = QPainterPath()
+            tooth.moveTo(r.right() - 5.5, r.top() + cut)
+            tooth.lineTo(r.right(), r.top() + cut)
+            tooth.lineTo(r.right(), r.bottom())
+            tooth.lineTo(r.right() - 2.5, r.bottom())
+            tooth.closeSubpath()
+            p.fillPath(tooth, QColor("#ffe574"))
 
         if 0.0 <= self._sheen_t < 1.0:
             sx = -35.0 + (w + 70.0) * self._sheen_t
@@ -4766,6 +5024,7 @@ class HistoryView(QStackedWidget):
             self.list_layout.addStretch()
             return
 
+        max_hist_dmg = max((int(history[i].damage_dealt or 0) for i in matched), default=0)
         for idx in reversed(matched):
             f = history[idx]
             outcome = f"☠ {tr('defeat').upper()}" if f.player_ko else f"🏆 {tr('victory').upper()}"
@@ -4773,15 +5032,16 @@ class HistoryView(QStackedWidget):
             outcome_bg = "rgba(138, 36, 44, 215)" if f.player_ko else "rgba(38, 108, 66, 215)"
             outcome_bd = "#e86a74" if f.player_ko else "#7ee888"
             is_sel = self._external_detail is not None and idx == self._selected_idx
-            card = _SmashHistoryCard(is_defeat=bool(f.player_ko), active=is_sel)
-            card.setMinimumHeight(64)
+            d_ratio = (float(f.damage_dealt) / float(max_hist_dmg)) if max_hist_dmg > 0 else 0.0
+            card = _SmashHistoryCard(is_defeat=bool(f.player_ko), active=is_sel, dmg_ratio=d_ratio)
+            card.setMinimumHeight(66)
             self._card_frames[idx] = card
             hbox = QHBoxLayout(card)
-            hbox.setContentsMargins(16, 9, 11, 9)
+            hbox.setContentsMargins(16, 9, 11, 10)
             hbox.setSpacing(10)
             p_name, p_bid = f.primary_enemy()
             hbox.addWidget(
-                _make_monster_portrait_label(p_bid, p_name, width=48, height=32, ko=f.player_ko)
+                _make_monster_portrait_label(p_bid, p_name, width=44, height=44, ko=f.player_ko)
             )
             vbox = QVBoxLayout()
             vbox.setContentsMargins(0, 0, 0, 0)
@@ -4803,6 +5063,19 @@ class HistoryView(QStackedWidget):
                 "border-radius: 4px; padding: 2px 6px; font-size: 8.5px; font-weight: bold;"
             )
             top.addWidget(title, 1)
+            if f.is_rift:
+                r_txt = (
+                    tr("rift_waves_badge", w=f.rift_waves)
+                    if f.rift_waves > 1
+                    else tr("rift_tag")
+                )
+                r_badge = QLabel(r_txt)
+                r_badge.setStyleSheet(
+                    "color: #f4e2ff; background: rgba(114, 44, 184, 215); "
+                    "border: 1px solid #c98cff; border-radius: 4px; "
+                    "padding: 2px 6px; font-size: 8.5px; font-weight: bold;"
+                )
+                top.addWidget(r_badge, 0)
             top.addWidget(badge, 0)
             vbox.addLayout(top)
 
@@ -5085,6 +5358,96 @@ class AlertConfigDialog(WakfuDialog):
         self.cfg["alert_on_farm_goal"] = self.farm_goal_cb.isChecked()
         self.cfg["alert_sound"] = self.sound_cb.isChecked()
         self.accept()
+
+
+class ZoneProfitabilityView(QWidget):
+    """Per-zone/encounter profitability calculator showing XP/h, Kamas/h (with est. drops), and Drops/h."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setStyleSheet("background: transparent;")
+        self._render_sig: Any = None
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(6)
+        self.hdr_lbl = QLabel(tr("profit_hdr", n=0))
+        self.hdr_lbl.setStyleSheet(
+            "color: #f6dc7e; font-size: 10.5px; font-weight: bold; background: transparent; border: none;"
+        )
+        outer.addWidget(self.hdr_lbl)
+        scroll = _FitWidthScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setStyleSheet(_SCROLLBAR_QSS)
+        inner = QWidget()
+        inner.setStyleSheet("background: transparent;")
+        self.list_layout = QVBoxLayout(inner)
+        self.list_layout.setContentsMargins(0, 0, 2, 0)
+        self.list_layout.setSpacing(5)
+        self.list_layout.addStretch(1)
+        scroll.setWidget(inner)
+        outer.addWidget(scroll, 1)
+
+    def update_profitability(
+        self,
+        state: WakfuState,
+        item_prices: dict[str, int] | None = None,
+        force: bool = False,
+    ) -> None:
+        rows = state.zone_profitability_summary(scope="character", item_prices=item_prices)
+        sig = (
+            get_language(),
+            tuple(
+                (r["label"], r["fights"], r["wins"], int(r["xp_per_hour"]), int(r["kamas_per_hour"]), int(r["drops_per_hour"]))
+                for r in rows[:30]
+            ),
+        )
+        if not force and sig == self._render_sig:
+            return
+        self._render_sig = sig
+        self.hdr_lbl.setText(tr("profit_hdr", n=len(rows)))
+        _clear_layout(self.list_layout)
+        if not rows:
+            empty = QLabel(tr("profit_empty"))
+            empty.setWordWrap(True)
+            empty.setAlignment(Qt.AlignCenter)
+            empty.setStyleSheet("color: #7c8d96; font-size: 10px; background: transparent; border: none; padding: 16px;")
+            self.list_layout.addWidget(empty)
+            self.list_layout.addStretch(1)
+            return
+        for r in rows[:30]:
+            card = QFrame()
+            card.setStyleSheet(
+                "QFrame { background: rgba(20, 25, 34, 224); border: 1px solid #35414f; "
+                "border-left: 3px solid #7ab839; border-radius: 6px; }"
+            )
+            hl = QHBoxLayout(card)
+            hl.setContentsMargins(8, 6, 9, 6)
+            hl.setSpacing(8)
+            hl.addWidget(_make_monster_portrait_label(r.get("breed_id"), r["label"], width=36, height=24))
+            col = QVBoxLayout()
+            col.setContentsMargins(0, 0, 0, 0)
+            col.setSpacing(2)
+            disp = monster_display_name(r["label"], breed_id=r.get("breed_id"))
+            wr = int(round((r["wins"] * 100.0) / max(1, r["fights"])))
+            t_lbl = QLabel(
+                f'<b style="color:#f4ede0;">{html.escape(disp)}</b> '
+                f'<span style="color:#9eb2be;">({r["fights"]}c · {wr}% WR)</span>'
+            )
+            t_lbl.setTextFormat(Qt.RichText)
+            t_lbl.setStyleSheet("font-size: 10.5px; background: transparent; border: none;")
+            col.addWidget(t_lbl)
+            m_lbl = QLabel(
+                f'<span style="color:#84c644;"><b>{fmt_compact(r["xp_per_hour"])}</b> XP/h</span> · '
+                f'<span style="color:#f6dc7e;"><b>{fmt_compact(r["kamas_per_hour"])}</b> k/h</span> · '
+                f'<span style="color:#8fd0da;"><b>{r["drops_per_hour"]:.1f}</b> drops/h</span>'
+            )
+            m_lbl.setTextFormat(Qt.RichText)
+            m_lbl.setStyleSheet("font-size: 9.5px; background: transparent; border: none;")
+            col.addWidget(m_lbl)
+            hl.addLayout(col, 1)
+            self.list_layout.addWidget(card)
+        self.list_layout.addStretch(1)
 
 
 class AlertsView(QWidget):
@@ -5562,6 +5925,30 @@ class StateRuleDialog(WakfuDialog):
         self.mode_combo.currentIndexChanged.connect(lambda _: _sync_spin())
         _sync_spin()
 
+        # Critical state alert thresholds (level / remaining turns + optional screen flash)
+        al_lvl_row = QHBoxLayout()
+        al_lvl_lbl = QLabel(tr("state_dlg_alert_lvl"))
+        self.alert_lvl_spin = QSpinBox()
+        self.alert_lvl_spin.setRange(0, 9999)
+        self.alert_lvl_spin.setValue(int(rule.get("alert_level", 0) or 0) if isinstance(rule, dict) else 0)
+        al_lvl_row.addWidget(al_lvl_lbl, 1)
+        al_lvl_row.addWidget(self.alert_lvl_spin)
+        layout.addLayout(al_lvl_row)
+
+        al_rem_row = QHBoxLayout()
+        al_rem_lbl = QLabel(tr("state_dlg_alert_rem"))
+        self.alert_rem_spin = QSpinBox()
+        self.alert_rem_spin.setRange(0, 30)
+        self.alert_rem_spin.setValue(int(rule.get("alert_remaining", 0) or 0) if isinstance(rule, dict) else 0)
+        al_rem_row.addWidget(al_rem_lbl, 1)
+        al_rem_row.addWidget(self.alert_rem_spin)
+        layout.addLayout(al_rem_row)
+
+        self.alert_flash_chk = QCheckBox(tr("state_dlg_alert_flash"))
+        self.alert_flash_chk.setChecked(bool(rule.get("alert_flash", True)) if isinstance(rule, dict) else True)
+        self.alert_flash_chk.setStyleSheet("color: #dfe8ec; font-size: 10px;")
+        layout.addWidget(self.alert_flash_chk)
+
         btn_row = QHBoxLayout()
         btn_row.addStretch()
         cancel_btn = QPushButton(tr("dialog_cancel"))
@@ -5575,11 +5962,18 @@ class StateRuleDialog(WakfuDialog):
 
     def result_rule(self) -> dict[str, Any]:
         mode = str(self.mode_combo.currentData() or "auto")
+        out: dict[str, Any] = {"mode": mode}
         if mode == "turns":
-            return {"mode": "turns", "turns": int(self.turns_spin.value())}
-        if mode == "infinite":
-            return {"mode": "infinite"}
-        return {"mode": "auto"}
+            out["turns"] = int(self.turns_spin.value())
+        al_lvl = int(self.alert_lvl_spin.value())
+        al_rem = int(self.alert_rem_spin.value())
+        if al_lvl > 0:
+            out["alert_level"] = al_lvl
+        if al_rem > 0:
+            out["alert_remaining"] = al_rem
+        if al_lvl > 0 or al_rem > 0:
+            out["alert_flash"] = bool(self.alert_flash_chk.isChecked())
+        return out
 
 
 class StatesView(QWidget):
@@ -5880,17 +6274,17 @@ def _make_segmented_pill_css(active: bool) -> str:
     if active:
         return (
             "QPushButton { "
-            "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(48, 152, 168, 220), stop:1 rgba(28, 72, 86, 232)); "
-            "color: #fff9e6; border: 1px solid #68d8e6; border-left: 3px solid #fae492; "
-            "border-radius: 5px; font-size: 9.5px; font-weight: bold; padding: 3px 10px; }"
-            "QPushButton:hover { border-color: #fae492; color: #ffffff; }"
+            "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(56, 158, 178, 238), stop:0.65 rgba(32, 92, 110, 242), stop:1 rgba(24, 58, 76, 244)); "
+            "color: #fffbe6; border: 1px solid #7cf2ff; border-left: 4px solid #ffe574; border-right: 2px solid #ffe574; "
+            "border-radius: 5px; font-size: 9.5px; font-weight: bold; letter-spacing: 0.3px; padding: 3px 11px; }"
+            "QPushButton:hover { border-color: #fff2b2; color: #ffffff; }"
         )
     return (
         "QPushButton { "
-        "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 #242a34, stop:1 #171c23); "
-        "color: #9cb0bc; border: 1px solid #353f4d; border-left: 2px solid #495668; "
+        "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #262d3a, stop:1 #161a24); "
+        "color: #a2b4c2; border: 1px solid #3c485a; border-left: 3px solid #526278; "
         "border-radius: 5px; font-size: 9.5px; font-weight: bold; padding: 3px 10px; }"
-        "QPushButton:hover { background: #2d3644; color: #fff6dc; border-color: #e8d189; border-left-color: #68d8e6; }"
+        "QPushButton:hover { background: #303a4b; color: #fff6dc; border-color: #f6dc7e; border-left-color: #48c9e0; }"
     )
 
 
@@ -5900,10 +6294,13 @@ class LootView(QWidget):
     def __init__(
         self,
         on_set_goal: Callable[[str, int], None] | None = None,
+        on_set_price: Callable[[str, int], None] | None = None,
     ) -> None:
         super().__init__()
         self.setStyleSheet("background: transparent;")
         self._on_set_goal = on_set_goal
+        self._on_set_price = on_set_price
+        self._item_prices: dict[str, int] = {}
         self._scope = "session"
         self._rarity_filter = "all"  # "all" | "rare" | "mythic"
         self._local_goal: dict[str, Any] = {}
@@ -6108,6 +6505,32 @@ class LootView(QWidget):
         self.goal_item_edit.setText(item_name)
         self._apply_goal_from_inputs()
 
+    def _edit_item_price(self, raw_item_name: str, disp_item: str) -> None:
+        from PyQt5.QtWidgets import QInputDialog
+
+        cur_p = int(self._item_prices.get(raw_item_name.strip().lower(), 0) or 0)
+        val, ok = QInputDialog.getInt(
+            self,
+            tr("loot_price_dlg_title", item=disp_item),
+            tr("loot_price_dlg_lbl"),
+            cur_p,
+            0,
+            2_000_000_000,
+            100,
+        )
+        if not ok:
+            return
+        key = raw_item_name.strip().lower()
+        if val > 0:
+            self._item_prices[key] = int(val)
+        else:
+            self._item_prices.pop(key, None)
+        if self._on_set_price is not None:
+            self._on_set_price(raw_item_name, int(val))
+        else:
+            self._render_sig = None
+            self.update_loot(*self._last_args[:3], rebuild=True, farm_goal=self._last_args[3], item_prices=self._item_prices)
+
     def update_loot(
         self,
         fight: FightStats | None,
@@ -6115,9 +6538,12 @@ class LootView(QWidget):
         global_summary: GlobalSessionSummary | None = None,
         rebuild: bool = False,
         farm_goal: dict[str, Any] | None = None,
+        item_prices: dict[str, int] | None = None,
     ) -> None:
-        """Render aggregated item drops with official icons, Wakfu rarity badges, filter, and farm goal ETA."""
+        """Render aggregated item drops with official icons, Wakfu rarity badges, filter, manual prices, and farm goal ETA."""
         eff_goal = farm_goal if farm_goal is not None else self._local_goal
+        if item_prices is not None:
+            self._item_prices = {str(k).strip().lower(): int(v) for k, v in item_prices.items() if int(v or 0) > 0}
         self._last_args = (fight, session, global_summary, eff_goal)
 
         if self._scope == "fight" and fight is not None:
@@ -6212,14 +6638,19 @@ class LootView(QWidget):
         enriched.sort(
             key=lambda it: (-(it[2][0] if len(it[2]) == 1 else 0), -it[1], it[0].lower())
         )
-        self.total_lbl.setText(tr("loot_total", qty=total_qty, kinds=len(raw_map)))
+        est_val = estimate_drops_value(raw_map, self._item_prices)
+        tot_txt = tr("loot_total", qty=total_qty, kinds=len(raw_map))
+        if est_val > 0:
+            tot_txt += f" · {tr('loot_est_val', val=fmt_compact(est_val))}"
+        self.total_lbl.setText(tot_txt)
         sig = (
             get_language(),
             self._scope,
             self._rarity_filter,
             q_txt,
-            tuple((it[0], it[1], it[3]) for it in enriched[:40]),
+            tuple((it[0], it[1], it[3], self._item_prices.get(it[0].strip().lower(), 0)) for it in enriched[:40]),
             total_qty,
+            est_val,
         )
         if sig == self._render_sig:
             return
@@ -6272,6 +6703,26 @@ class LootView(QWidget):
             row.addWidget(nm_lbl, 1)
             if rlbl:
                 row.addWidget(_make_pill_badge(rlbl, rcol))
+            unit_p = self._item_prices.get(item_name.strip().lower(), 0)
+            if unit_p > 0:
+                val_lbl = QLabel(f"{fmt_compact(unit_p * qty)} k")
+                val_lbl.setStyleSheet(
+                    "color: #f6dc7e; font-size: 9.5px; font-weight: bold; background: transparent; border: none;"
+                )
+                row.addWidget(val_lbl)
+            p_btn = QPushButton("💰")
+            p_btn.setFixedSize(22, 20)
+            p_btn.setCursor(Qt.PointingHandCursor)
+            p_btn.setToolTip(tr("loot_price_tip"))
+            p_btn.setStyleSheet(
+                "QPushButton { background: rgba(34, 40, 50, 190); color: #f2dc7e; "
+                "border: 1px solid #4e5664; border-radius: 3px; font-size: 10px; padding: 0px; }"
+                "QPushButton:hover { border-color: #f6dc7e; background: rgba(70, 62, 34, 220); }"
+            )
+            p_btn.clicked.connect(
+                lambda _c=False, rn=item_name, dn=disp_item: self._edit_item_price(rn, dn)
+            )
+            row.addWidget(p_btn)
             q_lbl = QLabel(f"x{fmt_int(qty)}")
             q_lbl.setStyleSheet(
                 "color: #f2dc7e; background: rgba(66, 54, 22, 165); border: 1px solid #96793b; "
@@ -6765,16 +7216,27 @@ class _BestiaryPeekCard(QFrame):
         p.setRenderHint(QPainter.Antialiasing, True)
         w, h = float(self.width()), float(self.height())
         rect = QRectF(1.0, 1.0, max(1.0, w - 2.0), max(1.0, h - 2.0))
+        cut = 9.0
         path = QPainterPath()
-        path.addRoundedRect(rect, 7.0, 7.0)
+        path.moveTo(rect.left(), rect.top())
+        path.lineTo(rect.right() - cut, rect.top())
+        path.lineTo(rect.right(), rect.top() + cut)
+        path.lineTo(rect.right(), rect.bottom())
+        path.lineTo(rect.left() + cut, rect.bottom())
+        path.lineTo(rect.left(), rect.bottom() - cut)
+        path.closeSubpath()
         p.setClipPath(path)
 
-        # Directional depth gradient: outer edge recedes slightly into obsidian shadow
+        # Directional depth gradient: outer edge recedes into kxm obsidian shadow
         ht = self._hover_t
         bg = QLinearGradient(0.0 if self._dir < 0 else w, 0.0, w if self._dir < 0 else 0.0, 0.0)
-        bg.setColorAt(0.0, QColor(14, 17, 23, int(195 + 35 * ht)))
-        bg.setColorAt(1.0, QColor(24 + int(10 * ht), 29 + int(10 * ht), 37 + int(10 * ht), int(224 + 24 * ht)))
+        bg.setColorAt(0.0, QColor(15, 19, 28, int(212 + 30 * ht)))
+        bg.setColorAt(1.0, QColor(28 + int(12 * ht), 33 + int(12 * ht), 46 + int(12 * ht), int(232 + 20 * ht)))
         p.fillPath(path, bg)
+
+        # kxm inner slanted edge accent blade
+        edge_x = rect.right() - 4.0 if self._dir < 0 else rect.left()
+        p.fillRect(QRectF(edge_x, rect.top(), 4.0, h), QColor(246, 220, 126, int(72 + 120 * ht)))
 
         stone = load_texture_qpixmap("np_window")
         if stone is not None and not stone.isNull():
@@ -6832,11 +7294,11 @@ class _BestiaryHeroCard(QFrame):
         left_col.setAlignment(Qt.AlignVCenter | Qt.AlignHCenter)
 
         self._pic_frame = QFrame()
-        self._pic_frame.setFixedSize(124, 124)
+        self._pic_frame.setFixedSize(134, 134)
         self._pic_frame.setStyleSheet(
             "QFrame { background: qradialgradient(cx:0.5, cy:0.45, radius:0.65, "
-            "stop:0 #233042, stop:0.65 #131a24, stop:1 #0b0f16); "
-            "border: 1px solid #8a7549; border-radius: 9px; }"
+            "stop:0 #263548, stop:0.65 #131a24, stop:1 #0b0f16); "
+            "border: 1.5px solid #c6aa66; border-radius: 9px; }"
         )
         pl = QVBoxLayout(self._pic_frame)
         pl.setContentsMargins(4, 4, 4, 4)
@@ -6916,8 +7378,9 @@ class _BestiaryHeroCard(QFrame):
     def _make_kpi_tile(icon_key: str, tint: str) -> tuple[QFrame, QLabel, QLabel]:
         tile = QFrame()
         tile.setStyleSheet(
-            "QFrame { background: rgba(11, 15, 21, 205); border: 1px solid rgba(80, 94, 110, 115); "
-            "border-radius: 5px; }"
+            f"QFrame {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            f"stop:0 rgba(22, 27, 38, 224), stop:1 rgba(12, 16, 24, 236)); "
+            f"border: 1px solid rgba(86, 102, 122, 125); border-left: 3px solid {tint}; border-radius: 5px; }}"
         )
         lay = QVBoxLayout(tile)
         lay.setContentsMargins(7, 4, 7, 5)
@@ -6951,7 +7414,7 @@ class _BestiaryHeroCard(QFrame):
         if narrow == self._narrow:
             return
         self._narrow = narrow
-        sz = 96 if narrow else 124
+        sz = 102 if narrow else 134
         self._pic_frame.setFixedSize(sz, sz)
         if self._entry is not None:
             self.set_entry(self._entry)
@@ -6970,7 +7433,7 @@ class _BestiaryHeroCard(QFrame):
         else:
             self._accent = "#66cdd9"
 
-        img_sz = 86 if self._narrow else 114
+        img_sz = 92 if self._narrow else 124
         pm = load_monster_qpixmap(
             breed_id=entry.get("breed_id"),
             name=str(entry.get("name") or ""),
@@ -7113,70 +7576,82 @@ class _BestiaryHeroCard(QFrame):
         p.setRenderHint(QPainter.Antialiasing, True)
         w, h = float(self.width()), float(self.height())
         outer = QRectF(1.0, 1.0, max(1.0, w - 2.0), max(1.0, h - 2.0))
+        cut = 13.0
         plaque = QPainterPath()
-        plaque.addRoundedRect(outer, 9.0, 9.0)
+        plaque.moveTo(outer.left(), outer.top())
+        plaque.lineTo(outer.right() - cut, outer.top())
+        plaque.lineTo(outer.right(), outer.top() + cut)
+        plaque.lineTo(outer.right(), outer.bottom())
+        plaque.lineTo(outer.left() + cut, outer.bottom())
+        plaque.lineTo(outer.left(), outer.bottom() - cut)
+        plaque.closeSubpath()
         p.setClipPath(plaque)
 
-        # Rich Wakfu obsidian-slate base gradient
-        bg = QLinearGradient(0.0, outer.top(), 0.0, outer.bottom())
-        bg.setColorAt(0.0, QColor(36, 42, 52, 246))
-        bg.setColorAt(0.45, QColor(22, 26, 34, 248))
-        bg.setColorAt(1.0, QColor(15, 18, 24, 250))
+        # Rich kxm obsidian diagonal base gradient
+        bg = QLinearGradient(0.0, outer.top(), w, outer.bottom())
+        bg.setColorAt(0.0, QColor(34, 40, 56, 248))
+        bg.setColorAt(0.50, QColor(18, 22, 32, 250))
+        bg.setColorAt(1.0, QColor(24, 24, 36, 252))
         p.fillPath(plaque, bg)
 
-        # Subtle Wakfu stone texture overlay (gracefully skipped if Wakfu isn't installed)
-        stone = load_texture_qpixmap("np_window")
-        if stone is not None and not stone.isNull():
-            p.setOpacity(0.15)
-            p.drawPixmap(
-                outer.toRect(),
-                stone.scaled(max(1, int(w)), max(1, int(h)), Qt.IgnoreAspectRatio, Qt.SmoothTransformation),
-            )
-            p.setOpacity(1.0)
+        # Signature kxm diagonal speed-slash bands
+        p.setPen(Qt.NoPen)
+        for xf, wf, alp in ((0.44, 0.14, 15), (0.64, 0.06, 14)):
+            sl = QPainterPath()
+            sl.moveTo(w * xf, 0.0)
+            sl.lineTo(w * (xf + wf), 0.0)
+            sl.lineTo(w * (xf + wf) - h * 0.42, h)
+            sl.lineTo(w * xf - h * 0.42, h)
+            sl.closeSubpath()
+            p.fillPath(sl, QColor(255, 242, 196, alp))
 
         # Arcane radial aura behind left portrait medallion
         acc = QColor(self._accent)
-        cx = 64.0 if self._narrow else 78.0
-        aura = QRadialGradient(cx, h * 0.48, 150.0)
-        aura.setColorAt(0.0, QColor(acc.red(), acc.green(), acc.blue(), 72))
-        aura.setColorAt(0.55, QColor(acc.red(), acc.green(), acc.blue(), 22))
+        cx = 64.0 if self._narrow else 80.0
+        aura = QRadialGradient(cx, h * 0.48, 165.0)
+        aura.setColorAt(0.0, QColor(acc.red(), acc.green(), acc.blue(), 88))
+        aura.setColorAt(0.55, QColor(acc.red(), acc.green(), acc.blue(), 26))
         aura.setColorAt(1.0, QColor(0, 0, 0, 0))
         p.fillPath(plaque, aura)
 
-        # Top metallic sheen + gold-to-teal accent hairline
-        sheen = QLinearGradient(0.0, outer.top(), 0.0, outer.top() + 20.0)
-        sheen.setColorAt(0.0, QColor(242, 222, 156, 44))
-        sheen.setColorAt(1.0, QColor(242, 222, 156, 0))
-        p.fillRect(QRectF(outer.left(), outer.top(), outer.width(), 20.0), sheen)
+        # Bold slanted left kxm metallic accent blade
+        blade = QPainterPath()
+        blade.moveTo(outer.left(), outer.top())
+        blade.lineTo(outer.left() + 10.5, outer.top())
+        blade.lineTo(outer.left() + 4.0, outer.bottom())
+        blade.lineTo(outer.left(), outer.bottom())
+        blade.closeSubpath()
+        bg_b = QLinearGradient(0.0, outer.top(), 0.0, outer.bottom())
+        bg_b.setColorAt(0.0, QColor("#fff7d6"))
+        bg_b.setColorAt(0.38, acc)
+        bg_b.setColorAt(1.0, acc.darker(150))
+        p.fillPath(blade, bg_b)
 
+        # Right champagne-gold kxm tooth
+        tooth = QPainterPath()
+        tooth.moveTo(outer.right() - 6.0, outer.top() + cut)
+        tooth.lineTo(outer.right(), outer.top() + cut)
+        tooth.lineTo(outer.right(), outer.bottom())
+        tooth.lineTo(outer.right() - 2.5, outer.bottom())
+        tooth.closeSubpath()
+        p.fillPath(tooth, QColor(255, 229, 116, 200))
+
+        # Top metallic sheen + gold-to-cyan energy hairline
         top_bar = QLinearGradient(outer.left(), 0.0, outer.right(), 0.0)
-        top_bar.setColorAt(0.0, QColor(232, 209, 137, 0))
-        top_bar.setColorAt(0.28, QColor(232, 209, 137, 220))
-        top_bar.setColorAt(0.72, QColor(98, 202, 214, 175))
-        top_bar.setColorAt(1.0, QColor(98, 202, 214, 0))
-        p.fillRect(QRectF(outer.left(), outer.top(), outer.width(), 2.0), top_bar)
+        top_bar.setColorAt(0.0, QColor("#ffe574"))
+        top_bar.setColorAt(0.45, QColor("#fff6cc"))
+        top_bar.setColorAt(1.0, QColor("#48c9e0"))
+        p.fillRect(QRectF(outer.left(), outer.top(), outer.width(), 2.2), top_bar)
 
         p.setClipping(False)
-        # Outer gilded border + soft inner inset highlight
+        # Dual-tone metallic chamfered outline
+        trim = QLinearGradient(outer.left(), outer.top(), outer.right(), outer.bottom())
+        trim.setColorAt(0.0, QColor("#ffe574"))
+        trim.setColorAt(0.5, acc)
+        trim.setColorAt(1.0, QColor("#48c9e0"))
         p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(QColor(124, 108, 69, 225), 1.2))
+        p.setPen(QPen(trim, 1.5))
         p.drawPath(plaque)
-        inner = outer.adjusted(1.5, 1.5, -1.5, -1.5)
-        p.setPen(QPen(QColor(255, 245, 215, 26), 1.0))
-        p.drawRoundedRect(inner, 7.5, 7.5)
-
-        # Crisp gold Wakfu corner filigree ticks
-        p.setPen(QPen(QColor(236, 214, 142, 185), 1.5))
-        clen = 9.0
-        l, t, r, b = outer.left() + 3.0, outer.top() + 3.0, outer.right() - 3.0, outer.bottom() - 3.0
-        for px, py, dx, dy in (
-            (l, t, clen, clen),
-            (r, t, -clen, clen),
-            (l, b, clen, -clen),
-            (r, b, -clen, -clen),
-        ):
-            p.drawLine(QPointF(px, py), QPointF(px + dx, py))
-            p.drawLine(QPointF(px, py), QPointF(px, py + dy))
         p.end()
 
 
@@ -8057,13 +8532,39 @@ class SplitsView(QWidget):
                 "color: #f6e29c; font-size: 10px; font-weight: bold; background: transparent; border: none;"
             )
             rm_lay.addWidget(rm_hdr)
+            if ref_rooms and len(stopwatch.room_splits) <= len(ref_rooms):
+                last_idx = len(stopwatch.room_splits) - 1
+                cum_d = float(stopwatch.room_splits[last_idx]["split_s"]) - ref_rooms[last_idx]
+                pcol = "#7ee08f" if cum_d <= 0 else "#ef7b82"
+                ptxt = (
+                    tr("splits_pace_ahead", delta=fmt_stopwatch(abs(cum_d)))
+                    if cum_d <= 0
+                    else tr("splits_pace_behind", delta=fmt_stopwatch(abs(cum_d)))
+                )
+                pace_lbl = QLabel(ptxt)
+                pace_lbl.setStyleSheet(
+                    f"color: {pcol}; font-size: 9.5px; font-weight: bold; "
+                    f"background: rgba(16, 22, 30, 200); border: 1px solid {pcol}; "
+                    "border-radius: 4px; padding: 2px 6px;"
+                )
+                rm_lay.addWidget(pace_lbl)
+            max_rm_s = max([float(r["room_s"]) for r in stopwatch.room_splits] + [1.0])
             for idx, r in enumerate(stopwatch.room_splits):
                 delta_html = ""
+                bar_col = "#38b2c4"
                 if idx < len(ref_rooms):
                     d = float(r["split_s"]) - ref_rooms[idx]
                     dcol = "#7ee08f" if d <= 0 else "#ef7b82"
                     dsgn = "-" if d <= 0 else "+"
-                    delta_html = f' <b style="color:{dcol};">({dsgn}{fmt_stopwatch(abs(d))})</b>'
+                    bar_col = dcol
+                    prev_ref = ref_rooms[idx - 1] if idx > 0 else 0.0
+                    rm_d = float(r["room_s"]) - max(0.0, ref_rooms[idx] - prev_ref)
+                    rm_sgn = "-" if rm_d <= 0 else "+"
+                    rm_d_txt = tr("splits_room_delta", sign=rm_sgn, delta=fmt_stopwatch(abs(rm_d)))
+                    delta_html = (
+                        f' <b style="color:{dcol};">({dsgn}{fmt_stopwatch(abs(d))})</b>'
+                        f' <span style="color:{dcol}; font-size:9px;">[{html.escape(rm_d_txt)}]</span>'
+                    )
                 rlbl = QLabel(
                     f'<b style="color:#f2dc7e;">{html.escape(tr("splits_room_row", n=r["room"]))}</b> '
                     f'<span style="color:#e6eef4;">{html.escape(localized_record_label(str(r["label"]), kind="fight"))}</span> · '
@@ -8074,6 +8575,16 @@ class SplitsView(QWidget):
                 rlbl.setTextFormat(Qt.RichText)
                 rlbl.setStyleSheet("font-size: 10px; background: transparent; border: none;")
                 rm_lay.addWidget(rlbl)
+                pbar = QProgressBar()
+                pbar.setFixedHeight(4)
+                pbar.setTextVisible(False)
+                pbar.setRange(0, 100)
+                pbar.setValue(max(4, min(100, int(round((float(r["room_s"]) * 100.0) / max_rm_s)))))
+                pbar.setStyleSheet(
+                    "QProgressBar { background: rgba(18, 24, 32, 200); border: none; border-radius: 2px; }"
+                    f"QProgressBar::chunk {{ background: {bar_col}; border-radius: 2px; }}"
+                )
+                rm_lay.addWidget(pbar)
             self.list_layout.addWidget(rm_card)
 
         if not items:
@@ -8767,7 +9278,10 @@ class DetachedModuleWindow(WakfuWindow):
             )
             self.content_layout.addWidget(self.alerts_view, 1)
         elif self.kind == "loot":
-            self.loot_view = LootView()
+            self.loot_view = LootView(
+                on_set_goal=main.set_farm_goal,
+                on_set_price=main.set_item_price,
+            )
             self.content_layout.addWidget(self.loot_view, 1)
         elif self.kind == "party":
             self.party_view = PartyView()
@@ -9019,7 +9533,14 @@ class DetachedModuleWindow(WakfuWindow):
                 self.mini_lbl.setText(f"{c_txt}{sep}{d_full}")
         elif self.loot_view is not None:
             glb = state.global_session_summary(now_wall)
-            self.loot_view.update_loot(fight, ses, glb, rebuild=rebuild_lists)
+            self.loot_view.update_loot(
+                fight,
+                ses,
+                glb,
+                rebuild=rebuild_lists,
+                farm_goal=self.main.cfg.get("farm_goal"),
+                item_prices=self.main.cfg.get("item_prices"),
+            )
             if ses.recent_drops:
                 q_top, nm_top = ses.recent_drops[0]
                 self.mini_lbl.setText(
@@ -9952,6 +10473,39 @@ class _HeroArtStage(QWidget):
             hx = (self.width() - scaled_hero.width()) // 2
             hy = max(4, self.height() - scaled_hero.height() - 6)
             p.drawPixmap(hx, hy, scaled_hero)
+        else:
+            # Polished kxm standby medallion when waiting for Wakfu chat log
+            cx, cy = w * 0.5, h * 0.48
+            rad = min(w, h) * 0.27
+            halo = QRadialGradient(cx, cy, rad * 1.9)
+            halo.setColorAt(0.0, QColor(self._accent.red(), self._accent.green(), self._accent.blue(), 95))
+            halo.setColorAt(0.6, QColor(246, 220, 126, 36))
+            halo.setColorAt(1.0, QColor(0, 0, 0, 0))
+            p.setPen(Qt.NoPen)
+            p.setBrush(halo)
+            p.drawEllipse(QPointF(cx, cy), rad * 1.9, rad * 1.9)
+
+            sphere = QRadialGradient(cx - rad * 0.25, cy - rad * 0.25, rad * 1.2)
+            sphere.setColorAt(0.0, QColor(42, 50, 66, 235))
+            sphere.setColorAt(0.65, QColor(18, 22, 32, 242))
+            sphere.setColorAt(1.0, QColor(9, 12, 18, 248))
+            p.setBrush(sphere)
+            p.setPen(QPen(QColor("#f6dc7e"), 1.6))
+            p.drawEllipse(QPointF(cx, cy), rad, rad)
+
+            d_pm = load_dofus_qpixmap(self._dofus_key, max(24, int(rad * 1.35)))
+            if d_pm is None or d_pm.isNull():
+                d_pm = load_game_qpixmap("battle", max(22, int(rad * 1.15)), "#fae492")
+            if d_pm is not None and not d_pm.isNull():
+                p.drawPixmap(int(cx - d_pm.width() * 0.5), int(cy - d_pm.height() * 0.5), d_pm)
+
+            p.setFont(QFont("Segoe UI", 8, QFont.Bold))
+            idle_txt = tr("waiting_wakfu")
+            tr_r = QRectF(8.0, cy + rad + 5.0, w - 16.0, 18.0)
+            p.setPen(QColor(4, 6, 12, 220))
+            p.drawText(tr_r.translated(1.0, 1.2), Qt.AlignHCenter | Qt.AlignTop, idle_txt)
+            p.setPen(QColor("#f6e4a8"))
+            p.drawText(tr_r, Qt.AlignHCenter | Qt.AlignTop, idle_txt)
 
         p.setClipping(False)
         trim = QLinearGradient(rect.left(), rect.top(), rect.right(), rect.bottom())
@@ -10580,7 +11134,9 @@ class WakfuHubWindow(WakfuWindow):
             if pm is not None and not pm.isNull():
                 fb.setIcon(QIcon(pm))
                 fb.setIconSize(pm.size())
-            fb.clicked.connect(lambda _c=False, lc=code: self.main.set_language(lc))
+            fb.clicked.connect(
+                lambda _c=False, lc=code: self.main.set_language(lc, prompt_voice=True, parent=self)
+            )
             self._lang_btns[code] = fb
             lang_row.addWidget(fb)
         t_row.addWidget(lang_frame)
@@ -11124,6 +11680,8 @@ class _DockTabProxy:
 class OverlayWindow(WakfuWindow):
     """Main resizable Wakfu-styled read-only overlay and panel coordinator."""
 
+    _monster_art_ready_sig = pyqtSignal()
+
     def __init__(
         self,
         base_dir: Path | None = None,
@@ -11134,6 +11692,8 @@ class OverlayWindow(WakfuWindow):
         self.cfg_path, self.cfg = ensure_defaults(self.base_dir)
         set_i18n_language(str(self.cfg.get("language", "es")))
         set_wakfu_dir(str(self.cfg.get("wakfu_dir", "")).strip() or None)
+        set_monster_cache_dir(self.base_dir / "monster_cache")
+        set_monster_cdn_enabled(bool(self.cfg.get("monster_cdn_portraits", True)))
 
         cfg_log = str(self.cfg.get("log_path", "")).strip()
         resolved_log = (
@@ -11168,6 +11728,7 @@ class OverlayWindow(WakfuWindow):
         self._last_drop_alert_total: int = self.state.session.drops_count
         self._farm_goal_alerted_key: tuple[str, int] | None = None
         self._last_state_expire_seq: int = self.state.state_expire_seq
+        self._last_state_alert_seq: int = self.state.state_alert_seq
         self._unread_alerts: int = 0
         self._quitting_app: bool = False
         self._hub_dofus_sig: str | None = None
@@ -11177,12 +11738,22 @@ class OverlayWindow(WakfuWindow):
         )
         self._last_pb_fight_num: int | None = None
         self._last_char_switch_seq: int = self.state.character_switch_seq
-        self.narrator = NarratorEngine(self.base_dir)
+        self.narrator = NarratorEngine(
+            self.base_dir,
+            voice_lang=str(self.cfg.get("narrator_voice_lang", "") or ""),
+        )
         self.narrator.last_event_seq = self.state.combat_event_seq
         self.narrator_toast = NarratorToastWindow()
         self.pill_hud = PillHudWindow()
         self._last_delta_seq: int = self.state.floating_delta_seq
         self._last_xp_gain_seq: int = self.state.xp_gain_seq
+        self._last_ko_vfx_seq: int = self.state.combat_event_seq
+        self._last_class_vfx_seq: int = self.state.combat_event_seq
+        self._active_beliade_dragon: str = ""
+        self._beliade_belaura_pending: bool = False
+        self._anutrof_drhell_cycle: int = 0
+        self._vfx_preview_token: int = 0
+        self._last_unread_alerts_rendered: int = -1
         self.delta_overlay = FloatingDeltaOverlayWindow(
             on_position_saved=self.set_delta_overlay_position,
             on_calibration_closed=self._refresh_ui,
@@ -11193,7 +11764,15 @@ class OverlayWindow(WakfuWindow):
             side=str(self.cfg.get("delta_overlay_side", "right")),
         )
         self.screen_vignette = ScreenVignetteOverlayWindow()
+        self.class_vfx_overlay = ClassVfxOverlayWindow(base_dir=self.base_dir)
         self.xp_banner = XpProgressBannerWindow()
+        self.timeline_overlay = CombatTimelineOverlayWindow(
+            on_position_saved=self.set_timeline_overlay_position,
+        )
+        self.timeline_overlay.configure(
+            screen_index=int(self.cfg.get("pills_screen_index", 0)),
+            pos_cfg=self.cfg.get("timeline_overlay_pos"),
+        )
 
         super().__init__(
             title=tr("waiting_log"),
@@ -11202,6 +11781,13 @@ class OverlayWindow(WakfuWindow):
             on_geometry_changed=self._save_main_geometry,
             snap_provider=lambda: self._sibling_rects_for(self),
         )
+        self._monster_art_refresh_timer = QTimer(self)
+        self._monster_art_refresh_timer.setSingleShot(True)
+        self._monster_art_refresh_timer.setInterval(160)
+        self._monster_art_refresh_timer.timeout.connect(self._on_monster_art_ready)
+        self._monster_art_ready_sig.connect(self._monster_art_refresh_timer.start)
+        self._monster_art_listener = lambda _gid: self._monster_art_ready_sig.emit()
+        register_monster_art_listener(self._monster_art_listener)
 
         self._build_main_body()
         self.apply_saved_geometry(self.cfg.get("window"), (720, 405), (24, 24))
@@ -11405,7 +11991,10 @@ class OverlayWindow(WakfuWindow):
             on_reset_global=self.reset_global_session,
         )
 
-        self.loot_view = LootView()
+        self.loot_view = LootView(
+            on_set_goal=self.set_farm_goal,
+            on_set_price=self.set_item_price,
+        )
         self.party_view = PartyView()
         self.splits_view = SplitsView(
             self._save_dungeon_split,
@@ -12340,6 +12929,7 @@ class OverlayWindow(WakfuWindow):
         self.cfg["screen_flash_enabled"] = flag
         save_config(self.cfg_path, self.cfg)
         if not flag:
+            self._vfx_preview_token += 1
             self.screen_vignette.stop()
         self._refresh_ui()
 
@@ -12399,7 +12989,7 @@ class OverlayWindow(WakfuWindow):
         self._refresh_ui()
 
     def trigger_test_delta_overlay(self) -> None:
-        """Preview incoming hit (armor/HP split), heal, armor pills and screen-edge vignette flash."""
+        """Preview combat pills + full screen VFX chain (shatter, armor hex, heal, normal KO, boss Smash K.O.)."""
         scr_idx = int(self.cfg.get("pills_screen_index", 0))
         self.delta_overlay.configure(
             screen_index=scr_idx,
@@ -12408,7 +12998,57 @@ class OverlayWindow(WakfuWindow):
         )
         self.delta_overlay.trigger_sample()
         if bool(self.cfg.get("screen_flash_enabled", True)):
-            self.screen_vignette.flash("damage_taken", screen_index=scr_idx)
+            self._vfx_preview_token += 1
+            tok = self._vfx_preview_token
+            self.screen_vignette.flash(
+                "damage_taken",
+                screen_index=scr_idx,
+                amount=1850,
+                armor_dmg=600,
+                hp_dmg=1250,
+            )
+            steps = (
+                (950, "armor", {"amount": 950}, None),
+                (1850, "heal", {"amount": 1250}, None),
+                (2750, "ko_normal", {"label": monster_display_name("Badskin", breed_id=1167) or "Badskin", "breed_id": 1167}, "enemykill"),
+                (4050, "ko_epic", {"label": monster_display_name("Jalató Real", breed_id=44) or "Jalató Real", "breed_id": 44}, "bosskill"),
+            )
+            for delay_ms, kind_s, kw, voice_k in steps:
+                def _run(t=tok, k=kind_s, extra=kw, s=scr_idx, vk=voice_k) -> None:
+                    if t == self._vfx_preview_token and bool(self.cfg.get("screen_flash_enabled", True)):
+                        self.screen_vignette.flash(k, screen_index=s, **extra)
+                        if vk and self._enable_audio and bool(self.cfg.get("narrator_voice_enabled", True)):
+                            wav_p = self.narrator.resolve_kill_voice(is_boss=(vk == "bosskill"))
+                            if wav_p is not None:
+                                play_voice_wav(
+                                    wav_p,
+                                    fx_preset=str(self.cfg.get("narrator_voice_fx", "none")),
+                                    volume=float(self.cfg.get("volume", 0.45)),
+                                    priority=-1 if vk == "bosskill" else 0,
+                                )
+                QTimer.singleShot(delay_ms, _run)
+
+    def set_class_vfx_enabled(self, enabled: bool) -> None:
+        """Toggle signature per-class combat VFX overlays."""
+        flag = bool(enabled)
+        self.cfg["class_vfx_enabled"] = flag
+        save_config(self.cfg_path, self.cfg)
+        if not flag:
+            self.class_vfx_overlay.stop()
+        self._refresh_ui()
+
+    def trigger_test_class_vfx(self, variant_key: str = "auto") -> str | None:
+        """Preview a specific class VFX or cycle through the active class's signature effects."""
+        _pk, eff_sex, _cimg = _get_player_art_prefs(
+            self.cfg, self.state.player_name, self.state.player_sex
+        )
+        return self.class_vfx_overlay.trigger_sample(
+            variant_key=variant_key,
+            breed_id=self.state.player_breed,
+            active_dragon=self._active_beliade_dragon,
+            player_sex=eff_sex,
+            screen_index=int(self.cfg.get("pills_screen_index", 0)),
+        )
 
     def set_xp_banner_enabled(self, enabled: bool) -> None:
         """Toggle the centered animated post-combat XP progress bar banner."""
@@ -12424,6 +13064,85 @@ class OverlayWindow(WakfuWindow):
         self.xp_banner.trigger_sample(
             screen_index=int(self.cfg.get("pills_screen_index", 0))
         )
+
+    def set_timeline_overlay_enabled(self, enabled: bool) -> None:
+        flag = bool(enabled)
+        self.cfg["timeline_overlay_enabled"] = flag
+        save_config(self.cfg_path, self.cfg)
+        if not flag:
+            self.timeline_overlay.set_calibrating(False)
+            self.timeline_overlay.hide()
+        self._refresh_ui()
+
+    def set_timeline_overlay_position(self, pos: dict[str, int]) -> None:
+        if isinstance(pos, dict) and "x" in pos and "y" in pos:
+            self.cfg["timeline_overlay_pos"] = {"x": int(pos["x"]), "y": int(pos["y"])}
+            save_config(self.cfg_path, self.cfg)
+
+    def reset_timeline_overlay_position(self) -> None:
+        was_cal = self.timeline_overlay.is_calibrating()
+        if was_cal:
+            self.timeline_overlay.set_calibrating(False)
+        self.cfg["timeline_overlay_pos"] = {}
+        save_config(self.cfg_path, self.cfg)
+        self.timeline_overlay.configure(
+            screen_index=int(self.cfg.get("pills_screen_index", 0)),
+            pos_cfg={},
+        )
+        if was_cal:
+            self.timeline_overlay.set_calibrating(True)
+
+    def toggle_timeline_overlay_calibrate(self) -> None:
+        self.timeline_overlay.configure(
+            screen_index=int(self.cfg.get("pills_screen_index", 0)),
+            pos_cfg=self.cfg.get("timeline_overlay_pos"),
+        )
+        self.timeline_overlay.set_calibrating(not self.timeline_overlay.is_calibrating())
+        self._refresh_ui()
+
+    def trigger_test_timeline_overlay(self) -> None:
+        self.timeline_overlay.configure(
+            screen_index=int(self.cfg.get("pills_screen_index", 0)),
+            pos_cfg=self.cfg.get("timeline_overlay_pos"),
+        )
+        self.timeline_overlay.trigger_sample(
+            screen_index=int(self.cfg.get("pills_screen_index", 0))
+        )
+
+    def set_monster_cdn_portraits(self, enabled: bool) -> None:
+        flag = bool(enabled)
+        self.cfg["monster_cdn_portraits"] = flag
+        save_config(self.cfg_path, self.cfg)
+        set_monster_cdn_enabled(flag)
+        self._on_monster_art_ready()
+
+    def _on_monster_art_ready(self) -> None:
+        """Repaint Bestiary/History/Combat widgets once an async official monster portrait lands."""
+        if self._quitting_app:
+            return
+        dash = self.dashboard_window
+        if dash is not None:
+            for attr in ("history_view", "splits_view", "combat_view", "history_detail_view"):
+                w = getattr(dash, attr, None)
+                if w is None:
+                    continue
+                for sig_name in ("_last_hist_sig", "_render_sig", "_enemy_sig", "_autopsy_sig", "_bestiary_cache_key"):
+                    if hasattr(w, sig_name):
+                        setattr(w, sig_name, None)
+        self._rendered_version = -1
+        self._refresh_ui()
+
+    def trigger_test_full_hud(self) -> None:
+        """Launch a staggered 1-click showcase of all kxm overlays (Narrator, Pills, VFX, Timeline, XP)."""
+        self.trigger_test_narration()
+        for delay_ms, fn in (
+            (140, self.trigger_test_pills),
+            (280, self.trigger_test_timeline_overlay),
+            (420, self.trigger_test_delta_overlay),
+            (560, self.trigger_test_xp_banner),
+            (720, self.trigger_test_class_vfx),
+        ):
+            QTimer.singleShot(delay_ms, lambda f=fn: (not self._quitting_app) and f())
 
     def trigger_test_pills(self) -> None:
         """Display live readable preview cards on the chosen monitor and corner."""
@@ -12543,6 +13262,9 @@ class OverlayWindow(WakfuWindow):
             self.base_dir,
             dofus_key=dkey,
         )
+        cb = QApplication.clipboard()
+        if cb is not None and not card_pm.isNull():
+            cb.setPixmap(card_pm)
         if out_path is not None:
             dest = Path(out_path)
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -12568,6 +13290,161 @@ class OverlayWindow(WakfuWindow):
         )
         return dest
 
+    def copy_discord_summary(
+        self,
+        fight: FightStats | None = None,
+        parent: QWidget | None = None,
+        notify: bool = True,
+    ) -> str:
+        """Format a Discord-ready Markdown group summary and copy it to the system clipboard."""
+        target = fight or self.state.active_or_last_fight
+        if target is None:
+            if notify:
+                _notify(parent or self, tr("btn_copy_discord"), tr("png_no_fight"), icon_name="hourglass")
+            return ""
+        txt = format_discord_party_summary(
+            target,
+            local_name=str(self.state.player_name or ""),
+            hide_name=bool(self.cfg.get("hide_player_name", False)),
+            item_prices=self.cfg.get("item_prices"),
+        )
+        cb = QApplication.clipboard()
+        if cb is not None:
+            cb.setText(txt)
+        if notify:
+            _notify(parent or self, tr("btn_copy_discord"), tr("discord_copied_msg"), icon_name="trophy")
+        return txt
+
+    def set_item_price(self, item_name: str, price: int) -> None:
+        """Persist a manual estimated kamas unit price for a drop item."""
+        key = str(item_name or "").strip().lower()
+        if not key:
+            return
+        prices = self.cfg.setdefault("item_prices", {})
+        if not isinstance(prices, dict):
+            prices = {}
+            self.cfg["item_prices"] = prices
+        val = max(0, int(price))
+        if val > 0:
+            prices[key] = val
+        else:
+            prices.pop(key, None)
+        save_config(self.cfg_path, self.cfg)
+        self._rendered_version = -1
+        self._refresh_ui()
+
+    def _default_activity_profiles(self) -> dict[str, dict[str, Any]]:
+        return {
+            "combat": {"preset": "combat_compact", "opacity": 0.94, "app_skin": "brakmar", "pills_enabled": True},
+            "dungeon": {"preset": "dungeon_farm", "opacity": 0.92, "app_skin": "zinit", "pills_enabled": True},
+            "farm": {"preset": "dungeon_farm", "opacity": 0.88, "app_skin": "amakna", "pills_enabled": True},
+            "chill": {"preset": "full_panel", "opacity": 0.85, "app_skin": "bonta", "pills_enabled": False},
+        }
+
+    def save_activity_profile(self, profile_key: str, parent: QWidget | None = None) -> None:
+        """Snapshot current panels, opacity, skin, and pills toggle into a named activity profile."""
+        key = str(profile_key or "combat").strip().lower()
+        profs = self.cfg.setdefault("activity_profiles", {})
+        if not isinstance(profs, dict):
+            profs = {}
+            self.cfg["activity_profiles"] = profs
+        profs[key] = {
+            "panels": [dict(p) for p in (self.cfg.get("panels") or []) if isinstance(p, dict)],
+            "show_main_window": bool(self.cfg.get("show_main_window", True)),
+            "opacity": float(self.cfg.get("opacity", 0.9)),
+            "app_skin": str(self.cfg.get("app_skin", "default")),
+            "pills_enabled": bool(self.cfg.get("pills_enabled", True)),
+        }
+        self.cfg["active_activity_profile"] = key
+        save_config(self.cfg_path, self.cfg)
+        if parent is not None:
+            _notify(parent, tr(f"prof_{key}") if has_key(f"prof_{key}") else key, tr("prof_saved_msg", name=tr(f"prof_{key}") if has_key(f"prof_{key}") else key), icon_name="collect")
+
+    def apply_activity_profile(self, profile_key: str) -> None:
+        """Apply a saved or built-in activity profile (layout, opacity, skin, and pills)."""
+        key = str(profile_key or "combat").strip().lower()
+        saved = (self.cfg.get("activity_profiles") or {}).get(key)
+        spec = saved if isinstance(saved, dict) else self._default_activity_profiles().get(key)
+        if not isinstance(spec, dict):
+            return
+        if "opacity" in spec:
+            op = max(0.35, min(1.0, float(spec["opacity"])))
+            self.cfg["opacity"] = op
+            self._opacity = op
+            for frame in (
+                getattr(self, "card", None),
+                getattr(getattr(self, "hub_window", None), "card", None),
+                getattr(self.dashboard_window, "shell_frame", None) if self.dashboard_window else None,
+                *(getattr(w, "card", None) for w in self.child_windows.values()),
+            ):
+                if frame is not None and hasattr(frame, "_opacity"):
+                    frame._opacity = op
+                    frame.update()
+        if "app_skin" in spec:
+            self.set_app_skin(str(spec["app_skin"]))
+        if "pills_enabled" in spec:
+            self.set_pills_enabled(bool(spec["pills_enabled"]))
+        if isinstance(spec.get("panels"), list):
+            self._close_all_panels(ensure_hub=False)
+            for p_cfg in spec["panels"]:
+                if isinstance(p_cfg, dict) and p_cfg.get("kind"):
+                    self._spawn_panel(dict(p_cfg))
+            self.cfg["show_main_window"] = bool(spec.get("show_main_window", False))
+        elif spec.get("preset"):
+            self._apply_preset(str(spec["preset"]))
+        self.cfg["active_activity_profile"] = key
+        save_config(self.cfg_path, self.cfg)
+        self._rendered_version = -1
+        self._refresh_ui()
+
+    def _export_backup_zip(self, parent: QWidget | None = None) -> Path | None:
+        default_name = str(self.base_dir / f"krosmolens_backup_{time.strftime('%Y%m%d_%H%M')}.zip")
+        out_path, _ = QFileDialog.getSaveFileName(
+            parent or self, tr("tool_backup_zip"), default_name, "ZIP (*.zip)"
+        )
+        if not out_path:
+            return None
+        try:
+            save_config(self.cfg_path, self.cfg)
+            save_persisted_history(self.history_path, self.state)
+            files = export_backup_zip(self.base_dir, Path(out_path))
+            _notify(
+                parent or self,
+                tr("tool_backup_zip"),
+                tr("backup_saved_msg", files=", ".join(files), path=out_path),
+                icon_name="collect",
+            )
+            return Path(out_path)
+        except Exception as exc:
+            _notify(parent or self, tr("dialog_export_err"), str(exc), icon_name="bell", warning=True)
+            return None
+
+    def _import_backup_zip(self, parent: QWidget | None = None) -> list[str]:
+        in_path, _ = QFileDialog.getOpenFileName(
+            parent or self, tr("tool_restore_zip"), str(self.base_dir), "ZIP (*.zip)"
+        )
+        if not in_path:
+            return []
+        try:
+            restored = import_backup_zip(Path(in_path), self.base_dir)
+            self.cfg_path, self.cfg = ensure_defaults(self.base_dir)
+            self.state.configure_state_rules(dict(self.cfg.get("state_rules", {})))
+            self._sync_alert_config_to_state()
+            self.state.load_history_store(load_persisted_history(self.history_path))
+            self.set_app_skin(str(self.cfg.get("app_skin", "default")))
+            self._rendered_version = -1
+            self._refresh_ui()
+            _notify(
+                parent or self,
+                tr("tool_restore_zip"),
+                tr("backup_restored_msg", files=", ".join(restored)),
+                icon_name="collect",
+            )
+            return restored
+        except Exception as exc:
+            _notify(parent or self, tr("dialog_export_err"), str(exc), icon_name="bell", warning=True)
+            return []
+
     def _delete_record(self, key: str) -> None:
         recs = self.cfg.get("records")
         if isinstance(recs, dict) and key in recs:
@@ -12576,7 +13453,83 @@ class OverlayWindow(WakfuWindow):
             self._rendered_version = -1
             self._refresh_ui()
 
-    def set_language(self, lang: str) -> None:
+    @staticmethod
+    def should_prompt_voice_lang_sync(new_ui_lang: str, current_voice_lang: str) -> bool:
+        """Return True iff switching app UI to `new_ui_lang` has a different available narrator voice pack."""
+        if not has_voice_pack_for(new_ui_lang):
+            return False
+        return normalize_voice_lang(new_ui_lang) != normalize_voice_lang(current_voice_lang)
+
+    def set_narrator_voice_lang(self, lang: str) -> str:
+        """Select narrator voice pack ('es' -> spanish, 'en' -> english) independently of UI language."""
+        norm = normalize_voice_lang(lang)
+        self.cfg["narrator_voice_lang"] = norm
+        save_config(self.cfg_path, self.cfg)
+        self.narrator.set_voice_lang(norm)
+        self._rendered_version = -1
+        self._refresh_ui()
+        if self.dashboard_window is not None and hasattr(self.dashboard_window, "_sync_modes_page"):
+            self.dashboard_window._sync_modes_page(force=True)
+        return norm
+
+    def _build_voice_sync_dialog(
+        self, target_lang: str, cur_v: str, parent: QWidget | None = None
+    ) -> WakfuDialog:
+        """Build the themed confirmation dialog to sync narrator voice with the new UI language."""
+        p_win = parent if (parent is not None and parent.isVisible()) else (
+            self.dashboard_window if (self.dashboard_window is not None and self.dashboard_window.isVisible()) else self
+        )
+        dlg = WakfuDialog(p_win, tr("voice_sync_title"), icon_name="bell", on_top=True)
+        dlg.setFixedWidth(420)
+        target_lbl = tr(f"voice_lang_{target_lang}")
+        cur_lbl = tr(f"voice_lang_{cur_v}")
+
+        msg = QLabel(tr("voice_sync_body", target=target_lbl, current=cur_lbl))
+        msg.setWordWrap(True)
+        msg.setStyleSheet(
+            "color: #f4efe2; font-size: 11px; background: transparent; border: none; padding: 4px 2px;"
+        )
+        dlg.body_layout.addWidget(msg)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        btn_keep = QPushButton(tr("voice_sync_keep", current=cur_lbl))
+        btn_keep.setFixedHeight(32)
+        btn_keep.setCursor(Qt.PointingHandCursor)
+        btn_keep.setStyleSheet(_WAKFU_PILL_OFF)
+        btn_keep.clicked.connect(dlg.reject)
+
+        btn_switch = QPushButton(tr("voice_sync_switch", target=target_lbl))
+        btn_switch.setFixedHeight(32)
+        btn_switch.setCursor(Qt.PointingHandCursor)
+        btn_switch.setStyleSheet(_WAKFU_BTN_HERO_GOLD)
+        btn_switch.clicked.connect(dlg.accept)
+
+        btn_row.addWidget(btn_keep, 1)
+        btn_row.addWidget(btn_switch, 1)
+        dlg.body_layout.addLayout(btn_row)
+        dlg._btn_keep = btn_keep
+        dlg._btn_switch = btn_switch
+        return dlg
+
+    def _prompt_sync_narrator_voice(
+        self, target_lang: str, parent: QWidget | None = None
+    ) -> bool:
+        """Ask the user (in a themed WakfuDialog) whether to switch narrator voice to match the new UI language."""
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return False
+        cur_v = normalize_voice_lang(self.cfg.get("narrator_voice_lang"))
+        if not self.should_prompt_voice_lang_sync(target_lang, cur_v):
+            return False
+        dlg = self._build_voice_sync_dialog(target_lang, cur_v, parent=parent)
+        return dlg.exec_() == QDialog.Accepted
+
+    def set_language(
+        self,
+        lang: str,
+        prompt_voice: bool = False,
+        parent: QWidget | None = None,
+    ) -> None:
         """Switch UI language across KrosmoLens dock, HUB, orb, floating widgets, and 2nd-screen dashboard."""
         clean = set_i18n_language(lang)
         self.cfg["language"] = clean
@@ -12622,6 +13575,12 @@ class OverlayWindow(WakfuWindow):
         self._refresh_ui()
         if self.dashboard_window is not None and not self.dashboard_window.isVisible():
             self.dashboard_window.refresh(True, time.monotonic())
+
+        if prompt_voice and self.should_prompt_voice_lang_sync(
+            clean, str(self.cfg.get("narrator_voice_lang", ""))
+        ):
+            if self._prompt_sync_narrator_voice(clean, parent=parent):
+                self.set_narrator_voice_lang(clean)
 
     def open_dashboard(self, hide_overlay: bool = False) -> Any:
         """Open the standalone Full-Window Second-Screen Mode (No Overlay)."""
@@ -12982,6 +13941,10 @@ class OverlayWindow(WakfuWindow):
             self.narrator.last_event_seq = self.state.combat_event_seq
             self._last_delta_seq = self.state.floating_delta_seq
             self._last_xp_gain_seq = self.state.xp_gain_seq
+            self._last_ko_vfx_seq = self.state.combat_event_seq
+            self._last_class_vfx_seq = self.state.combat_event_seq
+            self._active_beliade_dragon = ""
+            self._beliade_belaura_pending = False
             self.pill_hud.reset_tracking()
             self.history_view.close_detail()
             self._rendered_version = -1
@@ -13072,6 +14035,33 @@ class OverlayWindow(WakfuWindow):
                     volume=max(0.14, float(self.cfg.get("volume", 0.45)) * 0.55)
                 )
 
+        if self.state.state_alert_seq > self._last_state_alert_seq:
+            self._last_state_alert_seq = self.state.state_alert_seq
+            sa = self.state.last_state_alert
+            if isinstance(sa, dict):
+                s_disp = state_display_name(str(sa.get("state", "")))
+                t_disp = str(sa.get("target", ""))
+                msg_txt = (
+                    tr("state_alert_lvl_msg", state=s_disp, lvl=sa.get("level", 1), target=t_disp)
+                    if sa.get("reason") == "level"
+                    else tr("state_alert_rem_msg", state=s_disp, target=t_disp, rem=sa.get("remaining_turns", 1))
+                )
+                self.state.push_custom_alert("Estado", t_disp or "KrosmoLens", msg_txt, f"state:{sa.get('reason', 'alert')}")
+                if self._enable_audio and bool(self.cfg.get("state_expire_sound", True)):
+                    play_state_expire_chime(
+                        volume=max(0.20, float(self.cfg.get("volume", 0.45)) * 0.72)
+                    )
+                if (
+                    bool(sa.get("flash", True))
+                    and bool(self.cfg.get("screen_flash_enabled", True))
+                    and hasattr(self, "screen_vignette")
+                ):
+                    scr_idx = int(self.cfg.get("pills_screen_index", 0))
+                    self.screen_vignette.flash(
+                        "damage_taken" if not sa.get("is_player", True) else "heal",
+                        screen_index=scr_idx,
+                    )
+
         if self.state.fight_history:
             new_fights_saved = False
             for hist_f in self.state.fight_history:
@@ -13104,8 +14094,12 @@ class OverlayWindow(WakfuWindow):
                 self.xp_banner.hide()
             if self.delta_overlay.isVisible() and not self.delta_overlay.is_calibrating():
                 self.delta_overlay.hide()
+            if self.timeline_overlay.isVisible() and not self.timeline_overlay.is_calibrating():
+                self.timeline_overlay.hide()
             if self.screen_vignette.isVisible():
                 self.screen_vignette.stop()
+            if self.class_vfx_overlay.isVisible():
+                self.class_vfx_overlay.stop()
 
         if self.state.floating_delta_seq > self._last_delta_seq:
             prev_seq = self._last_delta_seq
@@ -13131,7 +14125,251 @@ class OverlayWindow(WakfuWindow):
                                 hp_dmg=int(ev.get("hp_dmg", 0)),
                             )
                         if flash_on:
-                            self.screen_vignette.flash(ev_kind, screen_index=scr_idx)
+                            self.screen_vignette.flash(
+                                ev_kind,
+                                screen_index=scr_idx,
+                                amount=int(ev["amount"]),
+                                armor_dmg=int(ev.get("armor_dmg", 0)),
+                                hp_dmg=int(ev.get("hp_dmg", 0)),
+                            )
+                        if bool(self.cfg.get("class_vfx_enabled", True)) and hud_allowed:
+                            cv_k = resolve_class_action_vfx(
+                                self.state.player_breed,
+                                ev_kind,
+                                active_dragon=self._active_beliade_dragon,
+                                hp_dmg=int(ev.get("hp_dmg", 0)),
+                            )
+                            if cv_k:
+                                self.class_vfx_overlay.trigger(
+                                    cv_k,
+                                    screen_index=scr_idx,
+                                    cooldown_s=1.8,
+                                    now_wall=now_m,
+                                )
+
+        if self.state.combat_event_seq > self._last_ko_vfx_seq:
+            prev_ko_seq = self._last_ko_vfx_seq
+            self._last_ko_vfx_seq = self.state.combat_event_seq
+            scr_idx = int(self.cfg.get("pills_screen_index", 0))
+            vfx_on = bool(self.cfg.get("screen_flash_enabled", True)) and hud_allowed
+            voice_on = self._enable_audio and bool(self.cfg.get("narrator_voice_enabled", True))
+            if vfx_on or voice_on:
+                active_f = self.state.current_fight or (
+                    self.state.fight_history[-1] if self.state.fight_history else None
+                )
+                ko_targets: list[str] = []
+                had_victory_ev = False
+                for cev in self.state.combat_events:
+                    if int(cev.get("seq", 0)) <= prev_ko_seq:
+                        continue
+                    ctype = cev.get("kind")
+                    if ctype == "enemy_ko":
+                        t_one = str(cev.get("target") or "").strip()
+                        if t_one:
+                            ko_targets.append(t_one)
+                    elif ctype == "fight_end" and cev.get("victory"):
+                        had_victory_ev = True
+                        for fk in (cev.get("final_kos") or []):
+                            t_f = str(fk or "").strip()
+                            if t_f:
+                                ko_targets.append(t_f)
+                if ko_targets:
+                    epic_hit: tuple[str, int | None] | None = None
+                    normals: list[tuple[str, int | None]] = []
+                    for tgt in ko_targets:
+                        bid = active_f.enemy_breeds.get(tgt) if active_f is not None else None
+                        disp_nm = monster_display_name(tgt, breed_id=bid) or tgt
+                        if monster_ko_tier(breed_id=bid, name=tgt) == "epic":
+                            epic_hit = (disp_nm, bid)
+                        else:
+                            normals.append((disp_nm, bid))
+                    if epic_hit is not None:
+                        if vfx_on:
+                            self.screen_vignette.flash(
+                                "ko_epic",
+                                screen_index=scr_idx,
+                                label=epic_hit[0],
+                                breed_id=epic_hit[1],
+                            )
+                        if voice_on:
+                            wav_p = self.narrator.resolve_kill_voice(is_boss=True)
+                            if wav_p is not None:
+                                play_voice_wav(
+                                    wav_p,
+                                    fx_preset=str(self.cfg.get("narrator_voice_fx", "none")),
+                                    volume=float(self.cfg.get("volume", 0.45)),
+                                    priority=-1,
+                                )
+                    elif normals:
+                        if vfx_on:
+                            self.screen_vignette.flash(
+                                "ko_normal",
+                                screen_index=scr_idx,
+                                label=normals[-1][0],
+                                breed_id=normals[-1][1],
+                                ko_count=len(normals),
+                            )
+                        # Play alternating enemykill_01/02 for a single normal enemy kill unless superseded by first_blood/multikill/victory
+                        pko = self.narrator._pending_ko
+                        pending_special = bool(
+                            pko is not None
+                            and (pko.get("is_first_blood") or int(pko.get("streak_total", 1)) >= 3)
+                        )
+                        emitted_special = any(
+                            b.category in {"first_blood", "multikill", "victory", "defeat"}
+                            for b in beats
+                        )
+                        if (
+                            voice_on
+                            and len(normals) == 1
+                            and not had_victory_ev
+                            and not pending_special
+                            and not emitted_special
+                        ):
+                            wav_p = self.narrator.resolve_kill_voice(is_boss=False)
+                            if wav_p is not None:
+                                play_voice_wav(
+                                    wav_p,
+                                    fx_preset=str(self.cfg.get("narrator_voice_fx", "none")),
+                                    volume=float(self.cfg.get("volume", 0.45)),
+                                    priority=0,
+                                )
+
+        if self.state.combat_event_seq > self._last_class_vfx_seq:
+            prev_cv_seq = self._last_class_vfx_seq
+            self._last_class_vfx_seq = self.state.combat_event_seq
+            cls_vfx_on = bool(self.cfg.get("class_vfx_enabled", True)) and hud_allowed
+            scr_idx = int(self.cfg.get("pills_screen_index", 0))
+            p_breed = self.state.player_breed
+            _pk_vfx, eff_sex_vfx, _ci_vfx = _get_player_art_prefs(
+                self.cfg, self.state.player_name, self.state.player_sex
+            )
+            chosen_key: str | None = None
+            chosen_cd = 2.4
+            chosen_prio = 0
+            for cev in self.state.combat_events:
+                if int(cev.get("seq", 0)) <= prev_cv_seq:
+                    continue
+                ckind = cev.get("kind")
+                if ckind == "player_state":
+                    s_name = str(cev.get("name", ""))
+                    if p_breed is None:
+                        inferred = infer_breed_from_state_text(s_name)
+                        if inferred is not None:
+                            p_breed = inferred
+                            self.state.player_breed = inferred
+                            self.state._active_profile.breed_id = inferred
+                    vk, upd_dr = resolve_class_state_vfx(
+                        p_breed,
+                        s_name,
+                        is_aura=bool(cev.get("is_aura", False)),
+                        delta=int(cev.get("delta", 0)),
+                        active_dragon=self._active_beliade_dragon,
+                        player_sex=eff_sex_vfx,
+                        state_level=int(cev.get("level", 0)),
+                        variant_cycle=self._anutrof_drhell_cycle,
+                    )
+                    if upd_dr:
+                        self._active_beliade_dragon = upd_dr
+                        if bool(cev.get("is_aura", False)) and resolve_beliade_dragon_from_text(s_name):
+                            self._beliade_belaura_pending = True
+                    elif vk and chosen_prio < 3:
+                        chosen_key = vk
+                        chosen_cd = (
+                            1.6
+                            if vk.startswith(("zobal_", "sacro_"))
+                            else (1.8 if vk.startswith(("uginak_", "anutrof_", "steamer_")) else 2.0)
+                        )
+                        chosen_prio = 3 if vk.startswith(("osamodas_dragon_", "zobal_", "sacro_", "uginak_", "anutrof_", "steamer_")) else 2
+                elif ckind == "player_spell":
+                    sp_name = str(cev.get("name", ""))
+                    if p_breed is None:
+                        inferred = infer_breed_from_state_text(sp_name)
+                        if inferred is not None:
+                            p_breed = inferred
+                            self.state.player_breed = inferred
+                            self.state._active_profile.breed_id = inferred
+                    vk = resolve_class_action_vfx(
+                        p_breed,
+                        "player_spell",
+                        active_dragon=self._active_beliade_dragon,
+                        spell_name=sp_name,
+                        player_sex=eff_sex_vfx,
+                        variant_cycle=self._anutrof_drhell_cycle,
+                    )
+                    if vk:
+                        if vk.startswith("beliade_"):
+                            self._beliade_belaura_pending = False
+                        sp_prio = 3 if vk.startswith(("beliade_", "osamodas_dragon_", "zobal_", "sacro_", "uginak_", "anutrof_", "steamer_")) else 2
+                        if sp_prio >= chosen_prio:
+                            chosen_key = vk
+                            chosen_cd = (
+                                0.0
+                                if vk.startswith("beliade_")
+                                else (
+                                    1.6
+                                    if vk.startswith(("zobal_", "sacro_"))
+                                    else (1.8 if (vk == "osamodas_jamajam" or vk.startswith(("uginak_", "anutrof_", "steamer_"))) else 2.2)
+                                )
+                            )
+                            chosen_prio = sp_prio
+                elif ckind == "turn_end" and bool(cev.get("is_local", True)):
+                    if p_breed == 20 and self._beliade_belaura_pending:
+                        vk = resolve_class_action_vfx(
+                            p_breed,
+                            "turn_end",
+                            active_dragon=self._active_beliade_dragon,
+                            player_sex=eff_sex_vfx,
+                        )
+                        self._beliade_belaura_pending = False
+                        if vk and chosen_prio < 3:
+                            chosen_key = vk
+                            chosen_cd = 0.0
+                            chosen_prio = 3
+                elif ckind == "player_summon" and chosen_prio < 3:
+                    vk = resolve_class_action_vfx(
+                        p_breed,
+                        "player_summon",
+                        active_dragon=self._active_beliade_dragon,
+                        spell_name=str(cev.get("name", "")),
+                        player_sex=eff_sex_vfx,
+                    )
+                    if vk:
+                        chosen_key = vk
+                        chosen_cd = 1.8
+                        chosen_prio = 2
+                elif ckind == "enemy_ko" and chosen_prio < 2:
+                    vk = resolve_class_action_vfx(
+                        p_breed,
+                        "enemy_ko",
+                        active_dragon=self._active_beliade_dragon,
+                        player_sex=eff_sex_vfx,
+                    )
+                    if vk:
+                        chosen_key = vk
+                        chosen_cd = 2.4
+                        chosen_prio = 1
+                elif ckind == "player_hit" and bool(cev.get("is_crit")) and chosen_prio == 0:
+                    vk = resolve_class_action_vfx(
+                        p_breed,
+                        "big_crit",
+                        active_dragon=self._active_beliade_dragon,
+                        element=str(cev.get("element", "")),
+                        player_sex=eff_sex_vfx,
+                    )
+                    if vk:
+                        chosen_key = vk
+                        chosen_cd = 3.0
+                        chosen_prio = 1
+            if cls_vfx_on and chosen_key:
+                fired = self.class_vfx_overlay.trigger(
+                    chosen_key,
+                    screen_index=scr_idx,
+                    cooldown_s=chosen_cd,
+                    now_wall=now_m,
+                )
+                if fired and chosen_key.startswith("anutrof_"):
+                    self._anutrof_drhell_cycle = (self._anutrof_drhell_cycle + 1) % 5
 
         if self.state.xp_gain_seq > self._last_xp_gain_seq:
             self._last_xp_gain_seq = self.state.xp_gain_seq
@@ -13142,25 +14380,60 @@ class OverlayWindow(WakfuWindow):
                 and hud_allowed
             ):
                 xp_gained = int(xp_ev.get("xp", 0))
-                eta = self.state.level_up_eta(now_m, recent_xp_hint=xp_gained)
+                xp_source = str(xp_ev.get("source", ""))
+                eta = self.state.level_up_eta(
+                    now_m, recent_xp_hint=xp_gained, xp_source_hint=xp_source
+                )
+                is_rift_ev = (xp_source == "rift") or (
+                    xp_source != "quest" and eta.get("mode") == "rift"
+                )
                 self.xp_banner.show_xp_gain(
                     xp_gained=xp_gained,
                     levels=int(xp_ev.get("levels", 0)),
                     prev_pct=float(xp_ev.get("prev_pct", 0.0)),
                     new_pct=float(xp_ev.get("new_pct", 0.0)),
-                    eta_fights=eta.get("fights_left"),
-                    eta_minutes=eta.get("mins_left"),
+                    eta_fights=eta.get("rifts_left") if is_rift_ev else eta.get("normal_fights_left"),
+                    eta_minutes=eta.get("rift_mins_left") if is_rift_ev else eta.get("normal_mins_left"),
                     xp_to_next=int(xp_ev.get("xp_to_next", 0)),
                     screen_index=int(self.cfg.get("pills_screen_index", 0)),
+                    is_rift=is_rift_ev,
+                    rift_waves=int(xp_ev.get("rift_waves", 0)),
+                    alt_normal_fights=eta.get("normal_fights_left") if is_rift_ev else None,
                 )
 
         self._sync_pill_hud(now_m)
+        if hasattr(self, "timeline_overlay"):
+            self.timeline_overlay.update_from_fight(
+                self.state.current_fight,
+                in_fight=bool(self.state.in_fight),
+                enabled=bool(self.cfg.get("timeline_overlay_enabled", True)),
+                hud_allowed=hud_allowed,
+                now_wall=now_m,
+            )
+            if self.timeline_overlay.isVisible() and not self.timeline_overlay.is_calibrating():
+                self.timeline_overlay.set_hover_faded(
+                    self.timeline_overlay.frameGeometry().contains(QCursor.pos())
+                )
 
-        # Refresh heavy Dashboard/Overlay UI immediately on state changes, else at ~300ms for clocks
+        # Refresh heavy Dashboard/Overlay UI immediately on phase transitions, yielding slightly mid-fight during active fullscreen VFX
+        vfx_anim_busy = (
+            self.screen_vignette._anim_timer.isActive()
+            or self.narrator_toast._anim_timer.isActive()
+            or self.class_vfx_overlay._anim_timer.isActive()
+        )
+        phase_sig = (
+            bool(self.state.in_fight),
+            bool(self.state.current_fight.placement_phase) if self.state.current_fight is not None else False,
+            len(self.state.fight_history),
+        )
+        phase_changed = phase_sig != getattr(self, "_last_ui_phase_sig", None)
+        ui_gap = now_m - self._last_ui_refresh_wall
         if (
-            self.state.version != self._rendered_version
-            or (now_m - self._last_ui_refresh_wall) >= 0.30
+            phase_changed
+            or (self.state.version != self._rendered_version and (not vfx_anim_busy or ui_gap >= 0.20))
+            or ui_gap >= 0.30
         ):
+            self._last_ui_phase_sig = phase_sig
             self._last_ui_refresh_wall = now_m
             self._refresh_ui()
             self._refresh_hud_shortcut_pills(now_m)
@@ -13172,32 +14445,36 @@ class OverlayWindow(WakfuWindow):
             and self.state.current_fight is not None
             and self.state.current_fight.placement_phase
         )
-        self._update_header_status(self.state.in_fight, placement=in_placement)
-        hdr_name = player_label(self.cfg, self.state.player_name) or (
-            tr("char_switch_pending") if self.state.awaiting_character else tr("waiting_log")
-        )
-        self.header_title_lbl.setText(hdr_name)
-
-        if self._unread_alerts > 0:
-            self.alert_btn.setIcon(QIcon())
-            self.alert_btn.setText(f"!{self._unread_alerts}")
-            self.alert_btn.setStyleSheet(
-                "QPushButton { background: rgba(216, 179, 90, 60); color: #f2dc7e; "
-                "border: 1px solid #d8b35a; border-radius: 3px; "
-                "font-size: 10px; font-weight: bold; padding: 0px 4px; }"
-                "QPushButton:hover { background: rgba(216, 179, 90, 95); }"
+        overlay_vis = bool(self.isVisible())
+        if overlay_vis:
+            self._update_header_status(self.state.in_fight, placement=in_placement)
+            hdr_name = player_label(self.cfg, self.state.player_name) or (
+                tr("char_switch_pending") if self.state.awaiting_character else tr("waiting_log")
             )
-            self.alert_btn.setToolTip(tr("tip_alerts_unread", n=self._unread_alerts))
-        else:
-            _apply_game_icon(self.alert_btn, "bell", "🔔", 11)
-            self.alert_btn.setStyleSheet(_HDR_BTN_QSS)
-            self.alert_btn.setToolTip(tr("tip_alerts_btn"))
+            if self.header_title_lbl.text() != hdr_name:
+                self.header_title_lbl.setText(hdr_name)
+
+            if self._unread_alerts != self._last_unread_alerts_rendered:
+                self._last_unread_alerts_rendered = self._unread_alerts
+                if self._unread_alerts > 0:
+                    self.alert_btn.setIcon(QIcon())
+                    self.alert_btn.setText(f"!{self._unread_alerts}")
+                    self.alert_btn.setStyleSheet(
+                        "QPushButton { background: rgba(216, 179, 90, 60); color: #f2dc7e; "
+                        "border: 1px solid #d8b35a; border-radius: 3px; "
+                        "font-size: 10px; font-weight: bold; padding: 0px 4px; }"
+                        "QPushButton:hover { background: rgba(216, 179, 90, 95); }"
+                    )
+                    self.alert_btn.setToolTip(tr("tip_alerts_unread", n=self._unread_alerts))
+                else:
+                    _apply_game_icon(self.alert_btn, "bell", "🔔", 11)
+                    self.alert_btn.setStyleSheet(_HDR_BTN_QSS)
+                    self.alert_btn.setToolTip(tr("tip_alerts_btn"))
 
         now_wall = time.monotonic()
         recs = self.cfg.get("records", {})
         ses = self.state.session
         rebuild_lists = self.state.version != self._rendered_version
-        overlay_vis = bool(self.isVisible())
         self.timer_strip.update_timers(
             self.state,
             self.stopwatch,
@@ -13225,6 +14502,7 @@ class OverlayWindow(WakfuWindow):
                 glb,
                 rebuild=rebuild_lists,
                 farm_goal=self.cfg.get("farm_goal"),
+                item_prices=self.cfg.get("item_prices"),
             )
             self.party_view.update_party(
                 fight,
@@ -13771,7 +15049,8 @@ class OverlayWindow(WakfuWindow):
         dlg = StateRuleDialog(self, state_name, rules.get(key))
         if dlg.exec_() == QDialog.Accepted:
             res = dlg.result_rule()
-            if res.get("mode") == "auto":
+            has_alert = bool(res.get("alert_level") or res.get("alert_remaining"))
+            if res.get("mode") == "auto" and not has_alert:
                 rules.pop(key, None)
             else:
                 rules[key] = res
@@ -13878,7 +15157,9 @@ class OverlayWindow(WakfuWindow):
             parent_w = self.dashboard_window if (self.dashboard_window is not None and self.dashboard_window.isVisible()) else self
             dlg = LanguagePickerDialog(parent_w, current_lang=str(self.cfg.get("language", "en")))
             if dlg.exec_() == QDialog.Accepted:
-                self.set_language(dlg.selected_lang)
+                self.set_language(dlg.selected_lang, prompt_voice=False)
+                if has_voice_pack_for(dlg.selected_lang):
+                    self.set_narrator_voice_lang(dlg.selected_lang)
             self.cfg["first_run_language_chosen"] = True
             save_config(self.cfg_path, self.cfg)
         if not bool(self.cfg.get("tutorial_completed", False)):
@@ -14074,8 +15355,12 @@ class OverlayWindow(WakfuWindow):
             self.delta_overlay.close()
         if hasattr(self, "screen_vignette"):
             self.screen_vignette.close()
+        if hasattr(self, "class_vfx_overlay"):
+            self.class_vfx_overlay.close()
         if hasattr(self, "xp_banner"):
             self.xp_banner.close()
+        if hasattr(self, "timeline_overlay"):
+            self.timeline_overlay.close()
         for win in list(self.child_windows.values()):
             win._closing_app = True
             win.close()
@@ -14083,6 +15368,8 @@ class OverlayWindow(WakfuWindow):
         if self._tray_icon is not None:
             self._tray_icon.hide()
             self._tray_icon = None
+        if hasattr(self, "_monster_art_listener"):
+            unregister_monster_art_listener(self._monster_art_listener)
         close_jar_caches()
         super().closeEvent(event)
 

@@ -2474,18 +2474,20 @@ class TestWakfuParser(unittest.TestCase):
                 dash = win.open_dashboard(hide_overlay=True)
                 app.processEvents()
 
-                # 1. Unified 8-tab Full-Window layout + Active States directly inside Left Hero Rail
+                # 1. Unified 8-tab Full-Window layout + Contextual Left Rail adapting to all 8 tabs
                 self.assertEqual(dash.main_stack.count(), 8)
                 hero_rail = dash.hero_stage.parentWidget()
                 self.assertIsNotNone(hero_rail)
-                self.assertTrue(hero_rail.isAncestorOf(dash.states_view))
-                self.assertTrue(hero_rail.isAncestorOf(dash.party_view))
+                self.assertTrue(hero_rail.isAncestorOf(dash.rail_context_card))
+                self.assertEqual(dash.rail_context_stack.count(), 8)
+                for tab_i in range(8):
+                    dash.main_tabs.set_current(tab_i, animate=False, emit=True)
+                    self.assertEqual(dash.rail_context_stack.currentIndex(), tab_i)
                 dash.main_tabs.set_current(0, animate=False, emit=True)
-                self.assertTrue(dash.states_view.isVisibleTo(dash))
-                dash._set_rail_tab(1)
-                self.assertTrue(dash.party_view.isVisibleTo(dash))
-                dash._set_rail_tab(0)
-                self.assertTrue(dash.states_view.isVisibleTo(dash))
+                self.assertTrue(dash.rail_context_card.isVisibleTo(dash))
+                self.assertTrue(hasattr(dash, "modes_test_all_btn"))
+                self.assertIsNotNone(dash.legal_dash_btn.menu())
+                self.assertGreaterEqual(len(dash.legal_dash_btn.menu().actions()), 5)
                 self.assertIsNotNone(dash.combat_view._insp_stack)
                 self.assertEqual(dash.combat_view.view_mode(), "summary")
                 dash.combat_view.set_view_mode("live")
@@ -3702,9 +3704,24 @@ class TestWakfuParser(unittest.TestCase):
         s_chart.resize(260, 88)
         self.assertFalse(s_chart.grab().isNull())
 
-        # 6. Semver comparison & centralized APP_VERSION
+        # 6. Semver comparison, centralized APP_VERSION, and 4-language WhatsNewDialog release banner
         self.assertTrue(kl._parse_semver("v1.2.0") > kl._parse_semver(kl.APP_VERSION))
         self.assertFalse(kl._parse_semver(f"v{kl.APP_VERSION}") > kl._parse_semver(kl.APP_VERSION))
+        import dialogs
+        import i18n
+
+        prev_lang = i18n.get_language()
+        try:
+            for lc in ("es", "en", "fr", "pt"):
+                i18n.set_language(lc)
+                wn = dialogs.WhatsNewDialog(f"v{kl.APP_VERSION}", release_notes="Test notes")
+                self.assertIsNotNone(wn.banner_path)
+                self.assertEqual(wn.banner_path.name, f"whats_new_v{kl.APP_VERSION}_{lc}.png")
+                self.assertIsNotNone(wn.banner_label)
+                self.assertFalse(wn.grab().isNull())
+                wn.close()
+        finally:
+            i18n.set_language(prev_lang)
 
     def test_art_jar_cache_idle_close_and_async_warmup(self) -> None:
         import threading
@@ -3813,10 +3830,10 @@ class TestWakfuParser(unittest.TestCase):
                 win.state.player_name = "Héroe"
                 win.state.in_fight = True
                 win.state.current_fight = f
-                dash.states_view.update_states(win.state, win.cfg, f, force=True)
-                self.assertIn("1", dash.states_view.summary_lbl.text())
-                dash.party_view.update_party(f, win.state.session, time.monotonic(), rebuild=True, local_name="Héroe", only_self=True)
-                self.assertIn("1", dash.party_view.summary_lbl.text())
+                win.states_view.update_states(win.state, win.cfg, f, force=True)
+                self.assertIn("1", win.states_view.summary_lbl.text())
+                win.party_view.update_party(f, win.state.session, time.monotonic(), rebuild=True, local_name="Héroe", only_self=True)
+                self.assertIn("1", win.party_view.summary_lbl.text())
 
                 # Quick display presets & Settings controls
                 win.apply_display_preset("window_only")
@@ -4235,6 +4252,1298 @@ class TestWakfuParser(unittest.TestCase):
                 win.open_dashboard(hide_overlay=True)
                 win.set_hud_shortcut("notes", visible=True)
                 win.set_hud_shortcut("notes", visible=False)
+            finally:
+                app.processEvents()
+                win.close()
+
+    def test_v1_1_features_breakdown_timeline_alerts_profit_prices_discord_profiles_backup(self) -> None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import time
+        from PyQt5.QtWidgets import QApplication
+        import audio
+        import krosmolens
+        from parser import (
+            estimate_drops_value,
+            fight_from_dict,
+            fight_to_dict,
+            format_discord_party_summary,
+        )
+
+        # 1. Target breakdown, timeline, critical state alerts, zone profitability, drop value & Discord summary
+        st = WakfuState()
+        st.configure_state_rules(
+            {
+                "preparación": {
+                    "mode": "turns",
+                    "turns": 2,
+                    "alert_level": 4,
+                    "alert_remaining": 1,
+                    "alert_flash": True,
+                }
+            }
+        )
+        for line in (
+            " INFO 18:00:00,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT",
+            " INFO 18:00:00,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=501 Jefe Jalató breed : 1001 [-1] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (1, 1, 0)}",
+            " INFO 18:00:00,020 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=501 Add Jalató breed : 1002 [-2] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (2, 1, 0)}",
+            " INFO 18:00:00,030 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=501 HeroOne breed : 20 [10] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (3, 1, 0)}",
+            " INFO 18:00:00,040 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=501 AllyTwo breed : 13 [11] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (4, 1, 0)}",
+            " INFO 18:00:01,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] HeroOne: Preparación (Niv. 5)",
+            " INFO 18:00:02,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] HeroOne lanza el hechizo Hidrólisis.",
+            " INFO 18:00:02,100 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Jefe Jalató: -2.000 PdV (agua)",
+            " INFO 18:00:03,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] AllyTwo lanza el hechizo Ejecución.",
+            " INFO 18:00:03,100 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] Jefe Jalató: -3.500 PdV (fuego)",
+            " INFO 18:00:04,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] 20 segundos devueltos para el siguiente turno.",
+            " INFO 18:00:05,000 [AWT-EventQueue-0] (aOr:174) - [Información (juego)] Has ganado 1.000 kamas.",
+            " INFO 18:00:05,100 [AWT-EventQueue-0] (aOr:174) - [Información (juego)] Has recogido 2x Lana de Jalató .",
+            " INFO 18:00:05,200 [AWT-EventQueue-0] (aOr:174) - [Información (juego)] Se ha superado el reto Maníaco.",
+            " INFO 18:00:06,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] HeroOne: +10.000 puntos de XP.",
+            " INFO 18:00:10,000 [AWT-EventQueue-0] (aUV:91) - [FIGHT] End fight with id 501",
+        ):
+            st.feed_line(line)
+
+        # Level alert + remaining-turn alert fired cleanly
+        self.assertGreaterEqual(st.state_alert_seq, 2)
+        self.assertIsNotNone(st.last_state_alert)
+
+        fight = st.last_fight
+        self.assertIsNotNone(fight)
+        assert fight is not None
+        bd = fight.enemy_breakdown("Jefe Jalató")
+        self.assertEqual(bd["total_damage"], 5500)
+        self.assertEqual(dict(bd["by_actor"]), {"AllyTwo": 3500, "HeroOne": 2000})
+        self.assertEqual(dict(bd["by_spell"]), {"Ejecución": 3500, "Hidrólisis": 2000})
+
+        # Round-trip serialization preserves breakdown + notable_states timeline
+        rt = fight_from_dict(fight_to_dict(fight))
+        self.assertEqual(rt.enemy_breakdown("Jefe Jalató")["by_actor"], bd["by_actor"])
+        tl = rt.build_timeline()
+        self.assertGreaterEqual(len(tl), 1)
+        self.assertTrue(any("Preparación" in s for row in tl for s in row["notable_states"]))
+
+        # Drop price estimation + Zone profitability + Discord party summary
+        prices = {"lana de jalató": 5000}
+        self.assertEqual(estimate_drops_value(fight.drops_by_item, prices), 10000)
+        prof = st.zone_profitability_summary(item_prices=prices)
+        self.assertEqual(len(prof), 1)
+        self.assertEqual(prof[0]["est_drops_kamas"], 10000)
+        self.assertGreater(prof[0]["kamas_per_hour"], 0)
+        md = format_discord_party_summary(fight, local_name="HeroOne", item_prices=prices)
+        self.assertIn("AllyTwo", md)
+        self.assertIn("HeroOne", md)
+        self.assertIn("Lana de Jalató", md)
+        self.assertIn("10,000", md)
+
+        # 2. Backup .zip export/import + Activity profiles + UI views
+        app = QApplication.instance() or QApplication(sys.argv)
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            lf = base / "wakfu.log"
+            lf.write_text("", encoding="utf-8")
+            win = krosmolens.OverlayWindow(base_dir=base, log_path=lf, enable_audio=False)
+            try:
+                dash = win.open_dashboard(hide_overlay=True)
+                win.set_item_price("Lana de Jalató", 5000)
+                self.assertEqual(win.cfg["item_prices"]["lana de jalató"], 5000)
+                win.save_activity_profile("farm")
+                self.assertIn("farm", win.cfg["activity_profiles"])
+                win.apply_activity_profile("chill")
+                self.assertEqual(win.cfg["active_activity_profile"], "chill")
+
+                # Backup & restore zip (rejects traversal/unrelated files safely)
+                bak_zip = base / "my_backup.zip"
+                written = audio.export_backup_zip(base, bak_zip)
+                self.assertIn("config.json", written)
+                win.cfg["item_prices"] = {}
+                audio.save_config(win.cfg_path, win.cfg)
+                restored = audio.import_backup_zip(bak_zip, base)
+                self.assertIn("config.json", restored)
+                reloaded_cfg = audio.load_config(win.cfg_path)
+                self.assertEqual(reloaded_cfg["item_prices"]["lana de jalató"], 5000)
+
+                # Dashboard Profitability tab + Timeline tab + Discord summary copy work cleanly
+                win.state.fight_history.append(fight)
+                dash._set_hist_sub_tab(2)
+                self.assertEqual(dash.hist_sub_stack.currentIndex(), 2)
+                dash.combat_view.update_fight(fight, win.state.session, True, time.monotonic())
+                dash.combat_view._set_insp_tab(3)
+                self.assertEqual(dash.combat_view._insp_stack.currentIndex(), 3)
+                copied = win.copy_discord_summary(fight=fight, notify=False)
+                self.assertIn("KrosmoLens", copied)
+
+                # Combat-only Timeline overlay shows only while in_fight=True and hides after combat ends
+                win.cfg["pills_only_when_wakfu_focused"] = False
+                win.timeline_overlay.update_from_fight(
+                    None, in_fight=False, enabled=True, hud_allowed=True, now_wall=time.monotonic()
+                )
+                self.assertFalse(win.timeline_overlay.isVisible())
+                win.timeline_overlay.update_from_fight(
+                    fight, in_fight=True, enabled=True, hud_allowed=True, now_wall=time.monotonic()
+                )
+                self.assertTrue(win.timeline_overlay.isVisible())
+                win.timeline_overlay.update_from_fight(
+                    fight, in_fight=False, enabled=True, hud_allowed=True, now_wall=time.monotonic()
+                )
+                self.assertFalse(win.timeline_overlay.isVisible())
+                win.set_timeline_overlay_position({"x": 900, "y": 140})
+                self.assertEqual(win.cfg["timeline_overlay_pos"], {"x": 900, "y": 140})
+                win.reset_timeline_overlay_position()
+                self.assertEqual(win.cfg["timeline_overlay_pos"], {})
+            finally:
+                app.processEvents()
+                win.close()
+
+    def test_combat_vfx_multilayer_armor_block_shatter_and_boss_smash_ko(self) -> None:
+        """Verify multi-layer combat VFX (block/shatter/hit, heal, armor hex, subtle KO vs Boss Smash K.O.)."""
+        import art as _art
+        import krosmolens
+        import pills_hud as _ph
+        from PyQt5.QtWidgets import QApplication
+
+        app = QApplication.instance() or QApplication([])
+        # Name fallback works even without Wakfu jars (e.g., Linux CI)
+        self.assertEqual(_art.monster_ko_tier(breed_id=None, name="Jefe Jalató"), "epic")
+        self.assertEqual(_art.monster_ko_tier(breed_id=None, name="Excarnus"), "epic")
+        self.assertEqual(_art.monster_ko_tier(breed_id=None, name="Pío Rojo"), "normal")
+
+        vig = _ph.ScreenVignetteOverlayWindow()
+        try:
+            # Multi-layer simultaneous blending without cancelling prior effects
+            vig.flash("damage_taken", amount=1200, armor_dmg=1200, hp_dmg=0)
+            self.assertEqual(vig._layers[-1]["variant"], "block")
+            vig.flash("damage_taken", amount=2400, armor_dmg=700, hp_dmg=1700)
+            self.assertEqual(vig._layers[-1]["variant"], "shatter")
+            vig.flash("armor", amount=900)
+            vig.flash("heal", amount=1350)
+            self.assertEqual(len(vig._layers), 4)
+
+            # Normal KO coalesces rapid kills into Multi-KO count and cycles distinct color themes across separate KOs
+            vig.flash("ko_normal", label="Pío Rojo")
+            vig.flash("ko_normal", label="Jalató")
+            ko_norm = [x for x in vig._layers if x["kind"] == "ko_normal"]
+            self.assertEqual(len(ko_norm), 1)
+            self.assertEqual(ko_norm[0]["ko_count"], 2)
+            first_theme = ko_norm[0]["ko_theme"]["name"]
+            vig.stop()
+            vig.flash("ko_normal", label="Tofu")
+            second_theme = vig._layers[-1]["ko_theme"]["name"]
+            self.assertNotEqual(first_theme, second_theme)
+
+            # Verify exact multikill 3->02, 4->03, 5->04, alternating enemykill_01/02, and bosskill_01
+            import narrator as _nar
+
+            with tempfile.TemporaryDirectory() as vtmp:
+                vbase = Path(vtmp)
+                ev_dir = vbase / "voices" / "events"
+                ev_dir.mkdir(parents=True, exist_ok=True)
+                for fn in (
+                    "first_blood_01.wav",
+                    "multikill_01.wav",
+                    "multikill_02.wav",
+                    "multikill_03.wav",
+                    "multikill_04.wav",
+                    "enemykill_01.wav",
+                    "enemykill_02.wav",
+                    "bosskill_01.wav",
+                ):
+                    (ev_dir / fn).write_bytes(b"RIFF")
+                eng = _nar.NarratorEngine(vbase)
+                self.assertEqual(eng.resolve_kill_voice(is_boss=False).name, "enemykill_01.wav")
+                self.assertEqual(eng.resolve_kill_voice(is_boss=False).name, "enemykill_02.wav")
+                self.assertEqual(eng.resolve_kill_voice(is_boss=False).name, "enemykill_01.wav")
+                self.assertEqual(eng.resolve_kill_voice(is_boss=True).name, "bosskill_01.wav")
+
+                # Consecutive 5 kills inside 15s -> kill 3 uses 02, kill 4 uses 03, kill 5 uses 04!
+                for idx_k, (wt, exp_wav) in enumerate(
+                    ((1.0, None), (3.0, None), (5.0, "multikill_02.wav"), (7.0, "multikill_03.wav"), (9.0, "multikill_04.wav")),
+                    start=1,
+                ):
+                    eng.process_events(
+                        [{"seq": idx_k, "kind": "enemy_ko", "wall": wt, "target": f"Mob{idx_k}", "killer": "Hero", "turn": 1}],
+                        now_wall=wt + 0.05,
+                    )
+                    flushed = eng.process_events([], now_wall=wt + 0.6)
+                    if exp_wav is not None:
+                        self.assertEqual(len(flushed), 1)
+                        self.assertEqual(flushed[0].category, "multikill")
+                        self.assertEqual(flushed[0].voice_path.name, exp_wav)
+
+            # Boss Smash K.O. renders across K-slam, O-slam, hold, and exit frames without error
+            vig.flash("ko_epic", label="Jalató Real", breed_id=44)
+            epic = [x for x in vig._layers if x["kind"] == "ko_epic"][0]
+            for age_s in (0.05, 0.14, 0.28, 0.52, 1.10, 2.05):
+                epic["age"] = age_s
+                epic["started"] = True
+                self.assertFalse(vig.grab().isNull())
+            vig.stop()
+            self.assertEqual(len(vig._layers), 0)
+            self.assertFalse(vig.isVisible())
+        finally:
+            vig.close()
+
+        # Live tick() routes enemy_ko events to ko_normal vs ko_epic
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            log_p = base / "wakfu_chat.log"
+            log_p.write_text("", encoding="utf-8")
+            win = krosmolens.OverlayWindow(base, log_p, enable_audio=False)
+            try:
+                win.cfg["screen_flash_enabled"] = True
+                win.cfg["pills_only_when_wakfu_focused"] = False
+                win.state.feed_line(
+                    " INFO 10:00:00,000 [AWT-EventQueue-0] (aUV:91) - CREATION DU COMBAT"
+                )
+                win.state.feed_line(
+                    " INFO 10:00:00,100 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=777 Hero breed : 9 [1000] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (2, 2, 0)}"
+                )
+                win.state.feed_line(
+                    " INFO 10:00:00,200 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=777 Pío Rojo breed : 1 [-2001] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (4, 4, 0)}"
+                )
+                win.state.feed_line(
+                    " INFO 10:00:00,300 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=777 Jefe Jalató breed : 44 [-2002] isControlledByAI=true obstacleId : -1 join the fight at {Point3 : (5, 5, 0)}"
+                )
+                win.state.feed_line(
+                    " INFO 10:00:02,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] ¡Pío Rojo está fuera de combate!"
+                )
+                win.tick()
+                self.assertTrue(any(l["kind"] == "ko_normal" for l in win.screen_vignette._layers))
+                # Final blow Boss kill where Wakfu ends fight without printing 'está fuera de combate'
+                win.state.feed_line(
+                    " INFO 10:00:05,000 [AWT-EventQueue-0] (aUV:91) - [FIGHT] End fight with id 777"
+                )
+                win.tick()
+                self.assertTrue(any(l["kind"] == "ko_epic" for l in win.screen_vignette._layers))
+            finally:
+                app.processEvents()
+                win.close()
+
+    def test_unified_smash_open_header_overlays_and_cache(self) -> None:
+        import time
+        from PyQt5.QtWidgets import QApplication
+        from i18n import set_language
+        import pills_hud as ph
+
+        app = QApplication.instance() or QApplication([])
+        set_language("es")
+        # 1. Dynamic rarity loot headline + cached Smash vector path identity
+        self.assertEqual(
+            ph._loot_smash_headline([{"qty": 1, "rarity_label": "Mítico", "color": "#f28c28", "rank": 3}]),
+            "¡MÍTICO!",
+        )
+        self.assertEqual(
+            ph._loot_smash_headline([{"qty": 2, "rarity_label": "Común", "color": "#dedad0", "rank": 1}]),
+            "¡BOTÍN!",
+        )
+        p1, r1 = ph._get_smash_text_path("RANKING", 18, 140.0)
+        p2, _ = ph._get_smash_text_path("RANKING", 18, 140.0)
+        self.assertIs(p1, p2)
+        self.assertLessEqual(r1.width(), 145.0)
+
+        # 2. Delta visual split keeps breakdown or localized unit line
+        self.assertEqual(
+            ph._split_delta_visual_text("damage_taken", "-1.450", "🛡 600 Arm. · ❤ 850 PdV"),
+            ("-1.450", "🛡 600 Arm. · ❤ 850 PdV"),
+        )
+        self.assertEqual(ph._split_delta_visual_text("heal", "+1.250 PdV", "")[0], "+1.250")
+        self.assertEqual(ph._split_delta_visual_text("armor", "+650 Arm.", "")[0], "+650")
+
+        # 2b. Zigzag XP conduit sub-path hits exact endpoints & 50% elbow milestone
+        pts = ph.XpProgressBannerWindow._TUBE_PTS
+        _, tip0 = ph._zigzag_subpath(pts, 0.0, 0.0)
+        _, tip50 = ph._zigzag_subpath(pts, 0.0, 0.5)
+        _, tip100 = ph._zigzag_subpath(pts, 0.0, 1.0)
+        self.assertAlmostEqual(tip0.x(), pts[0].x(), places=1)
+        self.assertAlmostEqual(tip50.x(), pts[2].x(), places=1)
+        self.assertAlmostEqual(tip50.y(), pts[2].y(), places=1)
+        self.assertAlmostEqual(tip100.y(), pts[-1].y(), places=1)
+
+        # 3. All 5 redesigned overlays paint cleanly with compact unified dimensions
+        now = time.monotonic()
+        rk = ph._WakfuRankingPillCard({"turns": 2, "top_damage": [("Hero", 3200, False)]}, now, now + 10.0)
+        lt = ph._WakfuLootBundleCard(
+            "#f28c28",
+            [{"qty": 1, "name": "Cinturón", "rarity_label": "Mítico", "color": "#f28c28", "rank": 3}],
+            ["+100 K"],
+            1,
+            now,
+            now + 10.0,
+        )
+        ch = ph._WakfuStatPill("bell", "#c78cf5", "23:45 · AllyOne", "", "Privado", "#ddb3ff", body="Hola!", created_at=now, expires=now + 10.0)
+        tl = ph.CombatTimelineOverlayWindow()
+        tl._load_sample_data()
+        dh = ph._DeltaHandleWindow("damage_taken", "#f25464", "Daño", lambda *_: None, lambda: None)
+        try:
+            self.assertEqual(rk.width(), 248)
+            self.assertEqual(lt.width(), 318)
+            self.assertEqual(ch.width(), 306)
+            self.assertEqual(tl.width(), 228)
+            self.assertEqual((dh.width(), dh.height()), (268, 62))
+            for w in (rk, lt, ch, tl, dh):
+                self.assertFalse(w.grab().isNull())
+        finally:
+            for w in (rk, lt, ch, tl, dh):
+                w.close()
+            app.processEvents()
+
+    def test_monster_cdn_portrait_cache_fallback_and_contextual_rail(self) -> None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import io
+        import threading
+        import time
+        from PIL import Image
+        from PyQt5.QtWidgets import QApplication
+        import art
+        import krosmolens
+
+        app = QApplication.instance() or QApplication([])
+
+        # Build a tiny valid 64x64 RGBA PNG in memory as simulated official Wakfu CDN render
+        buf = io.BytesIO()
+        sample = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+        for x in range(12, 52):
+            for y in range(10, 54):
+                sample.putpixel((x, y), (94, 232, 150, 255))
+        sample.save(buf, format="PNG")
+        valid_png = buf.getvalue()
+
+        prev_dir = art._MONSTER_CACHE_DIR
+        prev_enabled = art._MONSTER_CDN_ENABLED
+        prev_fetcher = art._MONSTER_CDN_FETCHER
+        prev_failed = set(art._MONSTER_CDN_FAILED)
+        done_ev = threading.Event()
+        got_gids: list[int] = []
+        fetch_calls: list[int] = []
+
+        def _fake_fetch(gid: int) -> bytes | None:
+            fetch_calls.append(gid)
+            if gid == 999001:
+                return b"not-a-valid-png"
+            if gid == 999002:
+                return valid_png
+            return None
+
+        def _on_loaded(gid: int) -> None:
+            got_gids.append(gid)
+            done_ev.set()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            cache_dir = base / "monster_cache"
+            art.register_monster_art_listener(_on_loaded)
+            try:
+                art.set_monster_cache_dir(cache_dir)
+                art.set_monster_cdn_enabled(True)
+                art._MONSTER_CDN_FAILED.clear()
+                art._MONSTER_CDN_FETCHER = _fake_fetch
+
+                # Inject synthetic multi-variant monster mapping (variant 1 corrupt -> falls through to variant 2!)
+                art._MONSTER_ID_TO_GFX[99001] = 999001
+                art._MONSTER_ID_TO_GFX[99002] = 999002
+                art._MONSTER_NAME_TO_ID["mockboss"] = 99001
+                art._MONSTER_NAME_TO_IDS["mockboss"] = [99001, 99002]
+
+                art._schedule_monster_cdn_fetch((999001, 999002))
+                self.assertTrue(done_ev.wait(timeout=3.0))
+                self.assertEqual(got_gids, [999002])
+                self.assertTrue((cache_dir / "999002.png").is_file())
+                self.assertFalse((cache_dir / "999001.png").is_file())
+                self.assertEqual(art.monster_cache_count(), 1)
+
+                # Subsequent disk-cache read returns cropped full-body RGBA image with zero extra fetches
+                cached_im = art._read_cached_cdn_monster(999002)
+                self.assertIsNotNone(cached_im)
+                assert cached_im is not None
+                self.assertEqual(cached_im.size, (44, 48))
+
+                # Disabling CDN respects offline toggle cleanly
+                art.set_monster_cdn_enabled(False)
+                self.assertFalse(art.is_monster_cdn_enabled())
+
+                # Dashboard contextual rail + full HUD test + CDN toggle persistence
+                log_file = base / "wakfu.log"
+                log_file.write_text("", encoding="utf-8")
+                win = krosmolens.OverlayWindow(base_dir=base, log_path=log_file, enable_audio=False)
+                try:
+                    win.set_language("es")
+                    dash = win.open_dashboard(hide_overlay=True)
+                    app.processEvents()
+                    self.assertTrue(win.cfg["monster_cdn_portraits"])
+                    dash.cfg_monster_cdn_chk.setChecked(False)
+                    self.assertFalse(win.cfg["monster_cdn_portraits"])
+                    self.assertFalse(art.is_monster_cdn_enabled())
+                    dash.cfg_monster_cdn_chk.setChecked(True)
+                    self.assertTrue(win.cfg["monster_cdn_portraits"])
+
+                    # Switch through all 8 tabs and ensure contextual header updates cleanly
+                    seen_titles: set[str] = set()
+                    for idx in range(8):
+                        dash.main_tabs.set_current(idx, animate=False, emit=True)
+                        app.processEvents()
+                        seen_titles.add(dash._rail_ctx_title.text())
+                    self.assertEqual(len(seen_titles), 8)
+
+                    # 1-click full HUD preview triggers cleanly without error
+                    win.trigger_test_full_hud()
+                    app.processEvents()
+                finally:
+                    app.processEvents()
+                    win.close()
+            finally:
+                art.unregister_monster_art_listener(_on_loaded)
+                art._MONSTER_CDN_FETCHER = prev_fetcher
+                art._MONSTER_CDN_FAILED.clear()
+                art._MONSTER_CDN_FAILED.update(prev_failed)
+                art._MONSTER_ID_TO_GFX.pop(99001, None)
+                art._MONSTER_ID_TO_GFX.pop(99002, None)
+                art._MONSTER_NAME_TO_ID.pop("mockboss", None)
+                art._MONSTER_NAME_TO_IDS.pop("mockboss", None)
+                art.set_monster_cache_dir(prev_dir)
+                art.set_monster_cdn_enabled(prev_enabled)
+
+    def test_narrator_spanish_english_voice_packs_and_language_sync_prompt(self) -> None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt5.QtWidgets import QApplication
+        import narrator
+        import krosmolens
+
+        app = QApplication.instance() or QApplication([])
+
+        # 1. Real shipped voices/spanish/*_spanish.wav & voices/english/*_english.wav resolve cleanly
+        repo_root = Path(__file__).resolve().parent
+        for vlang, folder in (("es", "spanish"), ("en", "english")):
+            eng = narrator.NarratorEngine(repo_root, voice_lang=vlang)
+            p_start = eng.resolve_voice_clip("start_combat")
+            self.assertIsNotNone(p_start)
+            assert p_start is not None
+            self.assertEqual(p_start.parent.name, folder)
+            self.assertEqual(p_start.name, f"start_combat_01_{folder}.wav")
+            for cnt, tier in ((3, "02"), (4, "03"), (5, "04")):
+                pm = eng.resolve_voice_clip("multikill", count=cnt)
+                self.assertIsNotNone(pm)
+                assert pm is not None
+                self.assertEqual(pm.name, f"multikill_{tier}_{folder}.wav")
+            self.assertEqual(eng.resolve_kill_voice(is_boss=False).name, f"enemykill_01_{folder}.wav")
+            self.assertEqual(eng.resolve_kill_voice(is_boss=False).name, f"enemykill_02_{folder}.wav")
+            self.assertEqual(eng.resolve_kill_voice(is_boss=True).name, f"bosskill_01_{folder}.wav")
+
+        # 2. Prompt decision rules: only asks when new UI lang has a voice pack AND differs from current voice
+        self.assertTrue(krosmolens.OverlayWindow.should_prompt_voice_lang_sync("en", "es"))
+        self.assertTrue(krosmolens.OverlayWindow.should_prompt_voice_lang_sync("es", "en"))
+        self.assertFalse(krosmolens.OverlayWindow.should_prompt_voice_lang_sync("es", "es"))
+        self.assertFalse(krosmolens.OverlayWindow.should_prompt_voice_lang_sync("en", "en"))
+        self.assertFalse(krosmolens.OverlayWindow.should_prompt_voice_lang_sync("fr", "es"))
+        self.assertFalse(krosmolens.OverlayWindow.should_prompt_voice_lang_sync("pt", "en"))
+
+        # 3. Independent selector in Settings + prompt accept / decline / skip-same-language behavior
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            log_file = base / "wakfu.log"
+            log_file.write_text("", encoding="utf-8")
+            win = krosmolens.OverlayWindow(base_dir=base, log_path=log_file, enable_audio=False)
+            try:
+                win.set_language("es")
+                win.set_narrator_voice_lang("es")
+                dash = win.open_dashboard(hide_overlay=True)
+                app.processEvents()
+
+                # Independent switch in Settings changes voice without changing UI language
+                en_idx = dash.cfg_voice_lang_combo.findData("en")
+                self.assertGreaterEqual(en_idx, 0)
+                dash.cfg_voice_lang_combo.setCurrentIndex(en_idx)
+                self.assertEqual(win.cfg["language"], "es")
+                self.assertEqual(win.cfg["narrator_voice_lang"], "en")
+                self.assertEqual(win.narrator.voice_lang, "en")
+
+                # Real voice-sync dialog must construct cleanly (guards against invalid WakfuDialog kwargs/styles)
+                dlg = win._build_voice_sync_dialog("es", "en", parent=dash)
+                try:
+                    self.assertEqual(dlg.width(), 420)
+                    self.assertTrue(bool(dlg.windowTitle()))
+                    self.assertTrue(bool(dlg._btn_keep.text()))
+                    self.assertTrue(bool(dlg._btn_switch.text()))
+                finally:
+                    dlg.close()
+
+                prompt_calls: list[str] = []
+                prompt_answer = [False]
+
+                def _fake_prompt(target_lang: str, parent: Any = None) -> bool:
+                    prompt_calls.append(target_lang)
+                    return prompt_answer[0]
+
+                win._prompt_sync_narrator_voice = _fake_prompt  # type: ignore[method-assign]
+
+                # Switching UI to EN when voice is ALREADY EN -> must NOT prompt!
+                win.set_language("en", prompt_voice=True)
+                self.assertEqual(prompt_calls, [])
+                self.assertEqual(win.cfg["narrator_voice_lang"], "en")
+
+                # Switching UI to ES when voice is EN, user declines -> prompts once & keeps EN
+                prompt_answer[0] = False
+                win.set_language("es", prompt_voice=True)
+                self.assertEqual(prompt_calls, ["es"])
+                self.assertEqual(win.cfg["language"], "es")
+                self.assertEqual(win.cfg["narrator_voice_lang"], "en")
+
+                # Switching UI to ES again when voice is EN, user accepts -> switches voice to ES
+                prompt_answer[0] = True
+                win.set_language("es", prompt_voice=True)
+                self.assertEqual(prompt_calls, ["es", "es"])
+                self.assertEqual(win.cfg["narrator_voice_lang"], "es")
+                self.assertEqual(win.narrator.voice_lang, "es")
+            finally:
+                app.processEvents()
+                win.close()
+
+    def test_rift_vs_normal_xp_eta_and_history_badge(self) -> None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        import time
+        from PyQt5.QtWidgets import QApplication
+        import i18n
+        import krosmolens
+        import parser as wp
+
+        app = QApplication.instance() or QApplication([])
+        i18n.set_language("es")
+
+        st = wp.WakfuState()
+        # 1. Two normal combats (~27M XP each, 2 min each) + 1 out-of-combat quest XP (146M)
+        for fid, t0_s, t1_s, xp_txt, next_txt in (
+            (1001, "14:40:00", "14:42:00", "26.600.000", "180.000.000"),
+            (1002, "14:43:00", "14:45:00", "27.400.000", "152.600.000"),
+        ):
+            st.feed_line(f" INFO {t0_s},000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT")
+            st.feed_line(
+                f" INFO {t0_s},010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId={fid} "
+                f"Leunaam breed : 20 [1] isControlledByAI=false obstacleId : -1 join the fight at {{Point3 : (1, 1, 0)}}"
+            )
+            st.feed_line(
+                f" INFO {t0_s},020 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId={fid} "
+                f"Chaqueador breed : 4000 [-10] isControlledByAI=true obstacleId : 1 join the fight at {{Point3 : (2, 2, 0)}}"
+            )
+            st.feed_line(
+                f" INFO {t0_s},500 [AWT-EventQueue-0] - [Información (combate)] Leunaam lanza el hechizo Chubasco."
+            )
+            st.feed_line(
+                f" INFO {t1_s},000 [AWT-EventQueue-0] - [Información (combate)] "
+                f"Leunaam: +{xp_txt} puntos de XP.  Próximo nivel en: {next_txt}."
+            )
+            st.feed_line(f" INFO {t1_s},100 [AWT-EventQueue-0] - [FIGHT] End fight with id {fid}")
+
+        # Out-of-combat quest XP must NOT corrupt normal combat average
+        st.feed_line(
+            " INFO 14:46:00,000 [AWT-EventQueue-0] - [Información (juego)] "
+            "Has completado con éxito la misión El disidente pandisidente."
+        )
+        st.feed_line(
+            " INFO 14:46:00,010 [AWT-EventQueue-0] - [Información (combate)] "
+            "Leunaam: +146.000.000 puntos de XP.  Próximo nivel en: 6.600.000."
+        )
+        self.assertEqual(st.session.last_xp_source, "quest")
+        self.assertEqual(len(st.fight_history), 2)
+        self.assertTrue(all(not f.is_rift for f in st.fight_history))
+
+        # 2. Dimensional Rift (30 min, wave reinforcement burst + Artefacto Stasis + 4.4B XP, +3 lvl)
+        st.feed_line(" INFO 14:55:00,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT")
+        st.feed_line(
+            " INFO 14:55:00,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=2001 "
+            "Leunaam breed : 20 [1] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (1, 1, 0)}"
+        )
+        for oi in (1, 2, 3, 4):
+            st.feed_line(
+                f" INFO 14:55:00,0{15 + oi} [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=2001 "
+                f"Kaníbola vudú breed : 3857 [-{oi}] isControlledByAI=true obstacleId : {oi} join the fight at {{Point3 : (2, {oi}, 0)}}"
+            )
+        st.feed_line(
+            " INFO 14:55:05,000 [AWT-EventQueue-0] - [Información (combate)] Leunaam lanza el hechizo Chubasco."
+        )
+        # Wave 2 & Wave 3 simultaneous bursts
+        for w_ts, base_uid in (("14:57:10", 20), ("14:59:10", 30)):
+            for oi in (1, 2, 3, 4):
+                st.feed_line(
+                    f" INFO {w_ts},0{10 + oi} [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=2001 "
+                    f"Kaníbola zeprot breed : 3856 [-{base_uid + oi}] isControlledByAI=true obstacleId : {oi} join the fight at {{Point3 : (3, {oi}, 0)}}"
+                )
+        st.feed_line(
+            " INFO 14:59:11,000 [AWT-EventQueue-0] - [Información (combate)] "
+            "Kaníbola zeprot: -741 PdV (neutral) (Artefacto Stasis)"
+        )
+        st.feed_line(
+            " INFO 15:25:00,000 [AWT-EventQueue-0] - [Información (combate)] "
+            "Leunaam: +4.417.574.335 puntos de XP.  +3 nivel. Próximo nivel en: 591.869.381."
+        )
+        st.feed_line(" INFO 15:25:01,000 [AWT-EventQueue-0] - [FIGHT] End fight with id 2001")
+
+        rift_f = st.fight_history[-1]
+        self.assertTrue(rift_f.is_rift)
+        self.assertEqual(rift_f.rift_waves, 3)
+
+        # Round-trip history JSON persistence preserves is_rift & rift_waves
+        restored = wp.fight_from_dict(wp.fight_to_dict(rift_f))
+        self.assertTrue(restored.is_rift)
+        self.assertEqual(restored.rift_waves, 3)
+
+        # Right after Brecha: primary mode is 'rift' (~1 brecha), while normal ETA stays uncontaminated (~22 combates!)
+        eta_rift = st.level_up_eta(time.monotonic())
+        self.assertEqual(eta_rift["mode"], "rift")
+        self.assertEqual(eta_rift["rifts_left"], 1)
+        self.assertEqual(eta_rift["fights_left"], 1)
+        self.assertEqual(eta_rift["normal_fights_left"], 22)
+        self.assertAlmostEqual(eta_rift["normal_avg_xp"], 27_000_000, delta=5)
+        self.assertGreaterEqual(eta_rift["rift_mins_left"], 25)
+        self.assertGreaterEqual(eta_rift["normal_mins_left"], 35)
+
+        # 3. Next NORMAL combat after Brecha -> switches back to normal mode (~21 combates, NOT ~1!)
+        st.feed_line(" INFO 15:30:00,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT")
+        st.feed_line(
+            " INFO 15:30:00,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=2002 "
+            "Leunaam breed : 20 [1] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (1, 1, 0)}"
+        )
+        st.feed_line(
+            " INFO 15:30:00,020 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=2002 "
+            "Chaqueador breed : 4000 [-99] isControlledByAI=true obstacleId : 1 join the fight at {Point3 : (2, 2, 0)}"
+        )
+        st.feed_line(
+            " INFO 15:30:05,000 [AWT-EventQueue-0] - [Información (combate)] Leunaam lanza el hechizo Chubasco."
+        )
+        st.feed_line(
+            " INFO 15:32:05,000 [AWT-EventQueue-0] - [Información (combate)] "
+            "Leunaam: +27.000.000 puntos de XP.  Próximo nivel en: 564.869.381."
+        )
+        st.feed_line(" INFO 15:32:05,100 [AWT-EventQueue-0] - [FIGHT] End fight with id 2002")
+
+        self.assertFalse(st.fight_history[-1].is_rift)
+        eta_norm = st.level_up_eta(time.monotonic())
+        self.assertEqual(eta_norm["mode"], "normal")
+        self.assertEqual(eta_norm["fights_left"], 21)
+        self.assertEqual(eta_norm["rifts_left"], 1)
+
+        # 4. UI verification: Hero XP card, Zigzag XP banner (rift & normal), and History card badge
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            log_file = base / "wakfu.log"
+            log_file.write_text("", encoding="utf-8")
+            win = krosmolens.OverlayWindow(base_dir=base, log_path=log_file, enable_audio=False)
+            try:
+                win.set_language("es")
+                dash = win.open_dashboard(hide_overlay=True)
+                win.state = st
+                # Show rift state first
+                st.session.last_xp_source = "rift"
+                dash.refresh(rebuild_lists=True, now_wall=time.monotonic())
+                app.processEvents()
+                self.assertIn("BRECHA", dash.hero_xp_title_lbl.text())
+                self.assertIn("1 brecha", dash.hero_xp_eta_lbl.text())
+                self.assertIn("21", dash.hero_xp_lbl.text())
+
+                # Switch back to normal state -> shows 21 combates + subtle 'o ~1 brecha' reference
+                st.session.last_xp_source = "normal"
+                dash.refresh(rebuild_lists=True, now_wall=time.monotonic())
+                app.processEvents()
+                self.assertIn("21 combates", dash.hero_xp_eta_lbl.text())
+                self.assertIn("1 brecha", dash.hero_xp_lbl.text())
+
+                # Zigzag XP banner renders Rift dual ETA cleanly without crashing
+                win.xp_banner.show_xp_gain(
+                    xp_gained=4_417_574_335,
+                    levels=3,
+                    prev_pct=0.25,
+                    new_pct=1.0,
+                    eta_fights=1,
+                    eta_minutes=31.0,
+                    xp_to_next=591_869_381,
+                    is_rift=True,
+                    rift_waves=15,
+                    alt_normal_fights=21,
+                )
+                self.assertIn("1 brecha", win.xp_banner._right_text)
+                self.assertIn("21", win.xp_banner._right_text)
+                self.assertFalse(win.xp_banner.grab().isNull())
+                # Non-levelup rift banner shows BRECHA crest
+                win.xp_banner.show_xp_gain(
+                    xp_gained=850_000_000,
+                    levels=0,
+                    prev_pct=0.10,
+                    new_pct=0.62,
+                    eta_fights=1,
+                    eta_minutes=20.0,
+                    xp_to_next=520_000_000,
+                    is_rift=True,
+                    rift_waves=10,
+                    alt_normal_fights=19,
+                )
+                self.assertFalse(win.xp_banner.grab().isNull())
+            finally:
+                app.processEvents()
+                win.close()
+
+    def test_class_vfx_beliade_dragons_and_sacro_living_ink(self) -> None:
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PyQt5.QtWidgets import QApplication
+        import class_vfx
+        import i18n
+        import krosmolens
+        import parser as wp
+
+        app = QApplication.instance() or QApplication([])
+        i18n.set_language("es")
+
+        # 1. All 15 specs resolve cleanly to multi-frame flicker-free canon animated spritesheets (0 frames for pure-vector Sacrificio)
+        ov_check = class_vfx.ClassVfxOverlayWindow(base_dir=Path(__file__).resolve().parent)
+        expected_frames = {
+            "beliade_aguabrial": 18,
+            "beliade_aerafal": 18,
+            "beliade_ignemikhal": 18,
+            "beliade_terrakourial": 21,
+            "beliade_dardondakal": 16,
+            "beliade_grougalorasalar": 16,
+            "sacro_corazon_sanguineo": 16,
+            "sacro_martir": 16,
+            "sacro_sacrificio": 0,
+            "osamodas_dragon_m": 16,
+            "osamodas_dragon_f": 16,
+            "osamodas_jamajam": 16,
+            "zobal_saikopat": 16,
+            "zobal_eskerdikat": 16,
+            "zobal_classic": 16,
+            "uginak_were": 16,
+            "anutrof_drhell_1": 16,
+            "anutrof_drhell_2": 16,
+            "anutrof_drhell_3": 16,
+            "anutrof_drhell_4": 16,
+            "anutrof_drhell_5": 16,
+            "steamer_steamerator": 0,
+            "steamer_torreta": 16,
+            "steamer_canonero": 16,
+        }
+        for key, spec in class_vfx.CLASS_VFX_SPECS.items():
+            frames = ov_check._get_frames(spec, mirror_x=False)
+            self.assertEqual(len(frames), expected_frames[key], f"Unexpected frame count for {key}")
+            if expected_frames[key] > 0:
+                f0 = ov_check._select_frame(spec, frames, 0.05)
+                f_mid = ov_check._select_frame(spec, frames, spec.duration_s * 0.45)
+                self.assertIsNotNone(f0)
+                self.assertIsNotNone(f_mid)
+                self.assertNotEqual(f0.cacheKey(), f_mid.cacheKey())
+
+        # Class-exclusive signatures still resolve even if player_breed is None (mid-fight log rotation!)
+        self.assertEqual(class_vfx.infer_breed_from_state_text("Belaura turquesa"), 20)
+        self.assertEqual(class_vfx.infer_breed_from_state_text("Aurora"), 20)
+        self.assertEqual(class_vfx.infer_breed_from_state_text("Coagulación"), 11)
+        self.assertEqual(class_vfx.infer_breed_from_state_text("Corazón Sanguíneo"), 11)
+        # Belaura application arms active dragon WITHOUT firing VFX yet (strictly activates on Aurora or turn_end!)
+        self.assertEqual(
+            class_vfx.resolve_class_state_vfx(None, "Belaura turquesa", is_aura=True),
+            (None, "beliade_aguabrial"),
+        )
+        self.assertEqual(
+            class_vfx.resolve_class_state_vfx(None, "Corazón Sanguíneo", is_aura=False)[0],
+            "sacro_corazon_sanguineo",
+        )
+
+        # 2. Belíade (breed 20): all 6 Belauras arm their exact Primordial Dragon WITHOUT firing until Aurora or turn_end!
+        for aura_txt, expected in (
+            ("Belaura turquesa", "beliade_aguabrial"),
+            ("Belaura esmeralda", "beliade_aerafal"),
+            ("Belaura púrpura", "beliade_ignemikhal"),
+            ("Belaura ocre", "beliade_terrakourial"),
+            ("Belaura marfil", "beliade_dardondakal"),
+            ("Belaura ébano", "beliade_grougalorasalar"),
+            ("Emerald Bellaura", "beliade_aerafal"),
+            ("Ivory Bellaura", "beliade_dardondakal"),
+        ):
+            vk, dr = class_vfx.resolve_class_state_vfx(20, aura_txt, is_aura=True)
+            self.assertIsNone(vk)
+            self.assertEqual(dr, expected)
+
+        # Potencia/Carga Dracónica, crits, enemy_ko, and ordinary spells MUST NOT trigger Belíade VFX!
+        vk_pow, dr_pow = class_vfx.resolve_class_state_vfx(
+            20, "Potencia Dracónica", delta=14, active_dragon="beliade_aguabrial"
+        )
+        self.assertIsNone(vk_pow)
+        self.assertEqual(dr_pow, "beliade_aguabrial")
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(20, "enemy_ko", active_dragon="beliade_aguabrial"))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(20, "big_crit", active_dragon="beliade_aguabrial"))
+        self.assertIsNone(
+            class_vfx.resolve_class_action_vfx(
+                20, "player_spell", active_dragon="beliade_aguabrial", spell_name="Hidrólisis"
+            )
+        )
+        # Strictly Aurora cast OR end-of-turn activates the armed Belaura dragon!
+        self.assertEqual(
+            class_vfx.resolve_class_action_vfx(
+                20, "player_spell", active_dragon="beliade_aguabrial", spell_name="Aurora"
+            ),
+            "beliade_aguabrial",
+        )
+        self.assertEqual(
+            class_vfx.resolve_class_action_vfx(20, "turn_end", active_dragon="beliade_aerafal"),
+            "beliade_aerafal",
+        )
+
+        # 3. Sacrógrito (breed 11): strictly Corazón Sanguíneo, Mártir, or Sacrificio — ZERO basic-hit/armor/KO spam!
+        for sp_txt, exp_key in (
+            ("Corazón Sanguíneo", "sacro_corazon_sanguineo"),
+            ("Hot-Blooded Heart", "sacro_corazon_sanguineo"),
+            ("Cœur sanguin", "sacro_corazon_sanguineo"),
+            ("Coração Sanguíneo", "sacro_corazon_sanguineo"),
+            ("Mártir", "sacro_martir"),
+            ("Martyr", "sacro_martir"),
+            ("Sacrificio", "sacro_sacrificio"),
+            ("Sacrifice", "sacro_sacrificio"),
+            ("Sacrifício", "sacro_sacrificio"),
+        ):
+            self.assertEqual(
+                class_vfx.resolve_class_action_vfx(11, "player_spell", spell_name=sp_txt),
+                exp_key,
+                f"Failed spell match for {sp_txt}",
+            )
+            self.assertEqual(
+                class_vfx.resolve_class_state_vfx(11, sp_txt)[0],
+                exp_key,
+                f"Failed state match for {sp_txt}",
+            )
+        # Strict negative / non-spam checks for Sacrógrito
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(11, "damage_taken", hp_dmg=450))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(11, "armor"))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(11, "big_crit"))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(11, "enemy_ko"))
+        for bad_txt in ("Martirio", "Sacrificio Muñequero", "Dolly Sacrifice", "Sacrificio animal", "Coagulación", "Furia sanguinaria", "Asalto"):
+            self.assertIsNone(class_vfx.resolve_class_action_vfx(11, "player_spell", spell_name=bad_txt), f"False positive spell: {bad_txt}")
+            self.assertIsNone(class_vfx.resolve_class_state_vfx(11, bad_txt)[0], f"False positive state: {bad_txt}")
+
+        # 3b. Osamodas (breed 2): strictly Dragon Form / Symbiosa (auto ♂/♀) and Summon / Jamajam — ZERO basic-hit spam!
+        self.assertEqual(class_vfx.infer_breed_from_state_text("Forma Dracónica"), 2)
+        self.assertEqual(class_vfx.infer_breed_from_state_text("Jamajam"), 2)
+        self.assertEqual(
+            class_vfx.resolve_class_state_vfx(2, "Forma Dracónica", player_sex=0)[0],
+            "osamodas_dragon_m",
+        )
+        self.assertEqual(
+            class_vfx.resolve_class_state_vfx(2, "Dragon Form", player_sex=1)[0],
+            "osamodas_dragon_f",
+        )
+        self.assertEqual(
+            class_vfx.resolve_class_action_vfx(2, "player_spell", spell_name="Simbiosis", player_sex=1),
+            "osamodas_dragon_f",
+        )
+        self.assertEqual(
+            class_vfx.resolve_class_action_vfx(2, "player_summon", spell_name="Tofu"),
+            "osamodas_jamajam",
+        )
+        # Strict non-spam check: ordinary Osamodas attacks, crits, armor, damage taken MUST return None!
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(2, "damage_taken", hp_dmg=400))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(2, "armor"))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(2, "big_crit"))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(2, "enemy_ko"))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(2, "player_spell", spell_name="Látigo"))
+
+        # 3c. Zobal (breed 14): strictly the 3 signature masks (half-mask edge cut-ins) — ZERO basic-hit spam!
+        self.assertEqual(class_vfx.infer_breed_from_state_text("Máscara Sáikopat"), 14)
+        self.assertEqual(class_vfx.infer_breed_from_state_text("Coward Mask"), 14)
+        self.assertEqual(class_vfx.infer_breed_from_state_text("Máscara Zobal"), 14)
+        self.assertEqual(class_vfx.resolve_class_state_vfx(14, "Máscara Sáikopat")[0], "zobal_saikopat")
+        self.assertEqual(class_vfx.resolve_class_state_vfx(14, "Máscara Eskérdikat")[0], "zobal_eskerdikat")
+        self.assertEqual(class_vfx.resolve_class_state_vfx(14, "Classic Mask")[0], "zobal_classic")
+        self.assertEqual(
+            class_vfx.resolve_class_action_vfx(14, "player_spell", spell_name="Máscara Sáikopat"),
+            "zobal_saikopat",
+        )
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(14, "damage_taken", hp_dmg=300))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(14, "armor"))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(14, "big_crit"))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(14, "player_spell", spell_name="Psicosis"))
+
+        # 3d. Uginak (breed 15): strictly Uginikántropo / Were-Ouginak / Ougigarou / Kilorfisomem — ZERO basic-hit / minor Rabia spam!
+        self.assertEqual(class_vfx.infer_breed_from_state_text("Uginikántropo"), 15)
+        self.assertEqual(class_vfx.infer_breed_from_state_text("Were-Ouginak"), 15)
+        self.assertEqual(class_vfx.infer_breed_from_state_text("Ougigarou"), 15)
+        self.assertEqual(class_vfx.infer_breed_from_state_text("Kilorfisomem"), 15)
+        for u_txt in ("Uginikántropo", "Were-Ouginak", "Ougigarou", "Kilorfisomem", "Forma Bestial Eterna"):
+            self.assertEqual(class_vfx.resolve_class_state_vfx(15, u_txt)[0], "uginak_were")
+            self.assertEqual(class_vfx.resolve_class_action_vfx(15, "player_spell", spell_name=u_txt), "uginak_were")
+        self.assertEqual(class_vfx.resolve_class_action_vfx(15, "player_spell", spell_name="Rabia"), "uginak_were")
+        # Minor Rabia state ticks, monster Rabia variants, and ordinary attacks/hits MUST return None!
+        self.assertIsNone(class_vfx.resolve_class_state_vfx(15, "Rabia")[0])
+        self.assertIsNone(class_vfx.resolve_class_state_vfx(15, "Presa")[0])
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(15, "damage_taken", hp_dmg=400))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(15, "armor"))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(15, "big_crit"))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(15, "enemy_ko"))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(15, "player_spell", spell_name="Mordisco"))
+        self.assertIsNone(class_vfx.resolve_class_action_vfx(15, "player_spell", spell_name="Rabia de Jabalí"))
+
+        # 4. Parser emits player_state events for real Belíade Belaura lines
+        st = wp.WakfuState()
+        st.feed_line(" INFO 15:00:00,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT")
+        st.feed_line(
+            " INFO 15:00:00,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=555 "
+            "Leunaam breed : 20 [1] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (1, 1, 0)}"
+        )
+        st.feed_line(
+            " INFO 15:00:02,000 [AWT-EventQueue-0] - [Información (combate)] "
+            "Leunaam: Aplica el aura Belaura turquesa"
+        )
+        st_evs = [e for e in st.combat_events if e.get("kind") == "player_state"]
+        self.assertTrue(any(e.get("name") == "Belaura turquesa" and e.get("is_aura") for e in st_evs))
+
+        # 5. Live OverlayWindow + Modos toggle + rendering all 9 specs cleanly without error
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            log_file = base / "wakfu.log"
+            log_file.write_text("", encoding="utf-8")
+            win = krosmolens.OverlayWindow(base_dir=base, log_path=log_file, enable_audio=False)
+            try:
+                win.set_language("es")
+                dash = win.open_dashboard(hide_overlay=True)
+                app.processEvents()
+                self.assertTrue(win.cfg["class_vfx_enabled"])
+                dash.main_tabs.set_current(6, animate=False, emit=True)
+                app.processEvents()
+                dash.modes_class_vfx_toggle.click()
+                self.assertFalse(win.cfg["class_vfx_enabled"])
+                dash.modes_class_vfx_toggle.click()
+                self.assertTrue(win.cfg["class_vfx_enabled"])
+                self.assertEqual(dash.modes_class_vfx_combo.count(), 1 + len(class_vfx.CLASS_VFX_ORDER))
+
+                for k in class_vfx.CLASS_VFX_ORDER:
+                    ok = win.class_vfx_overlay.trigger(k, cooldown_s=0.0)
+                    self.assertTrue(ok)
+                    for t_age in (0.35, 0.88, 1.18):
+                        win.class_vfx_overlay._age = t_age
+                        self.assertFalse(win.class_vfx_overlay.grab().isNull())
+                win.class_vfx_overlay.stop()
+                self.assertFalse(win.class_vfx_overlay.isVisible())
+
+                # 6. End-to-end live tick(): Belíade Belaura fires STRICTLY on Aurora OR local turn_end without Aurora
+                #    (never on Belaura arming, never on Potencia Dracónica, and never double-fires at turn_end after Aurora!).
+                win.class_vfx_overlay._last_trigger_wall.clear()
+                win.cfg["pills_only_when_wakfu_focused"] = False
+                win.state.player_name = "Leunaam"
+                win.state.player_breed = None
+                win.state.feed_line(" INFO 17:06:58,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT")
+                win.state.feed_line(
+                    " INFO 17:06:59,264 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "Leunaam: Aplica el aura Belaura turquesa"
+                )
+                win.tick()
+                self.assertEqual(win.state.player_breed, 20)
+                self.assertEqual(win._active_beliade_dragon, "beliade_aguabrial")
+                self.assertTrue(win._beliade_belaura_pending)
+                self.assertIsNone(win.class_vfx_overlay._active_spec)
+
+                # Casting Aurora triggers Aguabrial immediately and consumes pending Belaura
+                win.state.feed_line(
+                    " INFO 17:07:01,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "Leunaam lanza el hechizo Aurora."
+                )
+                win.tick()
+                self.assertIsNotNone(win.class_vfx_overlay._active_spec)
+                self.assertEqual(win.class_vfx_overlay._active_spec.key, "beliade_aguabrial")
+                self.assertFalse(win._beliade_belaura_pending)
+                win.class_vfx_overlay.stop()
+
+                # Post-Aurora Potencia Dracónica / resource Belaura proc + turn_end MUST NOT double-trigger!
+                win.state.feed_line(
+                    " INFO 17:07:01,500 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "Leunaam: Potencia Dracónica (+4 niv.)"
+                )
+                win.state.feed_line(
+                    " INFO 17:07:01,700 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "Leunaam: 1 PA (Belaura marfil)"
+                )
+                win.state.feed_line(
+                    " INFO 17:07:05,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "39 segundos devueltos para el siguiente turno."
+                )
+                win.tick()
+                self.assertIsNone(win.class_vfx_overlay._active_spec)
+                self.assertFalse(win._beliade_belaura_pending)
+
+                # Next turn after enemy attacks: arm Belaura esmeralda, cast no Aurora (pass turn directly) -> fires Aerafal on turn_end!
+                win.state.feed_line(
+                    " INFO 17:07:08,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "Samaracito lanza el hechizo Samarsalto."
+                )
+                win.state.feed_line(
+                    " INFO 17:07:10,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "Leunaam: Aplica el aura Belaura esmeralda"
+                )
+                win.tick()
+                self.assertEqual(win._active_beliade_dragon, "beliade_aerafal")
+                self.assertTrue(win._beliade_belaura_pending)
+                self.assertIsNone(win.class_vfx_overlay._active_spec)
+
+                win.state.feed_line(
+                    " INFO 17:07:14,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "45 segundos devueltos para el siguiente turno."
+                )
+                win.tick()
+                self.assertIsNotNone(win.class_vfx_overlay._active_spec)
+                self.assertEqual(win.class_vfx_overlay._active_spec.key, "beliade_aerafal")
+                self.assertFalse(win._beliade_belaura_pending)
+                win.class_vfx_overlay.stop()
+
+                win.class_vfx_overlay._last_trigger_wall.clear()
+                win.state.player_name = "SacroTest"
+                win.state.player_breed = 11
+                win.state.feed_line(" INFO 17:20:00,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT")
+                win.state.feed_line(
+                    " INFO 17:20:00,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=777 "
+                    "SacroTest breed : 11 [2] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (1, 1, 0)}"
+                )
+                # Ordinary damage taken & non-tattoo spell MUST NOT trigger VFX
+                win.state.feed_line(
+                    " INFO 17:20:01,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "SacroTest: -450 PdV  (tierra)"
+                )
+                win.state.feed_line(
+                    " INFO 17:20:01,500 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "SacroTest lanza el hechizo Martirio."
+                )
+                win.tick()
+                self.assertIsNone(win.class_vfx_overlay._active_spec)
+
+                for sp_txt, exp_key in (
+                    ("Corazón Sanguíneo", "sacro_corazon_sanguineo"),
+                    ("Mártir", "sacro_martir"),
+                    ("Sacrificio", "sacro_sacrificio"),
+                ):
+                    win.state.feed_line(
+                        f" INFO 17:20:05,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                        f"SacroTest lanza el hechizo {sp_txt}."
+                    )
+                    win.tick()
+                    self.assertIsNotNone(win.class_vfx_overlay._active_spec)
+                    self.assertEqual(win.class_vfx_overlay._active_spec.key, exp_key)
+                    win.class_vfx_overlay.stop()
+
+                # 7. Osamodas live tick(): summon -> Jamajam, Symbiosa -> ♂/♀ auto-dispatch, basic spell -> nothing!
+                win.class_vfx_overlay._last_trigger_wall.clear()
+                win.state.player_name = "OsaHero"
+                win.state.player_breed = 2
+                win.state.player_sex = 1  # Female Osamodas
+                win.state.feed_line(" INFO 17:30:00,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT")
+                win.state.feed_line(
+                    " INFO 17:30:00,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=888 "
+                    "OsaHero breed : 2 [3] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (1, 1, 0)}"
+                )
+                win.state.feed_line(
+                    " INFO 17:30:01,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "OsaHero lanza el hechizo Látigo."
+                )
+                win.tick()
+                self.assertIsNone(win.class_vfx_overlay._active_spec)
+
+                win.state.feed_line(
+                    " INFO 17:30:02,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "OsaHero: Invoca un(a) Jalató "
+                )
+                win.tick()
+                self.assertIsNotNone(win.class_vfx_overlay._active_spec)
+                self.assertEqual(win.class_vfx_overlay._active_spec.key, "osamodas_jamajam")
+                win.class_vfx_overlay.stop()
+
+                win.state.feed_line(
+                    " INFO 17:30:05,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "OsaHero lanza el hechizo Forma Dracónica."
+                )
+                win.tick()
+                self.assertIsNotNone(win.class_vfx_overlay._active_spec)
+                self.assertEqual(win.class_vfx_overlay._active_spec.key, "osamodas_dragon_f")
+                win.class_vfx_overlay.stop()
+
+                win.state.player_sex = 0  # Male Osamodas
+                win.class_vfx_overlay._last_trigger_wall.clear()
+                win.state.feed_line(
+                    " INFO 17:30:08,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "OsaHero lanza el hechizo Simbiosis."
+                )
+                win.tick()
+                self.assertIsNotNone(win.class_vfx_overlay._active_spec)
+                self.assertEqual(win.class_vfx_overlay._active_spec.key, "osamodas_dragon_m")
+                win.class_vfx_overlay.stop()
+
+                # 8. Zobal live tick(): switching masks triggers exact half-mask cut-in, normal spells trigger nothing!
+                win.class_vfx_overlay._last_trigger_wall.clear()
+                win.state.player_name = "ZobHero"
+                win.state.player_breed = 14
+                win.state.feed_line(" INFO 17:40:00,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT")
+                win.state.feed_line(
+                    " INFO 17:40:00,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=889 "
+                    "ZobHero breed : 14 [4] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (1, 1, 0)}"
+                )
+                win.state.feed_line(
+                    " INFO 17:40:01,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "ZobHero lanza el hechizo Psicosis."
+                )
+                win.tick()
+                self.assertIsNone(win.class_vfx_overlay._active_spec)
+
+                for sp_txt, exp_key in (
+                    ("Máscara Sáikopat", "zobal_saikopat"),
+                    ("Máscara Eskérdikat", "zobal_eskerdikat"),
+                    ("Máscara Zobal", "zobal_classic"),
+                ):
+                    win.state.feed_line(
+                        f" INFO 17:40:05,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                        f"ZobHero lanza el hechizo {sp_txt}."
+                    )
+                    win.tick()
+                    self.assertIsNotNone(win.class_vfx_overlay._active_spec)
+                    self.assertEqual(win.class_vfx_overlay._active_spec.key, exp_key)
+                    win.class_vfx_overlay.stop()
+
+                # 9. Uginak live tick(): ordinary bites & minor Rabia state trigger nothing; Uginikántropo fires Rage Aura!
+                win.class_vfx_overlay._last_trigger_wall.clear()
+                win.state.player_name = "UgiHero"
+                win.state.player_breed = 15
+                win.state.feed_line(" INFO 17:50:00,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT")
+                win.state.feed_line(
+                    " INFO 17:50:00,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=890 "
+                    "UgiHero breed : 15 [5] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (1, 1, 0)}"
+                )
+                win.state.feed_line(
+                    " INFO 17:50:01,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "UgiHero lanza el hechizo Mordisco."
+                )
+                win.state.feed_line(
+                    " INFO 17:50:01,500 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "UgiHero: Rabia (+15 Niv.)"
+                )
+                win.tick()
+                self.assertIsNone(win.class_vfx_overlay._active_spec)
+
+                win.state.feed_line(
+                    " INFO 17:50:05,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "UgiHero lanza el hechizo Uginikántropo."
+                )
+                win.tick()
+                self.assertIsNotNone(win.class_vfx_overlay._active_spec)
+                self.assertEqual(win.class_vfx_overlay._active_spec.key, "uginak_were")
+                win.class_vfx_overlay.stop()
+
+                # 10. Anutrof (breed 3): strictly Perfórserker / Drhellzerker / Phorzerker / Perforzerker — ZERO shovel/mine spam!
+                for a_txt in ("Perfórserker", "Drhellzerker", "Phorzerker", "Phorserker", "Perforzerker"):
+                    self.assertEqual(class_vfx.infer_breed_from_state_text(a_txt), 3)
+                    self.assertEqual(
+                        class_vfx.resolve_class_action_vfx(3, "player_spell", spell_name=a_txt),
+                        "anutrof_drhell_5",
+                    )
+                    self.assertEqual(
+                        class_vfx.resolve_class_state_vfx(3, a_txt, state_level=3)[0],
+                        "anutrof_drhell_3",
+                    )
+                self.assertEqual(class_vfx.resolve_class_state_vfx(3, "Perfórserker", state_level=20)[0], "anutrof_drhell_1")
+                self.assertEqual(class_vfx.resolve_class_state_vfx(3, "Perfórserker", state_level=75)[0], "anutrof_drhell_2")
+                self.assertEqual(class_vfx.resolve_class_state_vfx(3, "Perfórserker", state_level=120)[0], "anutrof_drhell_3")
+                self.assertEqual(class_vfx.resolve_class_state_vfx(3, "Perfórserker", state_level=175)[0], "anutrof_drhell_4")
+                self.assertEqual(class_vfx.resolve_class_state_vfx(3, "Perfórserker", state_level=215)[0], "anutrof_drhell_5")
+                self.assertIsNone(class_vfx.resolve_class_action_vfx(3, "player_spell", spell_name="Pala Masacrante"))
+                self.assertIsNone(class_vfx.resolve_class_action_vfx(3, "damage_taken", hp_dmg=400))
+                self.assertIsNone(class_vfx.resolve_class_action_vfx(3, "big_crit"))
+                self.assertIsNone(class_vfx.resolve_class_action_vfx(3, "enemy_ko"))
+
+                win.class_vfx_overlay._last_trigger_wall.clear()
+                win._anutrof_drhell_cycle = 0
+                win.state.player_name = "AnuHero"
+                win.state.player_breed = 3
+                win.state.feed_line(" INFO 17:55:00,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT")
+                win.state.feed_line(
+                    " INFO 17:55:00,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=891 "
+                    "AnuHero breed : 3 [6] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (1, 1, 0)}"
+                )
+                win.state.feed_line(
+                    " INFO 17:55:01,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "AnuHero lanza el hechizo Pala Masacrante."
+                )
+                win.tick()
+                self.assertIsNone(win.class_vfx_overlay._active_spec)
+
+                win.state.feed_line(
+                    " INFO 17:55:05,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "AnuHero lanza el hechizo Perfórserker."
+                )
+                win.tick()
+                self.assertIsNotNone(win.class_vfx_overlay._active_spec)
+                self.assertEqual(win.class_vfx_overlay._active_spec.key, "anutrof_drhell_5")
+                win.class_vfx_overlay.stop()
+
+                # Next Perfórserker activation cycles smoothly to Stage 1 so all 5 variants appear in combat
+                win.class_vfx_overlay._last_trigger_wall.clear()
+                win.state.feed_line(
+                    " INFO 17:55:10,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "AnuHero lanza el hechizo Perfórserker."
+                )
+                win.tick()
+                self.assertIsNotNone(win.class_vfx_overlay._active_spec)
+                self.assertEqual(win.class_vfx_overlay._active_spec.key, "anutrof_drhell_1")
+                win.class_vfx_overlay.stop()
+
+                # 11. Steamer (breed 16): strictly Steamerator, Torreta, and Cañonero across ES/EN/FR/PT — ZERO basic-spell spam!
+                for st_txt, exp_key in (
+                    ("Steamerator", "steamer_steamerator"),
+                    ("Fogginator", "steamer_steamerator"),
+                    ("Steamerador", "steamer_steamerator"),
+                    ("Torreta", "steamer_torreta"),
+                    ("Turret", "steamer_torreta"),
+                    ("Tourelle", "steamer_torreta"),
+                    ("Torre", "steamer_torreta"),
+                    ("Cañonero", "steamer_canonero"),
+                    ("Gunner", "steamer_canonero"),
+                    ("Canonnier", "steamer_canonero"),
+                    ("Canhoneiro", "steamer_canonero"),
+                ):
+                    self.assertEqual(
+                        class_vfx.resolve_class_action_vfx(16, "player_spell", spell_name=st_txt),
+                        exp_key,
+                        f"Failed Steamer spell match: {st_txt}",
+                    )
+                    self.assertEqual(
+                        class_vfx.resolve_class_state_vfx(16, st_txt)[0],
+                        exp_key,
+                        f"Failed Steamer state match: {st_txt}",
+                    )
+                self.assertEqual(class_vfx.infer_breed_from_state_text("Steamerator"), 16)
+                self.assertEqual(class_vfx.infer_breed_from_state_text("Cañonero"), 16)
+                self.assertEqual(class_vfx.infer_breed_from_state_text("Torreta"), 16)
+                self.assertEqual(
+                    class_vfx.resolve_class_action_vfx(16, "player_summon", spell_name="Torreta"),
+                    "steamer_torreta",
+                )
+                self.assertIsNone(class_vfx.resolve_class_action_vfx(16, "player_spell", spell_name="Corazón de Vapor"))
+                self.assertIsNone(class_vfx.resolve_class_action_vfx(16, "player_spell", spell_name="Microbot"))
+                self.assertIsNone(class_vfx.resolve_class_action_vfx(16, "big_crit"))
+                self.assertIsNone(class_vfx.resolve_class_action_vfx(16, "enemy_ko"))
+
+                win.class_vfx_overlay._last_trigger_wall.clear()
+                win.state.player_name = "SteamHero"
+                win.state.player_breed = 16
+                win.state.feed_line(" INFO 18:00:00,000 [AWT-EventQueue-0] (aVZ:47) - CREATION DU COMBAT")
+                win.state.feed_line(
+                    " INFO 18:00:00,010 [AWT-EventQueue-0] (fgq:1404) - [_FL_] fightId=892 "
+                    "SteamHero breed : 16 [7] isControlledByAI=false obstacleId : -1 join the fight at {Point3 : (1, 1, 0)}"
+                )
+                win.state.feed_line(
+                    " INFO 18:00:01,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                    "SteamHero lanza el hechizo Corazón de Vapor."
+                )
+                win.tick()
+                self.assertIsNone(win.class_vfx_overlay._active_spec)
+
+                for sp_txt, exp_key in (
+                    ("Steamerator", "steamer_steamerator"),
+                    ("Torreta", "steamer_torreta"),
+                    ("Cañonero", "steamer_canonero"),
+                ):
+                    win.state.feed_line(
+                        f" INFO 18:00:05,000 [AWT-EventQueue-0] (aOr:174) - [Información (combate)] "
+                        f"SteamHero lanza el hechizo {sp_txt}."
+                    )
+                    win.tick()
+                    self.assertIsNotNone(win.class_vfx_overlay._active_spec)
+                    self.assertEqual(win.class_vfx_overlay._active_spec.key, exp_key)
+                    win.class_vfx_overlay.stop()
             finally:
                 app.processEvents()
                 win.close()

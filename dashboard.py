@@ -6,8 +6,8 @@ import html
 import time
 from typing import TYPE_CHECKING, Any
 
-from PyQt5.QtCore import QEvent, QPoint, QRect, QRectF, Qt
-from PyQt5.QtGui import QColor, QIcon, QKeySequence, QMouseEvent, QPainter, QPainterPath, QPen
+from PyQt5.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, QUrl
+from PyQt5.QtGui import QColor, QDesktopServices, QIcon, QKeySequence, QMouseEvent, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -22,6 +22,7 @@ from PyQt5.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSlider,
     QSplitter,
@@ -32,6 +33,7 @@ from PyQt5.QtWidgets import (
 
 from art import (
     DOFUS_CATALOG,
+    default_gui_jar_path,
     discover_wakfu_contents_dir,
     dofus_accent,
     dofus_label,
@@ -42,10 +44,12 @@ from art import (
     load_full_character_art,
     load_game_qpixmap,
     load_lang_flag_qpixmap,
+    monster_cache_count,
     pil_to_qpixmap,
 )
 from audio import save_config
-from narrator import VOICE_FX_PRESETS
+from narrator import VOICE_FX_PRESETS, VOICE_LANG_ORDER, normalize_voice_lang
+from class_vfx import preview_choices_for_ui
 from theorycraft import TheorycraftView
 from i18n import (
     LANG_LABELS,
@@ -79,7 +83,9 @@ from ui_common import (
     _WakfuHeaderBar,
     _WakfuShellFrame,
     fmt_compact,
+    fmt_duration,
     fmt_int,
+    fmt_stopwatch,
     get_official_legal_urls,
     localized_enemy_summary,
     open_external_url,
@@ -94,11 +100,10 @@ from krosmolens import (
     GlobalSessionView,
     HistoryView,
     LootView,
-    PartyView,
     SessionTabView,
     SplitsView,
-    StatesView,
     TimerStripWidget,
+    ZoneProfitabilityView,
     _HeroArtStage,
     _make_segmented_pill_css,
     _open_character_image_menu,
@@ -109,9 +114,9 @@ if TYPE_CHECKING:
 
 _NEO_CARD_QSS = (
     "QFrame#neoCard { "
-    "background: qlineargradient(x1:0, y1:0, x2:0, y2:1, "
-    "stop:0 rgba(27, 32, 42, 248), stop:1 rgba(16, 20, 27, 252)); "
-    "border: 1px solid #445062; border-top: 1px solid #c2a96e; border-radius: 7px; }"
+    "background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+    "stop:0 rgba(30, 36, 50, 248), stop:0.55 rgba(17, 21, 31, 250), stop:1 rgba(22, 23, 35, 252)); "
+    "border: 1px solid #48566d; border-top: 1.5px solid #e5c97a; border-radius: 7px; }"
 )
 
 _RIBBON_QSS = (
@@ -191,6 +196,18 @@ def _make_neo_card(
     bl.setSpacing(6)
     root.addWidget(body, 1)
     return card, bl
+
+
+def _wrap_scroll_page(content: QWidget) -> QScrollArea:
+    """Wrap a tab body in a transparent vertical QScrollArea so buttons never crush or clip."""
+    sc = QScrollArea()
+    sc.setWidgetResizable(True)
+    sc.setFrameShape(QFrame.NoFrame)
+    sc.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    sc.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+    sc.setStyleSheet(_SCROLLBAR_QSS)
+    sc.setWidget(content)
+    return sc
 
 
 class _DeckTabAdapter:
@@ -1015,8 +1032,8 @@ class DashboardWindow(QMainWindow):
         _bind_i18n(self.hero_xp_card, tip_key="tip_hero_xp")
         self.hero_xp_card.setStyleSheet(
             "QFrame#heroXpCard { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
-            "stop:0 rgba(19, 29, 35, 225), stop:1 rgba(15, 20, 27, 232)); "
-            "border: 1px solid rgba(94, 184, 152, 95); border-radius: 7px; }"
+            "stop:0 rgba(22, 34, 44, 236), stop:0.6 rgba(15, 20, 30, 242), stop:1 rgba(19, 21, 32, 246)); "
+            "border: 1px solid rgba(94, 212, 178, 125); border-left: 3.5px solid #5ee896; border-radius: 7px; }"
         )
         xp_lay = QVBoxLayout(self.hero_xp_card)
         xp_lay.setContentsMargins(9, 7, 9, 7)
@@ -1052,8 +1069,9 @@ class DashboardWindow(QMainWindow):
         self.hero_xp_eta_lbl = QLabel("")
         self.hero_xp_eta_lbl.setTextFormat(Qt.RichText)
         self.hero_xp_eta_lbl.setWordWrap(True)
+        self.hero_xp_eta_lbl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
         self.hero_xp_eta_lbl.setStyleSheet(
-            "color: #f4f7f4; font-size: 11px; font-weight: bold; "
+            "color: #f4f7f4; font-size: 10.5px; font-weight: bold; "
             "background: transparent; border: none;"
         )
         xp_lay.addWidget(self.hero_xp_eta_lbl)
@@ -1062,69 +1080,28 @@ class DashboardWindow(QMainWindow):
         self.hero_xp_bar.setRange(0, 100)
         self.hero_xp_bar.setValue(0)
         self.hero_xp_bar.setTextVisible(False)
-        self.hero_xp_bar.setFixedHeight(6)
+        self.hero_xp_bar.setFixedHeight(7)
         self.hero_xp_bar.setStyleSheet(
-            "QProgressBar { background: rgba(11, 15, 20, 230); "
-            "border: 1px solid rgba(72, 118, 114, 115); border-radius: 3px; }"
+            "QProgressBar { background: rgba(10, 14, 22, 238); "
+            "border: 1px solid rgba(72, 168, 174, 130); border-radius: 3px; }"
             "QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-            "stop:0 #49c47c, stop:0.65 #5cd4c4, stop:1 #7ce4f2); border-radius: 2px; }"
+            "stop:0 #48c9e0, stop:0.55 #5ee896, stop:1 #ffe574); border-radius: 2px; }"
         )
         xp_lay.addWidget(self.hero_xp_bar)
 
         self.hero_xp_lbl = QLabel("")
         self.hero_xp_lbl.setTextFormat(Qt.RichText)
         self.hero_xp_lbl.setWordWrap(True)
-        self.hero_xp_lbl.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.hero_xp_lbl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
         self.hero_xp_lbl.setStyleSheet(
             "color: #a8b7be; font-size: 9px; background: transparent; border: none;"
         )
         xp_lay.addWidget(self.hero_xp_lbl)
         hr_lay.addWidget(self.hero_xp_card)
 
-        # Unified spacious tactical drawer: [Estados | Grupo] tabs sharing full vertical height
-        self.rail_tactical_card = QFrame()
-        self.rail_tactical_card.setObjectName("railTacticalCard")
-        self.rail_tactical_card.setStyleSheet(
-            "QFrame#railTacticalCard { background: rgba(16, 20, 26, 215); "
-            "border: 1px solid rgba(72, 82, 96, 120); border-radius: 7px; }"
-        )
-        rt_lay = QVBoxLayout(self.rail_tactical_card)
-        rt_lay.setContentsMargins(7, 7, 7, 7)
-        rt_lay.setSpacing(6)
-
-        rt_tabs = QHBoxLayout()
-        rt_tabs.setContentsMargins(0, 0, 0, 0)
-        rt_tabs.setSpacing(4)
-        self._rail_tab_idx = 0
-        self.btn_rail_states = QPushButton(tr("rail_tab_states"))
-        self.btn_rail_party = QPushButton(tr("rail_tab_party"))
-        for idx, (btn, ico_nm) in enumerate(
-            ((self.btn_rail_states, "spell"), (self.btn_rail_party, "flag"))
-        ):
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setFixedHeight(23)
-            pm = load_game_qpixmap(ico_nm, 11, "#e8d189")
-            if pm is not None and not pm.isNull():
-                btn.setIcon(QIcon(pm))
-                btn.setIconSize(pm.size())
-            btn.clicked.connect(lambda _c=False, i=idx: self._set_rail_tab(i))
-            rt_tabs.addWidget(btn, 1)
-        rt_lay.addLayout(rt_tabs)
-
-        self.rail_tactical_stack = QStackedWidget()
-        self.rail_tactical_stack.setStyleSheet("background: transparent;")
-        self.states_view = StatesView(
-            scope="all",
-            on_edit_rule=self.main._edit_state_rule,
-            on_toggle_sound=self.main._toggle_state_expire_sound,
-        )
-        self.party_view = PartyView()
-        self.rail_tactical_stack.addWidget(self.states_view)
-        self.rail_tactical_stack.addWidget(self.party_view)
-        self.rail_tactical_stack.setCurrentIndex(0)
-        rt_lay.addWidget(self.rail_tactical_stack, 1)
-        self._sync_rail_tab_styles()
-        hr_lay.addWidget(self.rail_tactical_card, 1)
+        # Contextual per-tab kxm drawer below XP bar (morphs automatically for all 8 tabs)
+        self.rail_context_card = self._build_contextual_rail()
+        hr_lay.addWidget(self.rail_context_card, 1)
 
         # --- RIGHT WIDESCREEN STAGE: Animated 8-Tab Bar + Crossfading Landscape Pages ---
         right_stage = QWidget()
@@ -1155,8 +1132,9 @@ class DashboardWindow(QMainWindow):
         combat_card = QFrame()
         combat_card.setObjectName("combatStageCard")
         combat_card.setStyleSheet(
-            "QFrame#combatStageCard { background: rgba(20, 24, 31, 236); "
-            "border: 1px solid rgba(76, 86, 100, 130); border-radius: 8px; }"
+            "QFrame#combatStageCard { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            "stop:0 rgba(25, 30, 42, 242), stop:0.6 rgba(16, 20, 29, 246), stop:1 rgba(20, 22, 33, 248)); "
+            "border: 1px solid rgba(84, 100, 124, 145); border-top: 1.5px solid rgba(246, 220, 126, 155); border-radius: 8px; }"
         )
         c_body = QVBoxLayout(combat_card)
         c_body.setContentsMargins(10, 10, 10, 8)
@@ -1165,6 +1143,7 @@ class DashboardWindow(QMainWindow):
             show_session_compare=True,
             landscape=True,
             on_export_png=self._export_current_fight_png,
+            on_copy_discord=self._copy_current_fight_discord,
         )
         self.combat_png_btn = self.combat_view.export_png_btn
         self.combat_scroll = _fit_scroll(self.combat_view)
@@ -1210,7 +1189,10 @@ class DashboardWindow(QMainWindow):
         self.session_view = SessionTabView(self.main._export_json, self.main._export_csv)
         ses_card, ses_b = _make_neo_card("tab_character", "timeline")
         ses_b.addWidget(_fit_scroll(self.session_view), 1)
-        self.loot_view = LootView(on_set_goal=self.main.set_farm_goal)
+        self.loot_view = LootView(
+            on_set_goal=self.main.set_farm_goal,
+            on_set_price=self.main.set_item_price,
+        )
         loot_card, loot_b = _make_neo_card("tab_loot", "collect")
         loot_b.addWidget(self.loot_view, 1)
         char_split.addWidget(ses_card)
@@ -1253,8 +1235,15 @@ class DashboardWindow(QMainWindow):
         self.btn_hist_sub_ranking.setFixedHeight(28)
         self.btn_hist_sub_ranking.setCursor(Qt.PointingHandCursor)
         self.btn_hist_sub_ranking.clicked.connect(lambda: self._set_hist_sub_tab(1))
+        self.btn_hist_sub_profit = _bind_i18n(
+            QPushButton(tr("hist_sub_profit")), "hist_sub_profit"
+        )
+        self.btn_hist_sub_profit.setFixedHeight(28)
+        self.btn_hist_sub_profit.setCursor(Qt.PointingHandCursor)
+        self.btn_hist_sub_profit.clicked.connect(lambda: self._set_hist_sub_tab(2))
         hist_sub_bar.addWidget(self.btn_hist_sub_fights)
         hist_sub_bar.addWidget(self.btn_hist_sub_ranking)
+        hist_sub_bar.addWidget(self.btn_hist_sub_profit)
         hist_sub_bar.addStretch(1)
         hp_lay.addLayout(hist_sub_bar)
 
@@ -1265,7 +1254,12 @@ class DashboardWindow(QMainWindow):
         hist_split.setChildrenCollapsible(False)
         hist_split.setHandleWidth(5)
         hist_split.setStyleSheet(_SPLITTER_QSS)
-        self.history_detail_view = FightDetailView(show_session_compare=False, landscape=True)
+        self.history_detail_view = FightDetailView(
+            show_session_compare=False,
+            landscape=True,
+            on_export_png=self._export_current_fight_png,
+            on_copy_discord=self._copy_current_fight_discord,
+        )
         self.history_view = HistoryView(
             on_clear_history=lambda: self.main._open_clear_history_dialog(self),
             external_detail=self.history_detail_view,
@@ -1283,6 +1277,8 @@ class DashboardWindow(QMainWindow):
 
         self.ranking_history_view = RankingHistoryView()
         self.hist_sub_stack.addWidget(self.ranking_history_view)
+        self.profitability_view = ZoneProfitabilityView()
+        self.hist_sub_stack.addWidget(self.profitability_view)
         self.hist_sub_stack.setCurrentIndex(0)
         self._sync_hist_sub_styles()
         hp_lay.addWidget(self.hist_sub_stack, 1)
@@ -1350,6 +1346,7 @@ class DashboardWindow(QMainWindow):
 
         self.main_tabs.set_current(0, animate=False, emit=False)
         self.main_stack.setCurrentIndex(0)
+        self._sync_rail_context_header(0)
         rs_lay.addWidget(self.main_stack, 1)
 
         # Compatibility adapters for callers expecting upper_deck / lower_deck
@@ -1365,17 +1362,510 @@ class DashboardWindow(QMainWindow):
         split.setSizes([228, 1020])
         return split
 
+    _RAIL_CTX_META: tuple[tuple[str, str], ...] = (
+        ("battle", "rail_ctx_combat"),
+        ("timeline", "rail_ctx_character"),
+        ("history", "rail_ctx_history"),
+        ("bell", "rail_ctx_alerts"),
+        ("trophy", "rail_ctx_records"),
+        ("crit", "rail_ctx_theorycraft"),
+        ("compass", "rail_ctx_modes"),
+        ("cog", "rail_ctx_settings"),
+    )
+
+    @staticmethod
+    def _make_rail_kpi(label_key: str, accent: str) -> tuple[QFrame, QLabel]:
+        box = QFrame()
+        box.setStyleSheet(
+            f"QFrame {{ background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            f"stop:0 rgba(22, 28, 40, 236), stop:1 rgba(12, 16, 24, 242)); "
+            f"border: 1px solid rgba(86, 100, 122, 130); "
+            f"border-left: 3.5px solid {accent}; border-radius: 5px; }}"
+        )
+        vl = QVBoxLayout(box)
+        vl.setContentsMargins(6, 4, 6, 4)
+        vl.setSpacing(1)
+        kl = _bind_i18n(QLabel(tr(label_key).upper()), label_key, upper=True)
+        kl.setStyleSheet(
+            "color: #8b9aa6; font-size: 8px; font-weight: bold; letter-spacing: 0.4px; "
+            "background: transparent; border: none;"
+        )
+        vl.addWidget(kl)
+        val = QLabel("—")
+        val.setStyleSheet(
+            f"color: {accent}; font-size: 11px; font-weight: bold; background: transparent; border: none;"
+        )
+        vl.addWidget(val)
+        return box, val
+
+    @staticmethod
+    def _make_rail_btn(
+        label_key: str,
+        icon_name: str | None,
+        cb: Any,
+        style: str = _SMASH_BTN_NEUTRAL,
+        tip_key: str | None = None,
+    ) -> QPushButton:
+        b = _bind_i18n(QPushButton(tr(label_key)), label_key, tip_key=tip_key)
+        b.setFixedHeight(27)
+        b.setCursor(Qt.PointingHandCursor)
+        b.setStyleSheet(style)
+        if icon_name:
+            pm = load_game_qpixmap(icon_name, 11, "#f2e6c2")
+            if pm is not None and not pm.isNull():
+                b.setIcon(QIcon(pm))
+                b.setIconSize(pm.size())
+        b.clicked.connect(cb)
+        return b
+
+    def _build_contextual_rail(self) -> QFrame:
+        """Per-tab kxm contextual panel below XP bar replacing static States/Party tabs."""
+        card = QFrame()
+        card.setObjectName("railContextCard")
+        card.setStyleSheet(
+            "QFrame#railContextCard { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, "
+            "stop:0 rgba(23, 28, 40, 238), stop:0.6 rgba(14, 18, 27, 244), stop:1 rgba(18, 20, 31, 246)); "
+            "border: 1px solid rgba(84, 100, 122, 145); border-top: 1px solid rgba(246, 220, 126, 120); border-radius: 7px; }"
+        )
+        root = QVBoxLayout(card)
+        root.setContentsMargins(0, 0, 0, 6)
+        root.setSpacing(6)
+
+        hdr = _WakfuCopperBar(card, height=26)
+        hl = QHBoxLayout(hdr)
+        hl.setContentsMargins(13, 2, 8, 2)
+        hl.setSpacing(6)
+        self._rail_ctx_ico = QLabel()
+        self._rail_ctx_ico.setFixedSize(13, 13)
+        self._rail_ctx_ico.setStyleSheet("background: transparent; border: none;")
+        hl.addWidget(self._rail_ctx_ico)
+        self._rail_ctx_title = QLabel("")
+        self._rail_ctx_title.setStyleSheet(
+            "color: #fff6dc; font-size: 9.5px; font-weight: bold; letter-spacing: 0.7px; "
+            "background: transparent; border: none;"
+        )
+        hl.addWidget(self._rail_ctx_title, 1)
+        root.addWidget(hdr)
+
+        self.rail_context_stack = QStackedWidget()
+        self.rail_context_stack.setStyleSheet("background: transparent;")
+        self._rail_ctx_widgets: dict[str, Any] = {}
+
+        def _page() -> tuple[QWidget, QVBoxLayout]:
+            w = QWidget()
+            w.setStyleSheet("background: transparent;")
+            vl = QVBoxLayout(w)
+            vl.setContentsMargins(7, 2, 7, 2)
+            vl.setSpacing(6)
+            return w, vl
+
+        note_css = (
+            "color: #cdd8e0; font-size: 9.5px; background: rgba(12, 16, 22, 200); "
+            "border: 1px solid rgba(68, 80, 96, 110); border-radius: 5px; padding: 5px 7px;"
+        )
+
+        # Page 0: Combate
+        p0, l0 = _page()
+        g0 = QGridLayout()
+        g0.setSpacing(5)
+        k_dps_b, k_dps = self._make_rail_kpi("rail_kpi_dps", "#66d8f0")
+        k_crit_b, k_crit = self._make_rail_kpi("rail_kpi_crit", "#f6dc7e")
+        k_tkn_b, k_tkn = self._make_rail_kpi("rail_kpi_taken", "#f07c82")
+        k_ko_b, k_ko = self._make_rail_kpi("rail_kpi_enemies", "#7be89c")
+        g0.addWidget(k_dps_b, 0, 0)
+        g0.addWidget(k_crit_b, 0, 1)
+        g0.addWidget(k_tkn_b, 1, 0)
+        g0.addWidget(k_ko_b, 1, 1)
+        l0.addLayout(g0)
+        top_sp = QLabel("—")
+        top_sp.setWordWrap(True)
+        top_sp.setTextFormat(Qt.RichText)
+        top_sp.setStyleSheet(note_css)
+        l0.addWidget(top_sp)
+        l0.addWidget(self._make_rail_btn("btn_export_png", "trophy", self._export_current_fight_png, _WAKFU_BTN_HERO_GOLD))
+        l0.addWidget(self._make_rail_btn("btn_copy_discord", "chat", self._copy_current_fight_discord))
+        l0.addStretch(1)
+        self._rail_ctx_widgets.update(
+            {"c_dps": k_dps, "c_crit": k_crit, "c_tkn": k_tkn, "c_ko": k_ko, "c_spell": top_sp}
+        )
+        self.rail_context_stack.addWidget(_wrap_scroll_page(p0))
+
+        # Page 1: Personaje y Botín
+        p1, l1 = _page()
+        g1 = QGridLayout()
+        g1.setSpacing(5)
+        ch_xph_b, ch_xph = self._make_rail_kpi("rail_kpi_xph", "#7ee8a8")
+        ch_wl_b, ch_wl = self._make_rail_kpi("kpi_balance", "#f6dc7e")
+        ch_drop_b, ch_drop = self._make_rail_kpi("tab_loot", "#76d4f0")
+        ch_kam_b, ch_kam = self._make_rail_kpi("rail_kpi_kamas", "#f2b85c")
+        g1.addWidget(ch_xph_b, 0, 0)
+        g1.addWidget(ch_wl_b, 0, 1)
+        g1.addWidget(ch_drop_b, 1, 0)
+        g1.addWidget(ch_kam_b, 1, 1)
+        l1.addLayout(g1)
+        b_ch_loc = self._make_rail_btn("char_sub_local", "timeline", lambda: self._set_char_sub_tab(0))
+        b_ch_glb = self._make_rail_btn("tab_global_session", "compass", lambda: self._set_char_sub_tab(1))
+        l1.addWidget(b_ch_loc)
+        l1.addWidget(b_ch_glb)
+        exp_r = QHBoxLayout()
+        exp_r.setSpacing(5)
+        exp_r.addWidget(self._make_rail_btn("tool_json", "book", self.main._export_json), 1)
+        exp_r.addWidget(self._make_rail_btn("tool_csv", "collect", self.main._export_csv), 1)
+        l1.addLayout(exp_r)
+        l1.addStretch(1)
+        self._rail_ctx_widgets.update(
+            {
+                "ch_xph": ch_xph, "ch_wl": ch_wl, "ch_drop": ch_drop, "ch_kam": ch_kam,
+                "ch_b0": b_ch_loc, "ch_b1": b_ch_glb,
+            }
+        )
+        self.rail_context_stack.addWidget(_wrap_scroll_page(p1))
+
+        # Page 2: Historial
+        p2, l2 = _page()
+        g2 = QGridLayout()
+        g2.setSpacing(5)
+        h_n_b, h_n = self._make_rail_kpi("combats_word", "#f5efe0")
+        h_wr_b, h_wr = self._make_rail_kpi("rail_kpi_winrate", "#7ee8a8")
+        h_dps_b, h_dps = self._make_rail_kpi("rail_kpi_best_dps", "#66d8f0")
+        h_dur_b, h_dur = self._make_rail_kpi("rail_kpi_avg_dur", "#f6dc7e")
+        g2.addWidget(h_n_b, 0, 0)
+        g2.addWidget(h_wr_b, 0, 1)
+        g2.addWidget(h_dps_b, 1, 0)
+        g2.addWidget(h_dur_b, 1, 1)
+        l2.addLayout(g2)
+        b_h0 = self._make_rail_btn("hist_sub_fights", "history", lambda: self._set_hist_sub_tab(0))
+        b_h1 = self._make_rail_btn("hist_sub_ranking", None, lambda: self._set_hist_sub_tab(1))
+        b_h2 = self._make_rail_btn("hist_sub_profit", "kamas", lambda: self._set_hist_sub_tab(2))
+        l2.addWidget(b_h0)
+        l2.addWidget(b_h1)
+        l2.addWidget(b_h2)
+        l2.addWidget(
+            self._make_rail_btn("btn_clear_history", "close", lambda: self.main._open_clear_history_dialog(self))
+        )
+        l2.addStretch(1)
+        self._rail_ctx_widgets.update(
+            {
+                "h_n": h_n, "h_wr": h_wr, "h_dps": h_dps, "h_dur": h_dur,
+                "h_b0": b_h0, "h_b1": b_h1, "h_b2": b_h2,
+            }
+        )
+        self.rail_context_stack.addWidget(_wrap_scroll_page(p2))
+
+        # Page 3: Alertas
+        p3, l3 = _page()
+        g3 = QGridLayout()
+        g3.setSpacing(5)
+        a_tot_b, a_tot = self._make_rail_kpi("tab_alerts", "#f6dc7e")
+        a_fr_b, a_fr = self._make_rail_kpi("rail_kpi_friends", "#76d4f0")
+        g3.addWidget(a_tot_b, 0, 0)
+        g3.addWidget(a_fr_b, 0, 1)
+        l3.addLayout(g3)
+        a_info = QLabel("—")
+        a_info.setWordWrap(True)
+        a_info.setTextFormat(Qt.RichText)
+        a_info.setStyleSheet(note_css)
+        l3.addWidget(a_info)
+        l3.addWidget(self._make_rail_btn("tool_alerts_cfg", "bell", self.main._open_alert_config, _WAKFU_BTN_HERO_GOLD))
+        l3.addWidget(self._make_rail_btn("btn_clear_alerts", "close", self.main._clear_alerts))
+        l3.addStretch(1)
+        self._rail_ctx_widgets.update({"a_tot": a_tot, "a_fr": a_fr, "a_info": a_info})
+        self.rail_context_stack.addWidget(_wrap_scroll_page(p3))
+
+        # Page 4: Récords y Notas (Splits + Bestiario + Cronómetro)
+        p4, l4 = _page()
+        g4 = QGridLayout()
+        g4.setSpacing(5)
+        r_tm_b, r_tm = self._make_rail_kpi("rail_kpi_dungeon_timer", "#f6dc7e")
+        r_bs_b, r_bs = self._make_rail_kpi("rail_kpi_bestiary", "#76d4f0")
+        g4.addWidget(r_tm_b, 0, 0)
+        g4.addWidget(r_bs_b, 0, 1)
+        l4.addLayout(g4)
+        b_r_sp = self._make_rail_btn("rail_btn_splits", "trophy", lambda: self._switch_splits_mode("records"))
+        b_r_bs = self._make_rail_btn("rail_btn_bestiary", "skull", lambda: self._switch_splits_mode("bestiary"))
+        l4.addWidget(b_r_sp)
+        l4.addWidget(b_r_bs)
+        tm_r = QHBoxLayout()
+        tm_r.setSpacing(5)
+        tm_r.addWidget(self._make_rail_btn("rail_btn_timer_toggle", "hourglass", self.main._toggle_dungeon_timer, _WAKFU_BTN_HERO_TEAL), 1)
+        tm_r.addWidget(self._make_rail_btn("delta_reset_btn", "reset", self.main._reset_dungeon_timer), 1)
+        l4.addLayout(tm_r)
+        l4.addStretch(1)
+        self._rail_ctx_widgets.update({"r_tm": r_tm, "r_bs": r_bs, "r_sp": b_r_sp, "r_best": b_r_bs})
+        self.rail_context_stack.addWidget(_wrap_scroll_page(p4))
+
+        # Page 5: Theorycraft
+        p5, l5 = _page()
+        tc_lbl = QLabel("—")
+        tc_lbl.setWordWrap(True)
+        tc_lbl.setTextFormat(Qt.RichText)
+        tc_lbl.setStyleSheet(note_css)
+        l5.addWidget(tc_lbl)
+        tc_btns: list[QPushButton] = []
+        for idx_tc, (t_key, t_ico) in enumerate(
+            (
+                ("rail_tc_builder", "chest"),
+                ("rail_tc_empirical", "battle"),
+                ("rail_tc_ab", "timeline"),
+                ("rail_tc_calc", "crit"),
+            )
+        ):
+            tb = self._make_rail_btn(
+                t_key, t_ico, lambda _c=False, i=idx_tc: self._switch_tc_sub(i)
+            )
+            l5.addWidget(tb)
+            tc_btns.append(tb)
+        l5.addWidget(
+            self._make_rail_btn(
+                "rail_tc_tag_recent",
+                "edit",
+                lambda: self.theorycraft_view._apply_tag_to_recent(),
+                _WAKFU_BTN_HERO_GOLD,
+            )
+        )
+        l5.addStretch(1)
+        self._rail_ctx_widgets.update({"tc_lbl": tc_lbl, "tc_btns": tc_btns})
+        self.rail_context_stack.addWidget(_wrap_scroll_page(p5))
+
+        # Page 6: Modos
+        p6, l6 = _page()
+        g6 = QGridLayout()
+        g6.setSpacing(5)
+        m_nar_b, m_nar = self._make_rail_kpi("rail_ov_narrator", "#66e8b8")
+        m_pil_b, m_pil = self._make_rail_kpi("rail_ov_pills", "#66d8f0")
+        m_tl_b, m_tl = self._make_rail_kpi("rail_ov_timeline", "#f6dc7e")
+        m_xp_b, m_xp = self._make_rail_kpi("rail_ov_xp", "#98eb8a")
+        g6.addWidget(m_nar_b, 0, 0)
+        g6.addWidget(m_pil_b, 0, 1)
+        g6.addWidget(m_tl_b, 1, 0)
+        g6.addWidget(m_xp_b, 1, 1)
+        l6.addLayout(g6)
+        l6.addWidget(
+            self._make_rail_btn(
+                "modes_test_full_hud",
+                "battle",
+                self.main.trigger_test_full_hud,
+                _WAKFU_BTN_HERO_GOLD,
+                tip_key="modes_test_full_hud_tip",
+            )
+        )
+        for pk, lk in (
+            ("full_hud", "preset_full_hud"),
+            ("streamer_solo", "preset_streamer_solo"),
+            ("window_only", "preset_window_only"),
+        ):
+            l6.addWidget(
+                self._make_rail_btn(lk, "compass", lambda _c=False, k=pk: self.main.apply_display_preset(k))
+            )
+        l6.addStretch(1)
+        self._rail_ctx_widgets.update({"m_nar": m_nar, "m_pil": m_pil, "m_tl": m_tl, "m_xp": m_xp})
+        self.rail_context_stack.addWidget(_wrap_scroll_page(p6))
+
+        # Page 7: Configuración
+        p7, l7 = _page()
+        diag_lbl = QLabel("—")
+        diag_lbl.setWordWrap(True)
+        diag_lbl.setTextFormat(Qt.RichText)
+        diag_lbl.setStyleSheet(note_css)
+        l7.addWidget(diag_lbl)
+        l7.addWidget(
+            self._make_rail_btn(
+                "btn_check_updates", "compass", lambda: self.main.check_for_updates(self), _WAKFU_BTN_HERO_GOLD
+            )
+        )
+        l7.addWidget(
+            self._make_rail_btn("tool_backup_zip", "collect", lambda: self.main._export_backup_zip(self))
+        )
+        l7.addWidget(
+            self._make_rail_btn(
+                "rail_btn_data_folder",
+                "book",
+                lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.main.base_dir))),
+            )
+        )
+        l7.addStretch(1)
+        self._rail_ctx_widgets.update({"diag_lbl": diag_lbl})
+        self.rail_context_stack.addWidget(_wrap_scroll_page(p7))
+
+        root.addWidget(self.rail_context_stack, 1)
+        return card
+
+    def _sync_rail_context_header(self, idx: int) -> None:
+        idx = max(0, min(len(self._RAIL_CTX_META) - 1, int(idx)))
+        if hasattr(self, "rail_context_stack"):
+            self.rail_context_stack.setCurrentIndex(idx)
+        ico_name, title_key = self._RAIL_CTX_META[idx]
+        if hasattr(self, "_rail_ctx_title"):
+            self._rail_ctx_title.setText(tr(title_key).upper())
+        if hasattr(self, "_rail_ctx_ico"):
+            pm = load_game_qpixmap(ico_name, 12, "#fae492")
+            if pm is not None and not pm.isNull():
+                self._rail_ctx_ico.setPixmap(pm)
+
+    def _switch_splits_mode(self, mode: str) -> None:
+        if hasattr(self, "splits_view") and hasattr(self.splits_view, "_set_mode"):
+            self.splits_view._set_mode(mode)
+            now_w = time.monotonic()
+            st = self.main.state
+            self._refresh_rail_context(
+                st, st.active_or_last_fight, st.session, st.global_session_summary(now_w), now_w
+            )
+
+    def _switch_tc_sub(self, idx: int) -> None:
+        if hasattr(self, "theorycraft_view") and hasattr(self.theorycraft_view, "_select_sub"):
+            self.theorycraft_view._select_sub(idx)
+            now_w = time.monotonic()
+            st = self.main.state
+            self._refresh_rail_context(
+                st, st.active_or_last_fight, st.session, st.global_session_summary(now_w), now_w
+            )
+
+    def _refresh_rail_context(
+        self, state: Any, fight: Any, ses: Any, glb: Any, now_wall: float
+    ) -> None:
+        """Update only the active tab's contextual rail summary for zero wasted CPU."""
+        if not hasattr(self, "rail_context_stack"):
+            return
+        idx = self.main_stack.currentIndex()
+        if self.rail_context_stack.currentIndex() != idx:
+            self._sync_rail_context_header(idx)
+        w = self._rail_ctx_widgets
+
+        if idx == 0:
+            if fight is not None:
+                dps = fight.dps(now_wall if fight.active else None)
+                w["c_dps"].setText(f"{fmt_compact(dps)}/s")
+                crit_base = fight.casts if fight.casts > 0 else fight.hits
+                crit_pct = (100.0 * fight.crits / crit_base) if crit_base > 0 else 0.0
+                w["c_crit"].setText(f"{int(round(crit_pct))}%")
+                w["c_tkn"].setText(fmt_compact(fight.damage_taken))
+                roster = fight.enemy_roster()
+                tot_en = sum(r[2] for r in roster)
+                ko_en = sum(r[3] for r in roster)
+                w["c_ko"].setText(f"{ko_en}/{tot_en}" if tot_en else "—")
+                top_pair = fight.top_spell()
+                if top_pair is not None:
+                    top_nm, top_dmg = top_pair
+                    w["c_spell"].setText(
+                        f'<span style="color:#8b9aa6;">{html.escape(tr("rail_top_spell"))}:</span><br/>'
+                        f'<b style="color:#fae492;">{html.escape(top_nm[:24])}</b> '
+                        f'<span style="color:#7ce4f2;">({fmt_compact(top_dmg)})</span>'
+                    )
+                else:
+                    w["c_spell"].setText(f'<span style="color:#85939f;">{html.escape(tr("no_dmg_spells"))}</span>')
+            else:
+                for k in ("c_dps", "c_crit", "c_tkn", "c_ko"):
+                    w[k].setText("—")
+                w["c_spell"].setText(f'<span style="color:#85939f;">{html.escape(tr("no_combat"))}</span>')
+
+        elif idx == 1:
+            eta = state.level_up_eta(now_wall)
+            xph = float(eta.get("xph") or 0.0)
+            w["ch_xph"].setText(f"{fmt_compact(xph)}/h" if xph > 0 else "0/h")
+            w["ch_wl"].setText(f"{ses.wins}{tr('win_short')}/{ses.defeats}{tr('loss_short')}")
+            w["ch_drop"].setText(str(ses.drops_count))
+            k_sign = "+" if ses.kamas >= 0 else ""
+            w["ch_kam"].setText(f"{k_sign}{fmt_compact(ses.kamas)}")
+            w["ch_b0"].setStyleSheet(_WAKFU_BTN_HERO_TEAL if self._char_sub_idx == 0 else _SMASH_BTN_NEUTRAL)
+            w["ch_b1"].setStyleSheet(_WAKFU_BTN_HERO_TEAL if self._char_sub_idx == 1 else _SMASH_BTN_NEUTRAL)
+
+        elif idx == 2:
+            hist = state.fight_history
+            n_h = len(hist)
+            w["h_n"].setText(str(n_h))
+            if n_h > 0:
+                wins = sum(1 for f in hist if not f.player_ko)
+                wr = int(round(100.0 * wins / n_h))
+                best_dps = max((f.dps() for f in hist), default=0.0)
+                avg_d = sum(f.duration() for f in hist) / float(n_h)
+                w["h_wr"].setText(f"{wr}%")
+                w["h_dps"].setText(f"{fmt_compact(best_dps)}/s")
+                w["h_dur"].setText(fmt_duration(avg_d))
+            else:
+                w["h_wr"].setText("—")
+                w["h_dps"].setText("—")
+                w["h_dur"].setText("—")
+            for b_i, bk in enumerate(("h_b0", "h_b1", "h_b2")):
+                w[bk].setStyleSheet(_WAKFU_BTN_HERO_TEAL if self._hist_sub_idx == b_i else _SMASH_BTN_NEUTRAL)
+
+        elif idx == 3:
+            w["a_tot"].setText(str(len(state.chat_alerts)))
+            w["a_fr"].setText(str(len(self.main.cfg.get("friend_watchlist") or ())))
+            snd_on = bool(self.main.cfg.get("alert_sound", True))
+            priv_on = bool(self.main.cfg.get("alert_on_private", True))
+            kws = len(self.main.cfg.get("alert_keywords") or ())
+            s_col = "#7ee8a8" if snd_on else "#8c96a4"
+            w["a_info"].setText(
+                f'<span style="color:#8b9aa6;">{html.escape(tr("rail_alert_sound"))}:</span> '
+                f'<b style="color:{s_col};">{"ON" if snd_on else "OFF"}</b><br/>'
+                f'<span style="color:#8b9aa6;">{html.escape(tr("rail_alert_priv"))}:</span> '
+                f'<b style="color:#d6e4ec;">{"ON" if priv_on else "OFF"}</b> · '
+                f'<span style="color:#fae492;">{kws} kw</span>'
+            )
+
+        elif idx == 4:
+            sw = self.main.stopwatch
+            w["r_tm"].setText(fmt_stopwatch(sw.elapsed(now_wall)))
+            best_n = len(getattr(self.splits_view, "_bestiary_cache", None) or state.bestiary_summary("all"))
+            w["r_bs"].setText(str(best_n))
+            is_best = getattr(self.splits_view, "_mode", "records") == "bestiary"
+            w["r_sp"].setStyleSheet(_WAKFU_BTN_HERO_TEAL if not is_best else _SMASH_BTN_NEUTRAL)
+            w["r_best"].setStyleSheet(_WAKFU_BTN_HERO_TEAL if is_best else _SMASH_BTN_NEUTRAL)
+
+        elif idx == 5:
+            tag = str(self.main.cfg.get("active_build_tag", "") or "").strip() or "—"
+            w["tc_lbl"].setText(
+                f'<span style="color:#8b9aa6;">{html.escape(tr("rail_tc_active"))}:</span><br/>'
+                f'<b style="color:#fae492;">{html.escape(tag[:24])}</b>'
+            )
+            cur_sub = int(getattr(self.theorycraft_view, "_sub_idx", 0))
+            for i_tc, tb in enumerate(w["tc_btns"]):
+                tb.setStyleSheet(_WAKFU_BTN_HERO_TEAL if i_tc == cur_sub else _SMASH_BTN_NEUTRAL)
+
+        elif idx == 6:
+            cfg = self.main.cfg
+            for k_w, flag in (
+                ("m_nar", bool(cfg.get("narrator_popup_enabled", True))),
+                ("m_pil", bool(cfg.get("pills_enabled", True))),
+                ("m_tl", bool(cfg.get("timeline_overlay_enabled", True))),
+                ("m_xp", bool(cfg.get("xp_banner_enabled", True))),
+            ):
+                w[k_w].setText("● ON" if flag else "○ OFF")
+                w[k_w].setStyleSheet(
+                    f"color: {'#7ee8a8' if flag else '#75808d'}; font-size: 10.5px; "
+                    "font-weight: bold; background: transparent; border: none;"
+                )
+
+        elif idx == 7:
+            log_ok = bool(self.main.tailer.path and self.main.tailer.path.is_file())
+            jar_ok = default_gui_jar_path().is_file()
+            cdn_n = monster_cache_count()
+            vlang = normalize_voice_lang(self.main.cfg.get("narrator_voice_lang"))
+            ok_s = '<b style="color:#7ee8a8;">OK</b>'
+            no_s = '<b style="color:#f08488;">—</b>'
+            w["diag_lbl"].setText(
+                f'<span style="color:#8b9aa6;">{html.escape(tr("rail_diag_log"))}:</span> {ok_s if log_ok else no_s}<br/>'
+                f'<span style="color:#8b9aa6;">Wakfu gui.jar:</span> {ok_s if jar_ok else no_s}<br/>'
+                f'<span style="color:#8b9aa6;">{html.escape(tr("rail_diag_voice"))}:</span> '
+                f'<b style="color:#fae492;">{html.escape(tr(f"voice_lang_{vlang}"))}</b><br/>'
+                f'<span style="color:#8b9aa6;">{html.escape(tr("rail_diag_cache"))}:</span> '
+                f'<b style="color:#76d4f0;">{cdn_n}</b>'
+            )
+
     def _set_char_sub_tab(self, idx: int) -> None:
         self._char_sub_idx = 0 if idx == 0 else 1
         self.char_sub_stack.setCurrentIndex(self._char_sub_idx)
         self._sync_char_sub_styles()
+        now_w = time.monotonic()
+        st = self.main.state
+        self._refresh_rail_context(st, st.active_or_last_fight, st.session, st.global_session_summary(now_w), now_w)
 
     def _sync_char_sub_styles(self) -> None:
         self.btn_char_sub_local.setStyleSheet(_make_segmented_pill_css(self._char_sub_idx == 0))
         self.btn_char_sub_global.setStyleSheet(_make_segmented_pill_css(self._char_sub_idx == 1))
 
     def _set_hist_sub_tab(self, idx: int) -> None:
-        self._hist_sub_idx = 0 if idx == 0 else 1
+        self._hist_sub_idx = max(0, min(int(idx), 2))
         self.hist_sub_stack.setCurrentIndex(self._hist_sub_idx)
         self._sync_hist_sub_styles()
         if self._hist_sub_idx == 1 and hasattr(self, "ranking_history_view"):
@@ -1384,10 +1874,21 @@ class DashboardWindow(QMainWindow):
                 force=True,
                 hide_name=bool(self.main.cfg.get("hide_player_name")),
             )
+        elif self._hist_sub_idx == 2 and hasattr(self, "profitability_view"):
+            self.profitability_view.update_profitability(
+                self.main.state,
+                item_prices=self.main.cfg.get("item_prices"),
+                force=True,
+            )
+        now_w = time.monotonic()
+        st = self.main.state
+        self._refresh_rail_context(st, st.active_or_last_fight, st.session, st.global_session_summary(now_w), now_w)
 
     def _sync_hist_sub_styles(self) -> None:
         self.btn_hist_sub_fights.setStyleSheet(_make_segmented_pill_css(self._hist_sub_idx == 0))
         self.btn_hist_sub_ranking.setStyleSheet(_make_segmented_pill_css(self._hist_sub_idx == 1))
+        if hasattr(self, "btn_hist_sub_profit"):
+            self.btn_hist_sub_profit.setStyleSheet(_make_segmented_pill_css(self._hist_sub_idx == 2))
 
     @staticmethod
     def _section_kicker(i18n_key: str) -> QLabel:
@@ -1399,12 +1900,12 @@ class DashboardWindow(QMainWindow):
         return lbl
 
     def _build_modes_center_page(self) -> QWidget:
-        """Redesigned clear Visual Modes view: Quick Presets bar + Narrator Card + Floating Pills Card."""
+        """Spacious scroll-safe 2-column Visual Modes center: Presets bar + 4 balanced cards + full-width Shortcuts."""
         page = QWidget()
         page.setStyleSheet("background: transparent;")
         outer = QVBoxLayout(page)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(7)
+        outer.setSpacing(8)
 
         sub_css = "color: #b7bec7; font-size: 10px; background: transparent; border: none;"
         combo_css = (
@@ -1412,14 +1913,13 @@ class DashboardWindow(QMainWindow):
             "border: 1px solid #575041; border-radius: 4px; padding: 3px 8px; "
             "font-size: 10px; font-weight: bold; }"
             "QComboBox:hover { border-color: #e8d189; }"
-            "QComboBox::drop-down { border: none; width: 16px; }"
             "QComboBox QAbstractItemView { background: #1d2128; color: #f5efe1; "
             "selection-background-color: #4c4435; border: 1px solid #756950; }"
         )
         ctrl_css = _SMASH_BTN_NEUTRAL
         gold_btn_css = _WAKFU_BTN_HERO_GOLD
         chk_css = (
-            "QCheckBox { color: #e9e3d5; font-size: 10px; spacing: 6px; background: transparent; }"
+            "QCheckBox { color: #e9e3d5; font-size: 10px; spacing: 7px; background: transparent; }"
             "QCheckBox::indicator { width: 14px; height: 14px; border-radius: 3px; "
             "border: 1px solid #5b5546; background: #181c22; }"
             "QCheckBox::indicator:checked { "
@@ -1429,13 +1929,13 @@ class DashboardWindow(QMainWindow):
             "QCheckBox::indicator:hover { border-color: #e8d189; }"
         )
 
-        # --- TOP BAR: Quick 1-click Presets + Shared HUD Visibility & Universal Solo Filter ---
+        # --- PINNED TOP BAR: Quick 1-click Presets + Shared HUD Visibility & Universal Solo Filter ---
         preset_card = QFrame()
         preset_card.setObjectName("neoCard")
         preset_card.setStyleSheet(_NEO_CARD_QSS)
         pc_lay = QHBoxLayout(preset_card)
-        pc_lay.setContentsMargins(10, 7, 10, 7)
-        pc_lay.setSpacing(6)
+        pc_lay.setContentsMargins(12, 8, 12, 8)
+        pc_lay.setSpacing(7)
 
         p_lbl = _bind_i18n(QLabel(tr("modes_quick_presets")), "modes_quick_presets")
         p_lbl.setStyleSheet(
@@ -1449,7 +1949,7 @@ class DashboardWindow(QMainWindow):
             ("full_hud", "preset_full_hud", "preset_full_hud_tip"),
         ):
             pb = _bind_i18n(QPushButton(tr(i18n_k)), i18n_k, tip_key=tip_k)
-            pb.setFixedHeight(26)
+            pb.setFixedHeight(28)
             pb.setCursor(Qt.PointingHandCursor)
             pb.setStyleSheet(ctrl_css)
             pb.clicked.connect(lambda _c=False, pk=p_key: self.main.apply_display_preset(pk))
@@ -1457,10 +1957,25 @@ class DashboardWindow(QMainWindow):
 
         pc_lay.addStretch(1)
 
+        self.modes_test_all_btn = _bind_i18n(
+            QPushButton(tr("modes_test_full_hud")),
+            "modes_test_full_hud",
+            tip_key="modes_test_full_hud_tip",
+        )
+        self.modes_test_all_btn.setFixedHeight(28)
+        self.modes_test_all_btn.setCursor(Qt.PointingHandCursor)
+        self.modes_test_all_btn.setStyleSheet(gold_btn_css)
+        t_pm = load_game_qpixmap("battle", 12, "#fff5cc")
+        if t_pm is not None and not t_pm.isNull():
+            self.modes_test_all_btn.setIcon(QIcon(t_pm))
+            self.modes_test_all_btn.setIconSize(t_pm.size())
+        self.modes_test_all_btn.clicked.connect(self.main.trigger_test_full_hud)
+        pc_lay.addWidget(self.modes_test_all_btn)
+
         self.modes_universal_self_btn = _bind_i18n(
             QPushButton(tr("only_self_all_off")), tip_key="only_self_universal_tip"
         )
-        self.modes_universal_self_btn.setFixedHeight(26)
+        self.modes_universal_self_btn.setFixedHeight(28)
         self.modes_universal_self_btn.setCursor(Qt.PointingHandCursor)
         self.modes_universal_self_btn.clicked.connect(self._toggle_universal_only_self)
         pc_lay.addWidget(self.modes_universal_self_btn)
@@ -1469,7 +1984,7 @@ class DashboardWindow(QMainWindow):
             QPushButton(tr("pills_focus_off")), tip_key="pills_focus_tip"
         )
         self.modes_focus_btn.setCheckable(True)
-        self.modes_focus_btn.setFixedHeight(26)
+        self.modes_focus_btn.setFixedHeight(28)
         self.modes_focus_btn.setCursor(Qt.PointingHandCursor)
         self.modes_focus_btn.clicked.connect(
             lambda chk: self.main.set_pills_only_when_wakfu_focused(chk)
@@ -1477,13 +1992,24 @@ class DashboardWindow(QMainWindow):
         pc_lay.addWidget(self.modes_focus_btn)
         outer.addWidget(preset_card)
 
-        # --- MAIN 2-COLUMN VISUAL MODES STAGE ---
-        row = QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(10)
+        # --- SCROLLABLE 2-COLUMN VISUAL MODES STAGE (wide cards, zero button crowding) ---
+        scroll_body = QWidget()
+        scroll_body.setStyleSheet("background: transparent;")
+        sb_lay = QVBoxLayout(scroll_body)
+        sb_lay.setContentsMargins(0, 0, 6, 8)
+        sb_lay.setSpacing(10)
 
-        # --- COLUMN 1: NARRADOR (AVISOS Y VOZ) ---
+        grid = QGridLayout()
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(10)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+
+        # --- CARD (0,0): NARRADOR (AVISOS Y VOZ) ---
         nar_card, nar_b = _make_neo_card("modes_narrator_title", "sword")
+        nar_b.setContentsMargins(12, 2, 12, 4)
+        nar_b.setSpacing(6)
         nar_sub = _bind_i18n(QLabel(tr("modes_narrator_sub")), "modes_narrator_sub")
         nar_sub.setWordWrap(True)
         nar_sub.setStyleSheet(sub_css)
@@ -1494,7 +2020,7 @@ class DashboardWindow(QMainWindow):
             QPushButton(tr("narrator_popup_on")), tip_key="narrator_popup_tip"
         )
         self.modes_narrator_toggle.setCheckable(True)
-        self.modes_narrator_toggle.setFixedHeight(30)
+        self.modes_narrator_toggle.setFixedHeight(32)
         self.modes_narrator_toggle.setCursor(Qt.PointingHandCursor)
         self.modes_narrator_toggle.clicked.connect(
             lambda chk: self.main.set_narrator_popup_enabled(chk)
@@ -1502,42 +2028,42 @@ class DashboardWindow(QMainWindow):
         nar_b.addWidget(self.modes_narrator_toggle)
 
         nar_loc = QHBoxLayout()
-        nar_loc.setSpacing(6)
+        nar_loc.setSpacing(8)
         self.modes_narrator_screen_combo = _bind_i18n(
             QComboBox(), tip_key="narrator_screen_tip"
         )
-        self.modes_narrator_screen_combo.setFixedHeight(28)
+        self.modes_narrator_screen_combo.setFixedHeight(30)
         self.modes_narrator_screen_combo.setCursor(Qt.PointingHandCursor)
         self.modes_narrator_screen_combo.setStyleSheet(combo_css)
         self.modes_narrator_screen_combo.currentIndexChanged.connect(
             self._on_modes_narrator_screen_changed
         )
-        nar_loc.addWidget(self.modes_narrator_screen_combo, 1)
+        nar_loc.addWidget(self.modes_narrator_screen_combo, 3)
 
         self.modes_narrator_pos_btn = _bind_i18n(
             QPushButton(tr("narrator_pos_top")), tip_key="narrator_pos_tip"
         )
-        self.modes_narrator_pos_btn.setFixedHeight(28)
+        self.modes_narrator_pos_btn.setFixedHeight(30)
         self.modes_narrator_pos_btn.setCursor(Qt.PointingHandCursor)
         self.modes_narrator_pos_btn.setStyleSheet(ctrl_css)
         self.modes_narrator_pos_btn.clicked.connect(self._toggle_narrator_pos)
-        nar_loc.addWidget(self.modes_narrator_pos_btn, 1)
+        nar_loc.addWidget(self.modes_narrator_pos_btn, 2)
         nar_b.addLayout(nar_loc)
 
         nar_b.addWidget(self._section_kicker("modes_sec_audio"))
         nar_aud = QHBoxLayout()
-        nar_aud.setSpacing(6)
+        nar_aud.setSpacing(8)
         self.modes_narrator_voice_btn = _bind_i18n(
             QPushButton(tr("narrator_voice_on_lbl")), tip_key="narrator_voice_tip"
         )
-        self.modes_narrator_voice_btn.setFixedHeight(28)
+        self.modes_narrator_voice_btn.setFixedHeight(30)
         self.modes_narrator_voice_btn.setCursor(Qt.PointingHandCursor)
         self.modes_narrator_voice_btn.setStyleSheet(ctrl_css)
         self.modes_narrator_voice_btn.clicked.connect(self.main.toggle_narrator_voice)
         nar_aud.addWidget(self.modes_narrator_voice_btn, 1)
 
         self.modes_narrator_fx_combo = _bind_i18n(QComboBox(), tip_key="narrator_fx_tip")
-        self.modes_narrator_fx_combo.setFixedHeight(28)
+        self.modes_narrator_fx_combo.setFixedHeight(30)
         self.modes_narrator_fx_combo.setCursor(Qt.PointingHandCursor)
         self.modes_narrator_fx_combo.setStyleSheet(combo_css)
         for fx_key, fx_i18n in VOICE_FX_PRESETS:
@@ -1549,7 +2075,7 @@ class DashboardWindow(QMainWindow):
         nar_b.addLayout(nar_aud)
 
         self.modes_narrator_anim_combo = _bind_i18n(QComboBox(), tip_key="narrator_anim_tip")
-        self.modes_narrator_anim_combo.setFixedHeight(28)
+        self.modes_narrator_anim_combo.setFixedHeight(30)
         self.modes_narrator_anim_combo.setCursor(Qt.PointingHandCursor)
         self.modes_narrator_anim_combo.setStyleSheet(combo_css)
         for ak, lk in (
@@ -1570,7 +2096,7 @@ class DashboardWindow(QMainWindow):
             QPushButton(tr("narrator_self_on")), tip_key="narrator_self_tip"
         )
         self.modes_narrator_self_btn.setCheckable(True)
-        self.modes_narrator_self_btn.setFixedHeight(28)
+        self.modes_narrator_self_btn.setFixedHeight(30)
         self.modes_narrator_self_btn.setCursor(Qt.PointingHandCursor)
         self.modes_narrator_self_btn.clicked.connect(
             lambda chk: self.main.set_narrator_only_self(chk)
@@ -1580,13 +2106,13 @@ class DashboardWindow(QMainWindow):
         nar_b.addStretch(1)
 
         nar_act = QHBoxLayout()
-        nar_act.setSpacing(6)
+        nar_act.setSpacing(8)
         self.modes_narrator_test_btn = _bind_i18n(
             QPushButton(tr("narrator_test_btn")),
             "narrator_test_btn",
             tip_key="narrator_test_tip",
         )
-        self.modes_narrator_test_btn.setFixedHeight(30)
+        self.modes_narrator_test_btn.setFixedHeight(32)
         self.modes_narrator_test_btn.setCursor(Qt.PointingHandCursor)
         self.modes_narrator_test_btn.setStyleSheet(gold_btn_css)
         self.modes_narrator_test_btn.clicked.connect(self.main.trigger_test_narration)
@@ -1597,15 +2123,17 @@ class DashboardWindow(QMainWindow):
             "tool_voices_folder",
             tip_key="narrator_folder_tip",
         )
-        nar_dir.setFixedHeight(30)
+        nar_dir.setFixedHeight(32)
         nar_dir.setCursor(Qt.PointingHandCursor)
         nar_dir.setStyleSheet(ctrl_css)
         nar_dir.clicked.connect(self.main.open_voices_folder)
         nar_act.addWidget(nar_dir, 1)
         nar_b.addLayout(nar_act)
 
-        # --- COLUMN 2: PÍLDORAS HUD (TARJETAS FLOTANTES) ---
+        # --- CARD (0,1): PÍLDORAS HUD (TARJETAS FLOTANTES) ---
         pil_card, pil_b = _make_neo_card("modes_pills_title", "damage")
+        pil_b.setContentsMargins(12, 2, 12, 4)
+        pil_b.setSpacing(5)
         pil_sub = _bind_i18n(QLabel(tr("modes_pills_sub")), "modes_pills_sub")
         pil_sub.setWordWrap(True)
         pil_sub.setStyleSheet(sub_css)
@@ -1613,10 +2141,10 @@ class DashboardWindow(QMainWindow):
 
         pil_b.addWidget(self._section_kicker("modes_sec_status_pos"))
         pil_top_row = QHBoxLayout()
-        pil_top_row.setSpacing(6)
+        pil_top_row.setSpacing(8)
         self.modes_pills_toggle = QPushButton(tr("pills_on"))
         self.modes_pills_toggle.setCheckable(True)
-        self.modes_pills_toggle.setFixedHeight(30)
+        self.modes_pills_toggle.setFixedHeight(32)
         self.modes_pills_toggle.setCursor(Qt.PointingHandCursor)
         self.modes_pills_toggle.clicked.connect(
             lambda chk: self.main.set_pills_enabled(chk)
@@ -1627,7 +2155,7 @@ class DashboardWindow(QMainWindow):
             QPushButton(tr("pills_ranking_on")), tip_key="pills_ranking_toggle_tip"
         )
         self.modes_ranking_toggle.setCheckable(True)
-        self.modes_ranking_toggle.setFixedHeight(30)
+        self.modes_ranking_toggle.setFixedHeight(32)
         self.modes_ranking_toggle.setCursor(Qt.PointingHandCursor)
         self.modes_ranking_toggle.clicked.connect(
             lambda chk: self.main.set_pills_metric_enabled("states", chk)
@@ -1636,38 +2164,38 @@ class DashboardWindow(QMainWindow):
         pil_b.addLayout(pil_top_row)
 
         pil_loc = QHBoxLayout()
-        pil_loc.setSpacing(6)
+        pil_loc.setSpacing(8)
         self.modes_pills_screen_combo = _bind_i18n(
             QComboBox(), tip_key="pills_screen_tip"
         )
-        self.modes_pills_screen_combo.setFixedHeight(28)
+        self.modes_pills_screen_combo.setFixedHeight(30)
         self.modes_pills_screen_combo.setCursor(Qt.PointingHandCursor)
         self.modes_pills_screen_combo.setStyleSheet(combo_css)
         self.modes_pills_screen_combo.currentIndexChanged.connect(
             self._on_modes_pills_screen_changed
         )
-        pil_loc.addWidget(self.modes_pills_screen_combo, 1)
+        pil_loc.addWidget(self.modes_pills_screen_combo, 3)
 
         self.modes_pills_pos_btn = _bind_i18n(
             QPushButton(tr("pills_pos_bottom_right")), tip_key="pills_pos_tip"
         )
-        self.modes_pills_pos_btn.setFixedHeight(28)
+        self.modes_pills_pos_btn.setFixedHeight(30)
         self.modes_pills_pos_btn.setCursor(Qt.PointingHandCursor)
         self.modes_pills_pos_btn.setStyleSheet(ctrl_css)
         self.modes_pills_pos_btn.clicked.connect(self._cycle_pills_position)
-        pil_loc.addWidget(self.modes_pills_pos_btn, 1)
+        pil_loc.addWidget(self.modes_pills_pos_btn, 2)
         pil_b.addLayout(pil_loc)
 
         pil_b.addWidget(self._section_kicker("modes_sec_behavior"))
         beh_row = QHBoxLayout()
-        beh_row.setSpacing(5)
+        beh_row.setSpacing(8)
         self.modes_pills_reactive_btn = _bind_i18n(
             QPushButton(tr("pills_mode_reactive")),
             "pills_mode_reactive",
             tip_key="pills_mode_tip",
         )
         self.modes_pills_reactive_btn.setCheckable(True)
-        self.modes_pills_reactive_btn.setFixedHeight(26)
+        self.modes_pills_reactive_btn.setFixedHeight(28)
         self.modes_pills_reactive_btn.setCursor(Qt.PointingHandCursor)
         self.modes_pills_reactive_btn.clicked.connect(
             lambda: self.main.set_pills_behavior("reactive")
@@ -1680,52 +2208,41 @@ class DashboardWindow(QMainWindow):
             tip_key="pills_mode_tip",
         )
         self.modes_pills_fixed_btn.setCheckable(True)
-        self.modes_pills_fixed_btn.setFixedHeight(26)
+        self.modes_pills_fixed_btn.setFixedHeight(28)
         self.modes_pills_fixed_btn.setCursor(Qt.PointingHandCursor)
         self.modes_pills_fixed_btn.clicked.connect(
             lambda: self.main.set_pills_behavior("combat_fixed")
         )
         beh_row.addWidget(self.modes_pills_fixed_btn, 1)
+        pil_b.addLayout(beh_row)
 
         self.modes_pills_hold_btn = _bind_i18n(
             QPushButton(tr("pills_hold_on")), tip_key="pills_hold_tip"
         )
         self.modes_pills_hold_btn.setCheckable(True)
-        self.modes_pills_hold_btn.setFixedHeight(26)
+        self.modes_pills_hold_btn.setFixedHeight(28)
         self.modes_pills_hold_btn.setCursor(Qt.PointingHandCursor)
         self.modes_pills_hold_btn.clicked.connect(
             lambda chk: self.main.set_pills_hold_in_combat(chk)
         )
-        beh_row.addWidget(self.modes_pills_hold_btn, 1)
-        pil_b.addLayout(beh_row)
+        pil_b.addWidget(self.modes_pills_hold_btn)
 
         loot_row = QHBoxLayout()
-        loot_row.setSpacing(5)
+        loot_row.setSpacing(8)
         self.modes_pills_rarity_btn = _bind_i18n(
             QPushButton(tr("pills_rarity_all")), tip_key="pills_rarity_tip"
         )
-        self.modes_pills_rarity_btn.setFixedHeight(26)
+        self.modes_pills_rarity_btn.setFixedHeight(28)
         self.modes_pills_rarity_btn.setCursor(Qt.PointingHandCursor)
         self.modes_pills_rarity_btn.setStyleSheet(ctrl_css)
         self.modes_pills_rarity_btn.clicked.connect(self._cycle_pills_min_rarity)
         loot_row.addWidget(self.modes_pills_rarity_btn, 1)
 
-        self.modes_pills_vip_btn = _bind_i18n(
-            QPushButton(tr("pills_vip_sound_on")), tip_key="pills_vip_sound_tip"
-        )
-        self.modes_pills_vip_btn.setCheckable(True)
-        self.modes_pills_vip_btn.setFixedHeight(26)
-        self.modes_pills_vip_btn.setCursor(Qt.PointingHandCursor)
-        self.modes_pills_vip_btn.clicked.connect(
-            lambda chk: self.main.set_pills_vip_sound(chk)
-        )
-        loot_row.addWidget(self.modes_pills_vip_btn, 1)
-
         self.modes_pills_self_btn = _bind_i18n(
             QPushButton(tr("pills_self_ranking_on")), tip_key="pills_self_ranking_tip"
         )
         self.modes_pills_self_btn.setCheckable(True)
-        self.modes_pills_self_btn.setFixedHeight(26)
+        self.modes_pills_self_btn.setFixedHeight(28)
         self.modes_pills_self_btn.setCursor(Qt.PointingHandCursor)
         self.modes_pills_self_btn.clicked.connect(
             lambda chk: self.main.set_pills_ranking_only_self(chk)
@@ -1733,15 +2250,27 @@ class DashboardWindow(QMainWindow):
         loot_row.addWidget(self.modes_pills_self_btn, 1)
         pil_b.addLayout(loot_row)
 
+        self.modes_pills_vip_btn = _bind_i18n(
+            QPushButton(tr("pills_vip_sound_on")), tip_key="pills_vip_sound_tip"
+        )
+        self.modes_pills_vip_btn.setCheckable(True)
+        self.modes_pills_vip_btn.setFixedHeight(28)
+        self.modes_pills_vip_btn.setCursor(Qt.PointingHandCursor)
+        self.modes_pills_vip_btn.clicked.connect(
+            lambda chk: self.main.set_pills_vip_sound(chk)
+        )
+        pil_b.addWidget(self.modes_pills_vip_btn)
+
         pil_b.addWidget(self._section_kicker("modes_sec_channels"))
         ch_box = QFrame()
         ch_box.setStyleSheet(
-            "QFrame { background: rgba(18, 21, 27, 195); border: 1px solid #353b45; border-radius: 5px; }"
+            "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(23, 28, 40, 224), stop:1 rgba(14, 18, 27, 232)); "
+            "border: 1px solid #404c60; border-left: 3px solid #48c9e0; border-radius: 6px; }"
         )
         ch_grid = QGridLayout(ch_box)
-        ch_grid.setContentsMargins(10, 8, 10, 8)
+        ch_grid.setContentsMargins(10, 6, 10, 6)
         ch_grid.setHorizontalSpacing(10)
-        ch_grid.setVerticalSpacing(7)
+        ch_grid.setVerticalSpacing(5)
         self._pills_metric_checks: dict[str, QCheckBox] = {}
         for idx, (mkey, i18n_key) in enumerate(
             (
@@ -1764,13 +2293,13 @@ class DashboardWindow(QMainWindow):
         pil_b.addStretch(1)
 
         pil_act = QHBoxLayout()
-        pil_act.setSpacing(6)
+        pil_act.setSpacing(8)
         self.modes_pills_test_btn = _bind_i18n(
             QPushButton(tr("pills_test_btn")),
             "pills_test_btn",
             tip_key="pills_test_tip",
         )
-        self.modes_pills_test_btn.setFixedHeight(30)
+        self.modes_pills_test_btn.setFixedHeight(32)
         self.modes_pills_test_btn.setCursor(Qt.PointingHandCursor)
         self.modes_pills_test_btn.setStyleSheet(gold_btn_css)
         self.modes_pills_test_btn.clicked.connect(self.main.trigger_test_pills)
@@ -1781,60 +2310,65 @@ class DashboardWindow(QMainWindow):
             "pills_replay_btn",
             tip_key="pills_replay_tip",
         )
-        self.modes_pills_replay_btn.setFixedHeight(30)
+        self.modes_pills_replay_btn.setFixedHeight(32)
         self.modes_pills_replay_btn.setCursor(Qt.PointingHandCursor)
         self.modes_pills_replay_btn.setStyleSheet(ctrl_css)
         self.modes_pills_replay_btn.clicked.connect(self.main.replay_last_pills_summary)
         pil_act.addWidget(self.modes_pills_replay_btn, 1)
         pil_b.addLayout(pil_act)
 
-        # --- COLUMN 3: TEXTOS FLOTANTES Y BARRA DE XP ---
+        # --- CARD (1,0): TEXTOS FLOTANTES, DESTELLOS Y BARRA DE XP ---
         fx_card, fx_b = _make_neo_card("modes_fx_title", "spell")
+        fx_b.setContentsMargins(12, 4, 12, 6)
+        fx_b.setSpacing(7)
         fx_sub = _bind_i18n(QLabel(tr("modes_fx_sub")), "modes_fx_sub")
         fx_sub.setWordWrap(True)
         fx_sub.setStyleSheet(sub_css)
         fx_b.addWidget(fx_sub)
 
         fx_b.addWidget(self._section_kicker("modes_sec_deltas"))
+        fx_tog_row = QHBoxLayout()
+        fx_tog_row.setSpacing(8)
         self.modes_delta_toggle = _bind_i18n(
             QPushButton(tr("delta_overlay_on")), tip_key="delta_overlay_tip"
         )
         self.modes_delta_toggle.setCheckable(True)
-        self.modes_delta_toggle.setFixedHeight(30)
+        self.modes_delta_toggle.setFixedHeight(32)
         self.modes_delta_toggle.setCursor(Qt.PointingHandCursor)
         self.modes_delta_toggle.clicked.connect(
             lambda chk: self.main.set_delta_overlay_enabled(chk)
         )
-        fx_b.addWidget(self.modes_delta_toggle)
+        fx_tog_row.addWidget(self.modes_delta_toggle, 1)
 
         self.modes_flash_toggle = _bind_i18n(
             QPushButton(tr("screen_flash_on")), tip_key="screen_flash_tip"
         )
         self.modes_flash_toggle.setCheckable(True)
-        self.modes_flash_toggle.setFixedHeight(28)
+        self.modes_flash_toggle.setFixedHeight(32)
         self.modes_flash_toggle.setCursor(Qt.PointingHandCursor)
         self.modes_flash_toggle.clicked.connect(
             lambda chk: self.main.set_screen_flash_enabled(chk)
         )
-        fx_b.addWidget(self.modes_flash_toggle)
+        fx_tog_row.addWidget(self.modes_flash_toggle, 1)
+        fx_b.addLayout(fx_tog_row)
 
+        delta_pos_row = QHBoxLayout()
+        delta_pos_row.setSpacing(8)
         self.modes_delta_side_btn = _bind_i18n(
             QPushButton(tr("delta_side_right")), tip_key="delta_side_tip"
         )
-        self.modes_delta_side_btn.setFixedHeight(28)
+        self.modes_delta_side_btn.setFixedHeight(30)
         self.modes_delta_side_btn.setCursor(Qt.PointingHandCursor)
         self.modes_delta_side_btn.setStyleSheet(ctrl_css)
         self.modes_delta_side_btn.clicked.connect(self._toggle_delta_side)
-        fx_b.addWidget(self.modes_delta_side_btn)
+        delta_pos_row.addWidget(self.modes_delta_side_btn, 3)
 
-        delta_pos_row = QHBoxLayout()
-        delta_pos_row.setSpacing(6)
         self.modes_delta_calib_btn = _bind_i18n(
             QPushButton(tr("delta_calib_btn")),
             "delta_calib_btn",
             tip_key="delta_calib_tip",
         )
-        self.modes_delta_calib_btn.setFixedHeight(28)
+        self.modes_delta_calib_btn.setFixedHeight(30)
         self.modes_delta_calib_btn.setCursor(Qt.PointingHandCursor)
         self.modes_delta_calib_btn.setStyleSheet(ctrl_css)
         self.modes_delta_calib_btn.clicked.connect(self.main.toggle_delta_overlay_calibrate)
@@ -1845,48 +2379,151 @@ class DashboardWindow(QMainWindow):
             "delta_reset_btn",
             tip_key="delta_reset_tip",
         )
-        self.modes_delta_reset_btn.setFixedHeight(28)
+        self.modes_delta_reset_btn.setFixedHeight(30)
         self.modes_delta_reset_btn.setCursor(Qt.PointingHandCursor)
         self.modes_delta_reset_btn.setStyleSheet(ctrl_css)
         self.modes_delta_reset_btn.clicked.connect(self.main.reset_delta_overlay_positions)
-        delta_pos_row.addWidget(self.modes_delta_reset_btn, 1)
+        delta_pos_row.addWidget(self.modes_delta_reset_btn, 2)
         fx_b.addLayout(delta_pos_row)
 
         self.modes_delta_test_btn = _bind_i18n(
             QPushButton(tr("delta_test_btn")), "delta_test_btn"
         )
-        self.modes_delta_test_btn.setFixedHeight(28)
+        self.modes_delta_test_btn.setFixedHeight(30)
         self.modes_delta_test_btn.setCursor(Qt.PointingHandCursor)
         self.modes_delta_test_btn.setStyleSheet(gold_btn_css)
         self.modes_delta_test_btn.clicked.connect(self.main.trigger_test_delta_overlay)
         fx_b.addWidget(self.modes_delta_test_btn)
 
         fx_b.addWidget(self._section_kicker("modes_sec_xp_bar"))
+        xp_row = QHBoxLayout()
+        xp_row.setSpacing(8)
         self.modes_xp_banner_toggle = _bind_i18n(
             QPushButton(tr("xp_banner_on")), tip_key="xp_banner_tip"
         )
         self.modes_xp_banner_toggle.setCheckable(True)
-        self.modes_xp_banner_toggle.setFixedHeight(30)
+        self.modes_xp_banner_toggle.setFixedHeight(32)
         self.modes_xp_banner_toggle.setCursor(Qt.PointingHandCursor)
         self.modes_xp_banner_toggle.clicked.connect(
             lambda chk: self.main.set_xp_banner_enabled(chk)
         )
-        fx_b.addWidget(self.modes_xp_banner_toggle)
-
-        fx_b.addStretch(1)
+        xp_row.addWidget(self.modes_xp_banner_toggle, 3)
 
         self.modes_xp_banner_test_btn = _bind_i18n(
             QPushButton(tr("xp_banner_test_btn")), "xp_banner_test_btn"
         )
-        self.modes_xp_banner_test_btn.setFixedHeight(30)
+        self.modes_xp_banner_test_btn.setFixedHeight(32)
         self.modes_xp_banner_test_btn.setCursor(Qt.PointingHandCursor)
         self.modes_xp_banner_test_btn.setStyleSheet(gold_btn_css)
         self.modes_xp_banner_test_btn.clicked.connect(self.main.trigger_test_xp_banner)
-        fx_b.addWidget(self.modes_xp_banner_test_btn)
+        xp_row.addWidget(self.modes_xp_banner_test_btn, 2)
+        fx_b.addLayout(xp_row)
 
+        fx_b.addWidget(self._section_kicker("modes_sec_class_vfx"))
+        self.modes_class_vfx_toggle = _bind_i18n(
+            QPushButton(tr("class_vfx_on")), tip_key="class_vfx_tip"
+        )
+        self.modes_class_vfx_toggle.setCheckable(True)
+        self.modes_class_vfx_toggle.setFixedHeight(32)
+        self.modes_class_vfx_toggle.setCursor(Qt.PointingHandCursor)
+        self.modes_class_vfx_toggle.clicked.connect(
+            lambda chk: self.main.set_class_vfx_enabled(chk)
+        )
+        fx_b.addWidget(self.modes_class_vfx_toggle)
+
+        cls_vfx_row = QHBoxLayout()
+        cls_vfx_row.setSpacing(8)
+        self.modes_class_vfx_combo = QComboBox()
+        self.modes_class_vfx_combo.setFixedHeight(30)
+        self.modes_class_vfx_combo.setCursor(Qt.PointingHandCursor)
+        self.modes_class_vfx_combo.setStyleSheet(combo_css)
+        for v_key, v_lbl in preview_choices_for_ui():
+            self.modes_class_vfx_combo.addItem(v_lbl, v_key)
+        cls_vfx_row.addWidget(self.modes_class_vfx_combo, 3)
+
+        self.modes_class_vfx_test_btn = _bind_i18n(
+            QPushButton(tr("class_vfx_test_btn")), "class_vfx_test_btn", tip_key="class_vfx_tip"
+        )
+        self.modes_class_vfx_test_btn.setFixedHeight(30)
+        self.modes_class_vfx_test_btn.setCursor(Qt.PointingHandCursor)
+        self.modes_class_vfx_test_btn.setStyleSheet(gold_btn_css)
+        self.modes_class_vfx_test_btn.clicked.connect(
+            lambda: self.main.trigger_test_class_vfx(
+                str(self.modes_class_vfx_combo.currentData() or "auto")
+            )
+        )
+        cls_vfx_row.addWidget(self.modes_class_vfx_test_btn, 2)
+        fx_b.addLayout(cls_vfx_row)
+        fx_b.addStretch(1)
+
+        # --- CARD (1,1): TIMELINE DE COMBATE (IN-GAME) ---
+        tl_card, tl_b = _make_neo_card("modes_sec_timeline", "history")
+        tl_b.setContentsMargins(12, 4, 12, 6)
+        tl_b.setSpacing(7)
+        tl_sub = _bind_i18n(QLabel(tr("timeline_overlay_tip")), "timeline_overlay_tip")
+        tl_sub.setWordWrap(True)
+        tl_sub.setStyleSheet(sub_css)
+        tl_b.addWidget(tl_sub)
+
+        self.modes_timeline_toggle = _bind_i18n(
+            QPushButton(tr("timeline_overlay_on")), tip_key="timeline_overlay_tip"
+        )
+        self.modes_timeline_toggle.setCheckable(True)
+        self.modes_timeline_toggle.setFixedHeight(32)
+        self.modes_timeline_toggle.setCursor(Qt.PointingHandCursor)
+        self.modes_timeline_toggle.clicked.connect(
+            lambda chk: self.main.set_timeline_overlay_enabled(chk)
+        )
+        tl_b.addWidget(self.modes_timeline_toggle)
+
+        tl_pos_row = QHBoxLayout()
+        tl_pos_row.setSpacing(8)
+        self.modes_timeline_calib_btn = _bind_i18n(
+            QPushButton(tr("timeline_calib_btn")),
+            "timeline_calib_btn",
+            tip_key="timeline_overlay_tip",
+        )
+        self.modes_timeline_calib_btn.setFixedHeight(30)
+        self.modes_timeline_calib_btn.setCursor(Qt.PointingHandCursor)
+        self.modes_timeline_calib_btn.setStyleSheet(ctrl_css)
+        self.modes_timeline_calib_btn.clicked.connect(self.main.toggle_timeline_overlay_calibrate)
+        tl_pos_row.addWidget(self.modes_timeline_calib_btn, 3)
+
+        self.modes_timeline_reset_btn = _bind_i18n(
+            QPushButton(tr("delta_reset_btn")),
+            "delta_reset_btn",
+            tip_key="delta_reset_tip",
+        )
+        self.modes_timeline_reset_btn.setFixedHeight(30)
+        self.modes_timeline_reset_btn.setCursor(Qt.PointingHandCursor)
+        self.modes_timeline_reset_btn.setStyleSheet(ctrl_css)
+        self.modes_timeline_reset_btn.clicked.connect(self.main.reset_timeline_overlay_position)
+        tl_pos_row.addWidget(self.modes_timeline_reset_btn, 2)
+        tl_b.addLayout(tl_pos_row)
+
+        tl_b.addStretch(1)
+
+        self.modes_timeline_test_btn = _bind_i18n(
+            QPushButton(tr("timeline_test_btn")), "timeline_test_btn"
+        )
+        self.modes_timeline_test_btn.setFixedHeight(32)
+        self.modes_timeline_test_btn.setCursor(Qt.PointingHandCursor)
+        self.modes_timeline_test_btn.setStyleSheet(gold_btn_css)
+        self.modes_timeline_test_btn.clicked.connect(self.main.trigger_test_timeline_overlay)
+        tl_b.addWidget(self.modes_timeline_test_btn)
+
+        grid.addWidget(nar_card, 0, 0)
+        grid.addWidget(pil_card, 0, 1)
+        grid.addWidget(fx_card, 1, 0)
+        grid.addWidget(tl_card, 1, 1)
+        sb_lay.addLayout(grid)
+
+        # --- FULL-WIDTH BOTTOM CARD: PÍLDORAS RÁPIDAS IN-GAME (3 spacious horizontal tiles) ---
         from hud_shortcuts import DEFAULT_HUD_HOTKEYS, HUD_ANCHORS
 
         sc_card, sc_b = _make_neo_card("hud_sc_section", "compass")
+        sc_b.setContentsMargins(12, 4, 12, 8)
+        sc_b.setSpacing(7)
         sc_sub = _bind_i18n(QLabel(tr("hud_sc_sub")), "hud_sc_sub")
         sc_sub.setWordWrap(True)
         sc_sub.setStyleSheet(sub_css)
@@ -1895,22 +2532,25 @@ class DashboardWindow(QMainWindow):
         self._hud_sc_controls: dict[str, tuple[QCheckBox, QComboBox, QKeySequenceEdit]] = {}
         combo_sc_css = (
             "QComboBox { background: #181c24; color: #f4ead2; border: 1px solid #485264; "
-            "border-radius: 4px; padding: 2px 6px; font-size: 9.5px; }"
+            "border-radius: 4px; padding: 3px 8px; font-size: 10px; }"
             "QComboBox:hover { border-color: #f6dc7e; }"
             "QComboBox QAbstractItemView { background: #151922; color: #f4ead2; "
             "selection-background-color: #26394e; border: 1px solid #5a503a; }"
         )
         hk_edit_css = (
             "QKeySequenceEdit, QKeySequenceEdit QLineEdit { background: #121722; color: #8fd0da; "
-            "border: 1px solid #355066; border-radius: 4px; padding: 1px 6px; font-size: 9.5px; font-weight: bold; }"
+            "border: 1px solid #355066; border-radius: 4px; padding: 2px 6px; font-size: 10px; font-weight: bold; }"
             "QKeySequenceEdit:focus { border-color: #f6dc7e; color: #fff4d2; }"
         )
         chk_sc_css = (
-            "QCheckBox { color: #efe6d4; font-size: 10px; font-weight: bold; background: transparent; }"
+            "QCheckBox { color: #efe6d4; font-size: 10px; font-weight: bold; background: transparent; spacing: 6px; }"
             "QCheckBox::indicator { width: 14px; height: 14px; border-radius: 3px; "
             "border: 1px solid #566273; background: #141820; }"
             "QCheckBox::indicator:checked { background: #b89646; border-color: #f6dc7e; }"
         )
+        sc_tiles = QHBoxLayout()
+        sc_tiles.setContentsMargins(0, 0, 0, 0)
+        sc_tiles.setSpacing(10)
         for kind, lbl_key in (
             ("notes", "hud_sc_notes_lbl"),
             ("farm", "hud_sc_farm_lbl"),
@@ -1918,27 +2558,28 @@ class DashboardWindow(QMainWindow):
         ):
             col_f = QFrame()
             col_f.setStyleSheet(
-                "QFrame { background: rgba(16, 20, 28, 195); border: 1px solid #353f4e; border-radius: 5px; }"
+                "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(24, 30, 42, 225), stop:1 rgba(14, 18, 26, 236)); "
+                "border: 1px solid #424f64; border-left: 3px solid #f6dc7e; border-radius: 6px; }"
             )
             cl = QVBoxLayout(col_f)
-            cl.setContentsMargins(8, 6, 8, 6)
-            cl.setSpacing(5)
+            cl.setContentsMargins(10, 8, 10, 8)
+            cl.setSpacing(7)
             cb = _bind_i18n(QCheckBox(tr(lbl_key)), lbl_key)
             cb.setCursor(Qt.PointingHandCursor)
             cb.setStyleSheet(chk_sc_css)
 
             sub_r = QHBoxLayout()
             sub_r.setContentsMargins(0, 0, 0, 0)
-            sub_r.setSpacing(5)
+            sub_r.setSpacing(6)
             cmb = QComboBox()
-            cmb.setFixedHeight(24)
+            cmb.setFixedHeight(28)
             cmb.setCursor(Qt.PointingHandCursor)
             cmb.setStyleSheet(combo_sc_css)
             for ak, a_lbl_k in HUD_ANCHORS:
                 cmb.addItem(tr(a_lbl_k), ak)
 
             hk_ed = QKeySequenceEdit(QKeySequence(DEFAULT_HUD_HOTKEYS[kind]))
-            hk_ed.setFixedHeight(24)
+            hk_ed.setFixedHeight(28)
             hk_ed.setFixedWidth(104)
             hk_ed.setStyleSheet(hk_edit_css)
             hk_ed.editingFinished.connect(
@@ -1956,30 +2597,39 @@ class DashboardWindow(QMainWindow):
             sub_r.addWidget(hk_ed)
             cl.addWidget(cb)
             cl.addLayout(sub_r)
-            sc_b.addWidget(col_f)
+            sc_tiles.addWidget(col_f, 1)
             self._hud_sc_controls[kind] = (cb, cmb, hk_ed)
-        sc_b.addStretch(1)
+        sc_b.addLayout(sc_tiles)
+        sb_lay.addWidget(sc_card)
+        sb_lay.addStretch(1)
 
-        row.addWidget(nar_card, 10)
-        row.addWidget(pil_card, 11)
-        row.addWidget(fx_card, 9)
-        row.addWidget(sc_card, 10)
-        outer.addLayout(row, 1)
+        outer.addWidget(_wrap_scroll_page(scroll_body), 1)
         return page
 
     def _build_settings_page(self) -> QWidget:
-        """Dedicated Settings tab: System & Startup, Universal/Individual Solo Filters, Data & Legal."""
-        page = QWidget()
-        page.setStyleSheet("background: transparent;")
-        row = QHBoxLayout(page)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(7)
+        """Spacious scroll-safe 2x2 Settings center: System, Appearance & Profiles, Privacy, Data & Legal."""
+        scroll_body = QWidget()
+        scroll_body.setStyleSheet("background: transparent;")
+        grid = QGridLayout(scroll_body)
+        grid.setContentsMargins(0, 0, 6, 8)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(10)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
 
         sub_css = "color: #b7bec7; font-size: 10px; background: transparent; border: none;"
+        hint_css = "color: #8f9ba6; font-size: 9.5px; background: transparent; border: none;"
         ctrl_css = _SMASH_BTN_NEUTRAL
         gold_btn_css = _WAKFU_BTN_HERO_GOLD
+        combo_cfg_css = (
+            "QComboBox { background: #181c24; color: #f4ead2; border: 1px solid #485264; "
+            "border-radius: 4px; padding: 3px 10px; font-size: 10px; font-weight: bold; }"
+            "QComboBox:hover { border-color: #f6dc7e; }"
+            "QComboBox QAbstractItemView { background: #151922; color: #f4ead2; "
+            "selection-background-color: #26394e; border: 1px solid #5a503a; }"
+        )
         chk_css = (
-            "QCheckBox { color: #e9e3d5; font-size: 10px; spacing: 6px; background: transparent; }"
+            "QCheckBox { color: #e9e3d5; font-size: 10px; spacing: 7px; background: transparent; }"
             "QCheckBox::indicator { width: 14px; height: 14px; border-radius: 3px; "
             "border: 1px solid #5b5546; background: #181c22; }"
             "QCheckBox::indicator:checked { "
@@ -1989,8 +2639,10 @@ class DashboardWindow(QMainWindow):
             "QCheckBox::indicator:hover { border-color: #e8d189; }"
         )
 
-        # --- CARD 1: SISTEMA Y APARIENCIA ---
+        # --- CARD (0,0): SISTEMA, ARRANQUE Y RUTAS ---
         sys_card, sys_b = _make_neo_card("cfg_sec_system", "cog")
+        sys_b.setContentsMargins(12, 4, 12, 8)
+        sys_b.setSpacing(8)
         sys_sub = _bind_i18n(QLabel(tr("cfg_system_sub")), "cfg_system_sub")
         sys_sub.setWordWrap(True)
         sys_sub.setStyleSheet(sub_css)
@@ -2018,22 +2670,15 @@ class DashboardWindow(QMainWindow):
 
         sys_b.addWidget(self._section_kicker("cfg_close_behavior_lbl"))
         self.cfg_close_behavior_combo = QComboBox()
-        self.cfg_close_behavior_combo.setFixedHeight(28)
+        self.cfg_close_behavior_combo.setFixedHeight(30)
         self.cfg_close_behavior_combo.setCursor(Qt.PointingHandCursor)
-        self.cfg_close_behavior_combo.setStyleSheet(
-            "QComboBox { background: #181c24; color: #f4ead2; border: 1px solid #485264; "
-            "border-radius: 4px; padding: 2px 8px; font-size: 10px; }"
-            "QComboBox:hover { border-color: #f6dc7e; }"
-            "QComboBox QAbstractItemView { background: #151922; color: #f4ead2; "
-            "selection-background-color: #26394e; border: 1px solid #5a503a; }"
-        )
+        self.cfg_close_behavior_combo.setStyleSheet(combo_cfg_css)
         self.cfg_close_behavior_combo.addItem(tr("cfg_close_ask"), "ask")
         self.cfg_close_behavior_combo.addItem(tr("cfg_close_tray"), "tray")
         self.cfg_close_behavior_combo.addItem(tr("cfg_close_quit"), "quit")
         self.cfg_close_behavior_combo.currentIndexChanged.connect(self._on_close_behavior_changed)
         sys_b.addWidget(self.cfg_close_behavior_combo)
 
-        hint_css = "color: #8f9ba6; font-size: 9px; background: transparent; border: none;"
         close_hint = _bind_i18n(QLabel(tr("cfg_close_behavior_desc")), "cfg_close_behavior_desc")
         close_hint.setWordWrap(True)
         close_hint.setStyleSheet(hint_css)
@@ -2041,88 +2686,66 @@ class DashboardWindow(QMainWindow):
 
         sys_b.addWidget(self._section_kicker("cfg_volume_lbl"))
         vol_row = QHBoxLayout()
-        vol_row.setSpacing(8)
+        vol_row.setSpacing(10)
         self.cfg_volume_slider = QSlider(Qt.Horizontal)
+        self.cfg_volume_slider.setFixedHeight(22)
         self.cfg_volume_slider.setRange(0, 100)
         self.cfg_volume_slider.setValue(int(round(float(self.main.cfg.get("volume", 0.45)) * 100)))
         self.cfg_volume_slider.setStyleSheet(
-            "QSlider::groove:horizontal { height: 5px; background: #262c35; border-radius: 3px; }"
+            "QSlider::groove:horizontal { height: 6px; background: #262c35; border-radius: 3px; }"
             "QSlider::sub-page:horizontal { background: #5fc9b2; border-radius: 3px; }"
-            "QSlider::handle:horizontal { width: 13px; margin: -4px 0; border-radius: 6px; "
+            "QSlider::handle:horizontal { width: 14px; margin: -4px 0; border-radius: 7px; "
             "background: #e8d189; border: 1px solid #594b2e; }"
         )
         self.cfg_volume_slider.valueChanged.connect(self._on_volume_slider_changed)
         vol_row.addWidget(self.cfg_volume_slider, 1)
         self.cfg_volume_val_lbl = QLabel(f"{self.cfg_volume_slider.value()}%")
-        self.cfg_volume_val_lbl.setFixedWidth(34)
+        self.cfg_volume_val_lbl.setFixedWidth(36)
         self.cfg_volume_val_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.cfg_volume_val_lbl.setStyleSheet(
-            "color: #f4e2a4; font-size: 10px; font-weight: bold; background: transparent; border: none;"
+            "color: #f4e2a4; font-size: 10.5px; font-weight: bold; background: transparent; border: none;"
         )
         vol_row.addWidget(self.cfg_volume_val_lbl)
         sys_b.addLayout(vol_row)
 
-        sys_b.addWidget(self._section_kicker("cfg_appearance_lbl"))
-        dofus_card = _bind_i18n(QPushButton(), tip_key="cfg_dofus_desc")
-        dofus_card.setCursor(Qt.PointingHandCursor)
-        dofus_card.setFixedHeight(38)
-        dofus_card.setStyleSheet(
-            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(56, 48, 32, 232), stop:1 rgba(24, 28, 36, 238)); "
-            "border: 1px solid #8a784c; border-left: 3px solid #fae492; "
-            "border-radius: 6px; padding: 3px 10px; text-align: left; }"
-            "QPushButton:hover { background: rgba(78, 66, 42, 242); border-color: #fae492; }"
+        sys_b.addWidget(self._section_kicker("cfg_voice_lang_lbl"))
+        vlang_row = QHBoxLayout()
+        vlang_row.setSpacing(8)
+        self.cfg_voice_lang_combo = _bind_i18n(QComboBox(), tip_key="cfg_voice_lang_tip")
+        self.cfg_voice_lang_combo.setFixedHeight(30)
+        self.cfg_voice_lang_combo.setCursor(Qt.PointingHandCursor)
+        self.cfg_voice_lang_combo.setStyleSheet(combo_cfg_css)
+        for vcode in VOICE_LANG_ORDER:
+            fpm = load_lang_flag_qpixmap(vcode, 16, 11)
+            if fpm is not None and not fpm.isNull():
+                self.cfg_voice_lang_combo.addItem(QIcon(fpm), tr(f"voice_lang_{vcode}"), vcode)
+            else:
+                self.cfg_voice_lang_combo.addItem(tr(f"voice_lang_{vcode}"), vcode)
+        self.cfg_voice_lang_combo.currentIndexChanged.connect(self._on_voice_lang_changed)
+        vlang_row.addWidget(self.cfg_voice_lang_combo, 1)
+
+        self.cfg_voice_test_btn = _bind_i18n(
+            QPushButton(tr("cfg_voice_test_btn")),
+            "cfg_voice_test_btn",
+            tip_key="cfg_voice_lang_tip",
         )
-        dofus_card.clicked.connect(self.main._open_dofus_picker)
-        dc_row = QHBoxLayout(dofus_card)
-        dc_row.setContentsMargins(8, 2, 8, 2)
-        dc_row.setSpacing(7)
-        self._rail_dofus_ico = QLabel()
-        self._rail_dofus_ico.setFixedSize(20, 20)
-        self._rail_dofus_ico.setStyleSheet("background: transparent; border: none;")
-        dc_row.addWidget(self._rail_dofus_ico)
-        self.ribbon_dofus_lbl = QLabel(dofus_label("emeraude"))
-        self.ribbon_dofus_lbl.setStyleSheet(
-            "color: #f4e2a4; font-size: 10px; font-weight: bold; background: transparent; border: none;"
-        )
-        dc_row.addWidget(self.ribbon_dofus_lbl, 1)
-        sys_b.addWidget(dofus_card)
+        self.cfg_voice_test_btn.setFixedHeight(30)
+        self.cfg_voice_test_btn.setCursor(Qt.PointingHandCursor)
+        self.cfg_voice_test_btn.setStyleSheet(gold_btn_css)
+        self.cfg_voice_test_btn.clicked.connect(self.main.trigger_test_narration)
+        vlang_row.addWidget(self.cfg_voice_test_btn, 0)
+        sys_b.addLayout(vlang_row)
 
-        dofus_hint = _bind_i18n(QLabel(tr("cfg_dofus_desc")), "cfg_dofus_desc")
-        dofus_hint.setWordWrap(True)
-        dofus_hint.setStyleSheet(hint_css)
-        sys_b.addWidget(dofus_hint)
-
-        from skins import SKIN_ORDER, get_skin
-
-        sys_b.addWidget(self._section_kicker("cfg_skin_lbl"))
-        self.cfg_skin_combo = QComboBox()
-        self.cfg_skin_combo.setFixedHeight(28)
-        self.cfg_skin_combo.setCursor(Qt.PointingHandCursor)
-        self.cfg_skin_combo.setStyleSheet(
-            "QComboBox { background: #181c24; color: #f4ead2; border: 1px solid #485264; "
-            "border-radius: 4px; padding: 2px 8px; font-size: 10px; }"
-            "QComboBox:hover { border-color: #f6dc7e; }"
-            "QComboBox QAbstractItemView { background: #151922; color: #f4ead2; "
-            "selection-background-color: #26394e; border: 1px solid #5a503a; }"
-        )
-        _cur_skin = str(self.main.cfg.get("app_skin", "default"))
-        for _sk in SKIN_ORDER:
-            _spec = get_skin(_sk)
-            self.cfg_skin_combo.addItem(tr(str(_spec.get("label_key", _sk))), _sk)
-            if _sk == _cur_skin:
-                self.cfg_skin_combo.setCurrentIndex(self.cfg_skin_combo.count() - 1)
-        self.cfg_skin_combo.currentIndexChanged.connect(self._on_skin_changed)
-        sys_b.addWidget(self.cfg_skin_combo)
-
-        skin_hint = _bind_i18n(QLabel(tr("cfg_skin_desc")), "cfg_skin_desc")
-        skin_hint.setWordWrap(True)
-        skin_hint.setStyleSheet(hint_css)
-        sys_b.addWidget(skin_hint)
+        vlang_hint = _bind_i18n(QLabel(tr("cfg_voice_lang_desc")), "cfg_voice_lang_desc")
+        vlang_hint.setWordWrap(True)
+        vlang_hint.setStyleSheet(hint_css)
+        sys_b.addWidget(vlang_hint)
 
         sys_b.addWidget(self._section_kicker("cfg_wakfu_paths_lbl"))
         self.cfg_wakfu_dir_btn = _bind_i18n(
             QPushButton(tr("tool_wakfu_dir")), "tool_wakfu_dir", tip_key="cfg_wakfu_dir_desc"
         )
+        self.cfg_wakfu_dir_btn.setFixedHeight(30)
         self.cfg_wakfu_dir_btn.setCursor(Qt.PointingHandCursor)
         self.cfg_wakfu_dir_btn.setStyleSheet(ctrl_css)
         self.cfg_wakfu_dir_btn.clicked.connect(lambda: self.main._pick_wakfu_dir(self))
@@ -2136,14 +2759,122 @@ class DashboardWindow(QMainWindow):
         self.cfg_wakfu_dir_lbl = QLabel("")
         self.cfg_wakfu_dir_lbl.setWordWrap(True)
         self.cfg_wakfu_dir_lbl.setStyleSheet(
-            "color: #8f9ba6; font-size: 9px; background: rgba(18, 21, 27, 175); "
-            "border: 1px solid #303741; border-radius: 4px; padding: 4px 6px;"
+            "color: #9ba8b4; font-size: 9.5px; background: rgba(18, 21, 27, 185); "
+            "border: 1px solid #303741; border-radius: 4px; padding: 6px 8px;"
         )
         sys_b.addWidget(self.cfg_wakfu_dir_lbl)
         sys_b.addStretch(1)
 
-        # --- CARD 2: FILTRO UNIVERSAL DE EFECTOS Y PRIVACIDAD ---
+        # --- CARD (0,1): APARIENCIA, SKINS Y PERFILES DE ACTIVIDAD ---
+        app_card, app_b = _make_neo_card("cfg_sec_appearance", "trophy")
+        app_b.setContentsMargins(12, 4, 12, 8)
+        app_b.setSpacing(7)
+        app_b.addWidget(self._section_kicker("cfg_appearance_lbl"))
+
+        dofus_card = _bind_i18n(QPushButton(), tip_key="cfg_dofus_desc")
+        dofus_card.setCursor(Qt.PointingHandCursor)
+        dofus_card.setFixedHeight(42)
+        dofus_card.setStyleSheet(
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(56, 48, 32, 232), stop:1 rgba(24, 28, 36, 238)); "
+            "border: 1px solid #8a784c; border-left: 3px solid #fae492; "
+            "border-radius: 6px; padding: 4px 10px; text-align: left; }"
+            "QPushButton:hover { background: rgba(78, 66, 42, 242); border-color: #fae492; }"
+        )
+        dofus_card.clicked.connect(self.main._open_dofus_picker)
+        dc_row = QHBoxLayout(dofus_card)
+        dc_row.setContentsMargins(8, 2, 8, 2)
+        dc_row.setSpacing(8)
+        self._rail_dofus_ico = QLabel()
+        self._rail_dofus_ico.setFixedSize(22, 22)
+        self._rail_dofus_ico.setStyleSheet("background: transparent; border: none;")
+        dc_row.addWidget(self._rail_dofus_ico)
+        self.ribbon_dofus_lbl = QLabel(dofus_label("emeraude"))
+        self.ribbon_dofus_lbl.setStyleSheet(
+            "color: #f4e2a4; font-size: 10.5px; font-weight: bold; background: transparent; border: none;"
+        )
+        dc_row.addWidget(self.ribbon_dofus_lbl, 1)
+        app_b.addWidget(dofus_card)
+
+        dofus_hint = _bind_i18n(QLabel(tr("cfg_dofus_desc")), "cfg_dofus_desc")
+        dofus_hint.setWordWrap(True)
+        dofus_hint.setStyleSheet(hint_css)
+        app_b.addWidget(dofus_hint)
+
+        from skins import SKIN_ORDER, get_skin
+
+        app_b.addWidget(self._section_kicker("cfg_skin_lbl"))
+        self.cfg_skin_combo = QComboBox()
+        self.cfg_skin_combo.setFixedHeight(30)
+        self.cfg_skin_combo.setCursor(Qt.PointingHandCursor)
+        self.cfg_skin_combo.setStyleSheet(combo_cfg_css)
+        _cur_skin = str(self.main.cfg.get("app_skin", "default"))
+        for _sk in SKIN_ORDER:
+            _spec = get_skin(_sk)
+            self.cfg_skin_combo.addItem(tr(str(_spec.get("label_key", _sk))), _sk)
+            if _sk == _cur_skin:
+                self.cfg_skin_combo.setCurrentIndex(self.cfg_skin_combo.count() - 1)
+        self.cfg_skin_combo.currentIndexChanged.connect(self._on_skin_changed)
+        app_b.addWidget(self.cfg_skin_combo)
+
+        skin_hint = _bind_i18n(QLabel(tr("cfg_skin_desc")), "cfg_skin_desc")
+        skin_hint.setWordWrap(True)
+        skin_hint.setStyleSheet(hint_css)
+        app_b.addWidget(skin_hint)
+
+        self.cfg_monster_cdn_chk = _bind_i18n(
+            QCheckBox(tr("cfg_monster_cdn")),
+            "cfg_monster_cdn",
+            tip_key="cfg_monster_cdn_tip",
+        )
+        self.cfg_monster_cdn_chk.setCursor(Qt.PointingHandCursor)
+        self.cfg_monster_cdn_chk.setStyleSheet(chk_css)
+        self.cfg_monster_cdn_chk.setChecked(bool(self.main.cfg.get("monster_cdn_portraits", True)))
+        self.cfg_monster_cdn_chk.toggled.connect(self.main.set_monster_cdn_portraits)
+        app_b.addWidget(self.cfg_monster_cdn_chk)
+
+        app_b.addWidget(self._section_kicker("cfg_profiles_lbl"))
+        prof_grid = QGridLayout()
+        prof_grid.setHorizontalSpacing(8)
+        prof_grid.setVerticalSpacing(6)
+        self._profile_btns: dict[str, QPushButton] = {}
+        for p_idx, (pkey, plbl) in enumerate(
+            (
+                ("combat", "prof_combat"),
+                ("dungeon", "prof_dungeon"),
+                ("farm", "prof_farm"),
+                ("chill", "prof_chill"),
+            )
+        ):
+            pb = _bind_i18n(QPushButton(tr(plbl)), plbl)
+            pb.setFixedHeight(30)
+            pb.setCursor(Qt.PointingHandCursor)
+            pb.setStyleSheet(ctrl_css)
+            pb.clicked.connect(lambda _c=False, k=pkey: self.main.apply_activity_profile(k))
+            self._profile_btns[pkey] = pb
+            prof_grid.addWidget(pb, p_idx // 2, p_idx % 2)
+        app_b.addLayout(prof_grid)
+
+        prof_save_btn = _bind_i18n(QPushButton(tr("prof_save_btn")), "prof_save_btn")
+        prof_save_btn.setFixedHeight(30)
+        prof_save_btn.setCursor(Qt.PointingHandCursor)
+        prof_save_btn.setStyleSheet(ctrl_css)
+        prof_save_btn.clicked.connect(
+            lambda: self.main.save_activity_profile(
+                str(self.main.cfg.get("active_activity_profile") or "combat"), self
+            )
+        )
+        app_b.addWidget(prof_save_btn)
+
+        prof_hint = _bind_i18n(QLabel(tr("cfg_profiles_desc")), "cfg_profiles_desc")
+        prof_hint.setWordWrap(True)
+        prof_hint.setStyleSheet(hint_css)
+        app_b.addWidget(prof_hint)
+        app_b.addStretch(1)
+
+        # --- CARD (1,0): FILTRO UNIVERSAL DE EFECTOS Y PRIVACIDAD ---
         priv_card, priv_b = _make_neo_card("cfg_sec_privacy", "spell")
+        priv_b.setContentsMargins(12, 4, 12, 8)
+        priv_b.setSpacing(8)
         priv_sub = _bind_i18n(QLabel(tr("cfg_privacy_sub")), "cfg_privacy_sub")
         priv_sub.setWordWrap(True)
         priv_sub.setStyleSheet(sub_css)
@@ -2160,11 +2891,12 @@ class DashboardWindow(QMainWindow):
         priv_b.addWidget(self._section_kicker("cfg_individual_filters_lbl"))
         ind_box = QFrame()
         ind_box.setStyleSheet(
-            "QFrame { background: rgba(18, 21, 27, 195); border: 1px solid #353b45; border-radius: 5px; }"
+            "QFrame { background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(23, 28, 40, 224), stop:1 rgba(14, 18, 27, 232)); "
+            "border: 1px solid #404c60; border-left: 3px solid #48c9e0; border-radius: 6px; }"
         )
         ind_lay = QVBoxLayout(ind_box)
-        ind_lay.setContentsMargins(9, 8, 9, 8)
-        ind_lay.setSpacing(7)
+        ind_lay.setContentsMargins(10, 9, 10, 9)
+        ind_lay.setSpacing(8)
 
         self.cfg_ind_narrator_chk = _bind_i18n(
             QCheckBox(tr("cfg_ind_narrator_self")),
@@ -2223,28 +2955,34 @@ class DashboardWindow(QMainWindow):
         tip_lbl = _bind_i18n(QLabel(tr("hub_wakfu_hide_tip")), "hub_wakfu_hide_tip")
         tip_lbl.setWordWrap(True)
         tip_lbl.setStyleSheet(
-            "color: #c5baa0; font-size: 9px; background: rgba(38, 36, 30, 175); "
-            "border: 1px solid #4c4538; border-radius: 4px; padding: 6px 7px;"
+            "color: #c5baa0; font-size: 9.5px; background: rgba(38, 36, 30, 175); "
+            "border: 1px solid #4c4538; border-radius: 4px; padding: 7px 9px;"
         )
         priv_b.addWidget(tip_lbl)
         priv_b.addStretch(1)
 
-        # --- CARD 3: DATOS, AYUDA Y LEGAL ---
+        # --- CARD (1,1): DATOS, AYUDA Y LEGAL ---
         dat_card, dat_b = _make_neo_card("cfg_sec_data_legal", "book")
+        dat_b.setContentsMargins(12, 4, 12, 8)
+        dat_b.setSpacing(8)
         util_grid = QGridLayout()
-        util_grid.setSpacing(5)
+        util_grid.setHorizontalSpacing(8)
+        util_grid.setVerticalSpacing(6)
         for idx, (lbl_key, tip_k, ico, cb) in enumerate(
             (
                 ("tool_json", "cfg_tool_json_desc", "book", self.main._export_json),
                 ("tool_csv", "cfg_tool_csv_desc", "collect", self.main._export_csv),
+                ("tool_backup_zip", "tool_backup_zip_tip", "collect", lambda: self.main._export_backup_zip(self)),
+                ("tool_restore_zip", "tool_restore_zip_tip", "history", lambda: self.main._import_backup_zip(self)),
                 ("btn_clear_history", "cfg_clear_history_desc", "history", lambda: self.main._open_clear_history_dialog(self)),
                 ("tool_alerts_cfg", "cfg_alerts_desc", "bell", self.main._open_alert_config),
             )
         ):
             ub = _bind_i18n(QPushButton(tr(lbl_key)), lbl_key, tip_key=tip_k)
+            ub.setFixedHeight(30)
             ub.setCursor(Qt.PointingHandCursor)
             ub.setStyleSheet(ctrl_css)
-            upm = load_game_qpixmap(ico, 11, "#dfd6c1")
+            upm = load_game_qpixmap(ico, 12, "#dfd6c1")
             if upm is not None and not upm.isNull():
                 ub.setIcon(QIcon(upm))
                 ub.setIconSize(upm.size())
@@ -2262,6 +3000,7 @@ class DashboardWindow(QMainWindow):
             "tut_replay_btn",
             tip_key="tut_replay_tip",
         )
+        self.modes_replay_tutorial_btn.setFixedHeight(32)
         self.modes_replay_tutorial_btn.setCursor(Qt.PointingHandCursor)
         self.modes_replay_tutorial_btn.setStyleSheet(gold_btn_css)
         self.modes_replay_tutorial_btn.clicked.connect(self.start_tutorial)
@@ -2273,17 +3012,18 @@ class DashboardWindow(QMainWindow):
         dat_b.addWidget(tut_hint)
 
         ver_row = QHBoxLayout()
-        ver_row.setSpacing(6)
+        ver_row.setSpacing(8)
         self.cfg_check_updates_btn = _bind_i18n(
             QPushButton(tr("btn_check_updates")), "btn_check_updates", tip_key="cfg_updates_desc"
         )
+        self.cfg_check_updates_btn.setFixedHeight(30)
         self.cfg_check_updates_btn.setCursor(Qt.PointingHandCursor)
         self.cfg_check_updates_btn.setStyleSheet(ctrl_css)
         self.cfg_check_updates_btn.clicked.connect(lambda: self.main.check_for_updates(self))
         ver_row.addWidget(self.cfg_check_updates_btn, 1)
         v_badge = QLabel(f"v{APP_VERSION}")
         v_badge.setAlignment(Qt.AlignCenter)
-        v_badge.setFixedWidth(52)
+        v_badge.setFixedSize(58, 30)
         v_badge.setStyleSheet(
             "color: #a8d4ce; font-size: 10px; font-weight: bold; "
             "background: rgba(34, 58, 60, 195); border: 1px solid #4d8a86; border-radius: 4px;"
@@ -2301,30 +3041,34 @@ class DashboardWindow(QMainWindow):
         leg_main = _bind_i18n(
             QPushButton(tr("legal_btn_krosmolens")), "legal_btn_krosmolens", tip_key="cfg_legal_desc"
         )
+        leg_main.setFixedHeight(30)
         leg_main.setCursor(Qt.PointingHandCursor)
         leg_main.setStyleSheet(ctrl_css)
         leg_main.clicked.connect(lambda: self.main.open_legal_dialog(self))
         dat_b.addWidget(leg_main)
 
         leg_row = QHBoxLayout()
-        leg_row.setSpacing(5)
-        for key, url_key, tip_k in (
-            ("legal_btn_wakfu_cgu", "wakfu_cgu", "cfg_wakfu_cgu_desc"),
-            ("legal_btn_ankama_cgu", "ankama_cgu", "cfg_ankama_cgu_desc"),
+        leg_row.setSpacing(8)
+        for key, url_key, tip_k, attr_nm in (
+            ("legal_btn_wakfu_cgu", "wakfu_cgu", "cfg_wakfu_cgu_desc", "wakfu_cgu_dash_btn"),
+            ("legal_btn_ankama_cgu", "ankama_cgu", "cfg_ankama_cgu_desc", "ankama_cgu_dash_btn"),
         ):
             lb = _bind_i18n(QPushButton(tr(key)), key, tip_key=tip_k)
+            lb.setFixedHeight(30)
             lb.setCursor(Qt.PointingHandCursor)
             lb.setStyleSheet(ctrl_css)
             lb.clicked.connect(
                 lambda _c=False, uk=url_key: open_external_url(get_official_legal_urls()[uk])
             )
+            setattr(self, attr_nm, lb)
             leg_row.addWidget(lb, 1)
         dat_b.addLayout(leg_row)
 
-        row.addWidget(sys_card, 1)
-        row.addWidget(priv_card, 1)
-        row.addWidget(dat_card, 1)
-        return page
+        grid.addWidget(sys_card, 0, 0)
+        grid.addWidget(app_card, 0, 1)
+        grid.addWidget(priv_card, 1, 0)
+        grid.addWidget(dat_card, 1, 1)
+        return _wrap_scroll_page(scroll_body)
 
     def _toggle_universal_only_self(self) -> None:
         cur = self.main.universal_only_self_state()
@@ -2342,6 +3086,12 @@ class DashboardWindow(QMainWindow):
     def _on_volume_slider_changed(self, value: int) -> None:
         self.cfg_volume_val_lbl.setText(f"{int(value)}%")
         self.main.set_volume(float(value) / 100.0)
+
+    def _on_voice_lang_changed(self, combo_idx: int) -> None:
+        if combo_idx < 0 or not hasattr(self, "cfg_voice_lang_combo"):
+            return
+        vcode = str(self.cfg_voice_lang_combo.itemData(combo_idx) or "es")
+        self.main.set_narrator_voice_lang(vcode)
 
     def _on_skin_changed(self, combo_idx: int) -> None:
         if combo_idx < 0:
@@ -2402,6 +3152,7 @@ class DashboardWindow(QMainWindow):
             screens_n,
             bool(cfg.get("narrator_popup_enabled", True)),
             bool(cfg.get("narrator_voice_enabled", True)),
+            str(cfg.get("narrator_voice_lang", "es")),
             str(cfg.get("narrator_popup_position", "top")),
             str(cfg.get("narrator_popup_anim", "slide")),
             int(cfg.get("narrator_screen_index", 0)),
@@ -2422,32 +3173,47 @@ class DashboardWindow(QMainWindow):
             str(cfg.get("wakfu_dir", "") or ""),
             bool(cfg.get("delta_overlay_enabled", True)),
             bool(cfg.get("screen_flash_enabled", True)),
+            bool(cfg.get("class_vfx_enabled", True)),
             str(cfg.get("delta_overlay_side", "right")),
             bool(self.main.delta_overlay.is_calibrating()),
             bool(cfg.get("xp_banner_enabled", True)),
+            bool(cfg.get("timeline_overlay_enabled", True)),
+            bool(hasattr(self.main, "timeline_overlay") and self.main.timeline_overlay.is_calibrating()),
+            bool(cfg.get("monster_cdn_portraits", True)),
+            bool(cfg.get("hide_player_name", False)),
+            bool(cfg.get("global_hotkeys", True)),
+            str(cfg.get("close_behavior", "ask")),
+            str(cfg.get("active_activity_profile", "") or ""),
         )
         if not force and getattr(self, "_modes_sync_sig", None) == sig:
             return
         self._modes_sync_sig = sig
 
         on_css = (
-            "QPushButton { background: rgba(44, 96, 86, 225); color: #effbf6; "
-            "border: 1px solid #6ec7b4; border-radius: 4px; font-size: 10px; font-weight: bold; padding: 4px 8px; }"
-            "QPushButton:hover { border-color: #f4e2a4; }"
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+            "stop:0 rgba(28, 86, 78, 240), stop:1 rgba(18, 52, 60, 242)); color: #effff8; "
+            "border: 1px solid #68dec2; border-left: 4px solid #5ee896; border-radius: 5px; "
+            "font-size: 10px; font-weight: bold; padding: 4px 9px; text-align: left; }"
+            "QPushButton:hover { border-color: #fae492; background: rgba(36, 102, 92, 246); }"
         )
         off_css = (
-            "QPushButton { background: #1e2229; color: #8c939e; "
-            "border: 1px solid #383e48; border-radius: 4px; font-size: 10px; font-weight: bold; padding: 4px 8px; }"
-            "QPushButton:hover { border-color: #8f846b; color: #e8e1d0; }"
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+            "stop:0 rgba(28, 32, 40, 232), stop:1 rgba(20, 23, 30, 238)); color: #8c95a3; "
+            "border: 1px solid #38404d; border-left: 4px solid #4e5868; border-radius: 5px; "
+            "font-size: 10px; font-weight: bold; padding: 4px 9px; text-align: left; }"
+            "QPushButton:hover { border-color: #9e8d66; color: #ece5d5; }"
         )
         seg_on = (
-            "QPushButton { background: rgba(102, 88, 58, 225); color: #fff6dc; "
-            "border: 1px solid #e8d189; border-radius: 4px; font-size: 9px; font-weight: bold; padding: 3px 6px; }"
+            "QPushButton { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+            "stop:0 rgba(118, 98, 54, 238), stop:1 rgba(72, 62, 38, 242)); color: #fff6dc; "
+            "border: 1px solid #f2dc7e; border-left: 4px solid #ffe574; border-radius: 5px; "
+            "font-size: 10px; font-weight: bold; padding: 4px 9px; }"
         )
         seg_off = (
-            "QPushButton { background: #1e2229; color: #9ea5b0; "
-            "border: 1px solid #383e48; border-radius: 4px; font-size: 9px; padding: 3px 6px; }"
-            "QPushButton:hover { border-color: #8f846b; color: #ece5d5; }"
+            "QPushButton { background: #1c2028; color: #9ea5b0; "
+            "border: 1px solid #383f4b; border-left: 3px solid #485260; border-radius: 5px; "
+            "font-size: 10px; padding: 4px 9px; }"
+            "QPushButton:hover { border-color: #9e8d66; color: #ece5d5; }"
         )
 
         # Narrator controls
@@ -2459,7 +3225,7 @@ class DashboardWindow(QMainWindow):
         if self.modes_narrator_toggle.isChecked() != popup_on:
             self.modes_narrator_toggle.setChecked(popup_on)
         self.modes_narrator_toggle.setText(
-            tr("narrator_popup_on") if popup_on else tr("narrator_popup_off")
+            f"{'● ' if popup_on else '○ '}" + (tr("narrator_popup_on") if popup_on else tr("narrator_popup_off"))
         )
         self.modes_narrator_toggle.setStyleSheet(on_css if popup_on else off_css)
 
@@ -2534,7 +3300,7 @@ class DashboardWindow(QMainWindow):
         if self.modes_pills_toggle.isChecked() != pills_on:
             self.modes_pills_toggle.setChecked(pills_on)
         self.modes_pills_toggle.setText(
-            tr("pills_on") if pills_on else tr("pills_off")
+            f"{'● ' if pills_on else '○ '}" + (tr("pills_on") if pills_on else tr("pills_off"))
         )
         self.modes_pills_toggle.setStyleSheet(on_css if pills_on else off_css)
 
@@ -2542,7 +3308,7 @@ class DashboardWindow(QMainWindow):
         if self.modes_ranking_toggle.isChecked() != rank_on:
             self.modes_ranking_toggle.setChecked(rank_on)
         self.modes_ranking_toggle.setText(
-            tr("pills_ranking_on") if rank_on else tr("pills_ranking_off")
+            f"{'● ' if rank_on else '○ '}" + (tr("pills_ranking_on") if rank_on else tr("pills_ranking_off"))
         )
         self.modes_ranking_toggle.setStyleSheet(on_css if rank_on else off_css)
 
@@ -2636,12 +3402,14 @@ class DashboardWindow(QMainWindow):
             ubtn.setStyleSheet(u_css)
 
         hide_name_val = bool(self.main.cfg.get("hide_player_name", False))
+        cdn_on = bool(self.main.cfg.get("monster_cdn_portraits", True))
         for chk, val in (
             (self.cfg_ind_narrator_chk, nar_self),
             (self.cfg_ind_pills_chk, pills_self),
             (self.cfg_ind_states_chk, states_self),
             (self.cfg_focus_chk, focus_on),
             (self.cfg_hide_name_chk, hide_name_val),
+            (self.cfg_monster_cdn_chk, cdn_on),
         ):
             if chk.isChecked() != val:
                 chk.blockSignals(True)
@@ -2707,6 +3475,17 @@ class DashboardWindow(QMainWindow):
             self.cfg_volume_slider.blockSignals(False)
         self.cfg_volume_val_lbl.setText(f"{vol_pct}%")
 
+        if hasattr(self, "cfg_voice_lang_combo"):
+            cur_vlang = normalize_voice_lang(self.main.cfg.get("narrator_voice_lang"))
+            self.cfg_voice_lang_combo.blockSignals(True)
+            for idx_v, vcode in enumerate(VOICE_LANG_ORDER):
+                if idx_v < self.cfg_voice_lang_combo.count():
+                    self.cfg_voice_lang_combo.setItemText(idx_v, tr(f"voice_lang_{vcode}"))
+                    self.cfg_voice_lang_combo.setItemData(idx_v, vcode)
+            v_ix = self.cfg_voice_lang_combo.findData(cur_vlang)
+            self.cfg_voice_lang_combo.setCurrentIndex(v_ix if v_ix >= 0 else 0)
+            self.cfg_voice_lang_combo.blockSignals(False)
+
         w_dir = str(self.main.cfg.get("wakfu_dir", "") or "").strip() or str(
             discover_wakfu_contents_dir()
         )
@@ -2717,7 +3496,7 @@ class DashboardWindow(QMainWindow):
         if self.modes_delta_toggle.isChecked() != delta_on:
             self.modes_delta_toggle.setChecked(delta_on)
         self.modes_delta_toggle.setText(
-            tr("delta_overlay_on") if delta_on else tr("delta_overlay_off")
+            f"{'● ' if delta_on else '○ '}" + (tr("delta_overlay_on") if delta_on else tr("delta_overlay_off"))
         )
         self.modes_delta_toggle.setStyleSheet(on_css if delta_on else off_css)
 
@@ -2725,7 +3504,7 @@ class DashboardWindow(QMainWindow):
         if self.modes_flash_toggle.isChecked() != flash_on:
             self.modes_flash_toggle.setChecked(flash_on)
         self.modes_flash_toggle.setText(
-            tr("screen_flash_on") if flash_on else tr("screen_flash_off")
+            f"{'● ' if flash_on else '○ '}" + (tr("screen_flash_on") if flash_on else tr("screen_flash_off"))
         )
         self.modes_flash_toggle.setStyleSheet(on_css if flash_on else off_css)
 
@@ -2741,92 +3520,111 @@ class DashboardWindow(QMainWindow):
         self.modes_delta_calib_btn.setText(
             tr("delta_calib_save") if calib_on else tr("delta_calib_btn")
         )
-        self.modes_delta_calib_btn.setStyleSheet(seg_on if calib_on else seg_off)
+        self.modes_delta_calib_btn.setStyleSheet(seg_on if calib_on else _SMASH_BTN_NEUTRAL)
 
         xp_on = bool(self.main.cfg.get("xp_banner_enabled", True))
         if self.modes_xp_banner_toggle.isChecked() != xp_on:
             self.modes_xp_banner_toggle.setChecked(xp_on)
         self.modes_xp_banner_toggle.setText(
-            tr("xp_banner_on") if xp_on else tr("xp_banner_off")
+            f"{'● ' if xp_on else '○ '}" + (tr("xp_banner_on") if xp_on else tr("xp_banner_off"))
         )
         self.modes_xp_banner_toggle.setStyleSheet(on_css if xp_on else off_css)
+
+        if hasattr(self, "modes_class_vfx_toggle"):
+            cv_on = bool(self.main.cfg.get("class_vfx_enabled", True))
+            if self.modes_class_vfx_toggle.isChecked() != cv_on:
+                self.modes_class_vfx_toggle.setChecked(cv_on)
+            self.modes_class_vfx_toggle.setText(
+                f"{'● ' if cv_on else '○ '}" + (tr("class_vfx_on") if cv_on else tr("class_vfx_off"))
+            )
+            self.modes_class_vfx_toggle.setStyleSheet(on_css if cv_on else off_css)
+        if hasattr(self, "modes_class_vfx_combo"):
+            cur_k = str(self.modes_class_vfx_combo.currentData() or "auto")
+            self.modes_class_vfx_combo.blockSignals(True)
+            self.modes_class_vfx_combo.clear()
+            for v_key, v_lbl in preview_choices_for_ui():
+                self.modes_class_vfx_combo.addItem(v_lbl, v_key)
+            ci = self.modes_class_vfx_combo.findData(cur_k)
+            self.modes_class_vfx_combo.setCurrentIndex(ci if ci >= 0 else 0)
+            self.modes_class_vfx_combo.blockSignals(False)
+
+        if hasattr(self, "modes_timeline_toggle"):
+            tl_on = bool(self.main.cfg.get("timeline_overlay_enabled", True))
+            if self.modes_timeline_toggle.isChecked() != tl_on:
+                self.modes_timeline_toggle.setChecked(tl_on)
+            self.modes_timeline_toggle.setText(
+                f"{'● ' if tl_on else '○ '}" + (tr("timeline_overlay_on") if tl_on else tr("timeline_overlay_off"))
+            )
+            self.modes_timeline_toggle.setStyleSheet(on_css if tl_on else off_css)
+            cal_on = bool(
+                hasattr(self.main, "timeline_overlay")
+                and self.main.timeline_overlay.is_calibrating()
+            )
+            self.modes_timeline_calib_btn.setText(
+                tr("timeline_calib_done") if cal_on else tr("timeline_calib_btn")
+            )
+            self.modes_timeline_calib_btn.setStyleSheet(seg_on if cal_on else _SMASH_BTN_NEUTRAL)
 
     def _build_footer_bar(self) -> QFrame:
         bar = QFrame()
         bar.setFixedHeight(24)
         bar.setStyleSheet(
-            "QFrame { background: rgba(18, 21, 27, 210); border: 1px solid #323741; border-radius: 4px; }"
+            "QFrame { background: rgba(16, 20, 27, 224); border: 1px solid #323946; border-radius: 5px; }"
         )
         hl = QHBoxLayout(bar)
-        hl.setContentsMargins(9, 1, 8, 1)
-        hl.setSpacing(8)
+        hl.setContentsMargins(10, 1, 8, 1)
+        hl.setSpacing(10)
 
         self.ip_footer_lbl = QLabel(tr("ip_footer"))
         self.ip_footer_lbl.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
+        self.ip_footer_lbl.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.ip_footer_lbl.setStyleSheet(
-            "color: #8c939e; font-size: 9px; background: transparent; border: none;"
+            "color: #939da8; font-size: 9px; background: transparent; border: none;"
         )
         hl.addWidget(self.ip_footer_lbl, 1)
 
         self.version_lbl = QLabel(f"v{APP_VERSION}")
         self.version_lbl.setStyleSheet(
-            "color: #6f818c; font-size: 9px; font-weight: bold; background: transparent; border: none;"
+            "color: #8fd2ce; font-size: 9px; font-weight: bold; "
+            "background: rgba(26, 46, 52, 185); border: 1px solid #3d6d72; "
+            "border-radius: 3px; padding: 0px 6px;"
         )
-        hl.addWidget(self.version_lbl)
+        hl.addWidget(self.version_lbl, 0)
 
         link_css = (
-            "QPushButton { background: transparent; color: #d9c796; border: none; "
-            "font-size: 9px; font-weight: bold; padding: 0px 4px; }"
-            "QPushButton:hover { color: #fff2c6; text-decoration: underline; }"
+            "QPushButton { background: transparent; color: #e2cfa0; border: none; "
+            "font-size: 9px; font-weight: bold; padding: 1px 6px; }"
+            "QPushButton:hover { color: #fff4cc; }"
+            "QPushButton::menu-indicator { image: none; width: 0px; }"
         )
-        self.legal_dash_btn = _bind_i18n(
-            QPushButton(tr("legal_btn_krosmolens")), "legal_btn_krosmolens"
-        )
+        self.legal_dash_btn = QPushButton(f"{tr('legal_btn_compact')} ▾")
         self.legal_dash_btn.setCursor(Qt.PointingHandCursor)
         self.legal_dash_btn.setStyleSheet(link_css)
-        self.legal_dash_btn.clicked.connect(lambda: self.main.open_legal_dialog(self))
-        hl.addWidget(self.legal_dash_btn)
-
-        self.wakfu_cgu_dash_btn = _bind_i18n(
-            QPushButton(tr("legal_btn_wakfu_cgu")), "legal_btn_wakfu_cgu"
-        )
-        self.wakfu_cgu_dash_btn.setCursor(Qt.PointingHandCursor)
-        self.wakfu_cgu_dash_btn.setStyleSheet(link_css)
-        self.wakfu_cgu_dash_btn.clicked.connect(
-            lambda: open_external_url(get_official_legal_urls()["wakfu_cgu"])
-        )
-        hl.addWidget(self.wakfu_cgu_dash_btn)
-
-        self.ankama_cgu_dash_btn = _bind_i18n(
-            QPushButton(tr("legal_btn_ankama_cgu")), "legal_btn_ankama_cgu"
-        )
-        self.ankama_cgu_dash_btn.setCursor(Qt.PointingHandCursor)
-        self.ankama_cgu_dash_btn.setStyleSheet(link_css)
-        self.ankama_cgu_dash_btn.clicked.connect(
-            lambda: open_external_url(get_official_legal_urls()["ankama_cgu"])
-        )
-        hl.addWidget(self.ankama_cgu_dash_btn)
-
-        self.ankama_takedown_dash_btn = _bind_i18n(
-            QPushButton(tr("legal_btn_ankama_takedown")), "legal_btn_ankama_takedown"
-        )
-        self.ankama_takedown_dash_btn.setCursor(Qt.PointingHandCursor)
-        self.ankama_takedown_dash_btn.setStyleSheet(link_css)
-        self.ankama_takedown_dash_btn.clicked.connect(
-            lambda: open_external_url(get_official_legal_urls()["ankama_takedown"])
-        )
-        hl.addWidget(self.ankama_takedown_dash_btn)
-
-        self.ankama_email_dash_btn = _bind_i18n(
-            QPushButton(tr("legal_btn_ankama_email")), "legal_btn_ankama_email"
-        )
-        self.ankama_email_dash_btn.setCursor(Qt.PointingHandCursor)
-        self.ankama_email_dash_btn.setStyleSheet(link_css)
-        self.ankama_email_dash_btn.clicked.connect(
-            lambda: open_external_url(get_official_legal_urls()["ankama_takedown_email"])
-        )
-        hl.addWidget(self.ankama_email_dash_btn)
+        self._legal_footer_menu = QMenu(self)
+        self._legal_footer_menu.setStyleSheet(_MENU_QSS)
+        self._rebuild_legal_footer_menu()
+        self.legal_dash_btn.setMenu(self._legal_footer_menu)
+        hl.addWidget(self.legal_dash_btn, 0)
         return bar
+
+    def _rebuild_legal_footer_menu(self) -> None:
+        if not hasattr(self, "_legal_footer_menu"):
+            return
+        self._legal_footer_menu.clear()
+        self.legal_dash_btn.setText(f"{tr('legal_btn_compact')} ▾")
+        act_info = self._legal_footer_menu.addAction(tr("legal_btn_krosmolens"))
+        act_info.triggered.connect(lambda: self.main.open_legal_dialog(self))
+        self._legal_footer_menu.addSeparator()
+        for key, url_key in (
+            ("legal_btn_wakfu_cgu", "wakfu_cgu"),
+            ("legal_btn_ankama_cgu", "ankama_cgu"),
+            ("legal_btn_ankama_takedown", "ankama_takedown"),
+            ("legal_btn_ankama_email", "ankama_takedown_email"),
+        ):
+            act = self._legal_footer_menu.addAction(tr(key))
+            act.triggered.connect(
+                lambda _c=False, uk=url_key: open_external_url(get_official_legal_urls()[uk])
+            )
 
     # --- Frameless Window Interaction (Drag, Double-Click Maximize, 8-Way Resize) ---
     def _edge_mask(self, pos: QPoint) -> int:
@@ -2975,6 +3773,7 @@ class DashboardWindow(QMainWindow):
 
     def _on_main_tab_changed(self, idx: int) -> None:
         import os as _os
+        self._sync_rail_context_header(idx)
         if (
             idx == 5
             and _os.environ.get("QT_QPA_PLATFORM") != "offscreen"
@@ -2986,6 +3785,10 @@ class DashboardWindow(QMainWindow):
         if dirty and idx in dirty:
             dirty.discard(idx)
             self.refresh(rebuild_lists=True, now_wall=time.monotonic(), defer_hidden_tabs=True)
+        else:
+            now_w = time.monotonic()
+            st = self.main.state
+            self._refresh_rail_context(st, st.active_or_last_fight, st.session, st.global_session_summary(now_w), now_w)
 
     def _export_current_fight_png(self) -> None:
         target = None
@@ -2995,6 +3798,15 @@ class DashboardWindow(QMainWindow):
             if idx is not None and 0 <= idx < len(hist):
                 target = hist[idx]
         self.main.export_fight_png(fight=target, parent=self)
+
+    def _copy_current_fight_discord(self) -> None:
+        target = None
+        if self.main_stack.currentIndex() == 2:
+            idx = getattr(self.history_view, "_selected_idx", None)
+            hist = self.main.state.fight_history
+            if idx is not None and 0 <= idx < len(hist):
+                target = hist[idx]
+        self.main.copy_discord_summary(fight=target, parent=self)
 
     def _toggle_sex(self) -> None:
         key, cur_sex, _img = _get_player_art_prefs(
@@ -3062,7 +3874,11 @@ class DashboardWindow(QMainWindow):
             fpm = load_lang_flag_qpixmap(code, 16, 11)
             if fpm is not None and not fpm.isNull():
                 act.setIcon(QIcon(fpm))
-            act.triggered.connect(lambda _c=False, lc=code: self.main.set_language(lc))
+            act.triggered.connect(
+                lambda _c=False, lc=code: QTimer.singleShot(
+                    0, lambda lcode=lc: self.main.set_language(lcode, prompt_voice=True, parent=self)
+                )
+            )
 
         self.top_actions_btn.setText(f"{tr('btn_actions_menu')} ▾")
         self._actions_menu.clear()
@@ -3077,26 +3893,6 @@ class DashboardWindow(QMainWindow):
                 act.setIcon(QIcon(pm))
             act.triggered.connect(cb)
 
-    def _set_rail_tab(self, idx: int) -> None:
-        self._rail_tab_idx = 0 if idx == 0 else 1
-        self.rail_tactical_stack.setCurrentIndex(self._rail_tab_idx)
-        self._sync_rail_tab_styles()
-
-    def _sync_rail_tab_styles(self, party_alert: bool = False) -> None:
-        st_active = self._rail_tab_idx == 0
-        self.btn_rail_states.setStyleSheet(_make_segmented_pill_css(st_active))
-        if not st_active:
-            self.btn_rail_party.setStyleSheet(_make_segmented_pill_css(True))
-        elif party_alert:
-            self.btn_rail_party.setStyleSheet(
-                "QPushButton { background: rgba(110, 48, 36, 200); color: #ffd9b8; "
-                "border: 1px solid #e0825a; border-radius: 10px; "
-                "font-size: 10px; font-weight: bold; padding: 2px 9px; }"
-                "QPushButton:hover { border-color: #f6e296; color: #ffffff; }"
-            )
-        else:
-            self.btn_rail_party.setStyleSheet(_make_segmented_pill_css(False))
-
     def refresh_language(self) -> None:
         self._info_breed = -999
         self._info_lang = ""
@@ -3104,9 +3900,10 @@ class DashboardWindow(QMainWindow):
         self._last_alerts_unread = -1
         if hasattr(self, "main_tabs"):
             self.main_tabs._snap_indicator(False)
-        if hasattr(self, "btn_rail_states"):
-            self.btn_rail_states.setText(tr("rail_tab_states"))
-            self.btn_rail_party.setText(tr("rail_tab_party"))
+        if hasattr(self, "rail_context_stack"):
+            self._sync_rail_context_header(self.main_stack.currentIndex())
+        if hasattr(self, "_legal_footer_menu"):
+            self._rebuild_legal_footer_menu()
         if hasattr(self, "combat_view") and hasattr(self.combat_view, "refresh_language"):
             self.combat_view.refresh_language()
         if hasattr(self, "history_detail_view") and hasattr(self.history_detail_view, "refresh_language"):
@@ -3116,10 +3913,9 @@ class DashboardWindow(QMainWindow):
         for vname in (
             "loot_view",
             "splits_view",
-            "states_view",
-            "party_view",
             "global_session_view",
             "ranking_history_view",
+            "profitability_view",
         ):
             vw = getattr(self, vname, None)
             if vw is not None and hasattr(vw, "_render_sig"):
@@ -3283,10 +4079,38 @@ class DashboardWindow(QMainWindow):
         eta = state.level_up_eta(now_wall)
         xp_next = eta["xp_to_next"]
         xph = float(eta["xph"])
+        eta_mode = str(eta.get("mode", "normal"))
         fights_left = eta["fights_left"]
         mins_left = eta["mins_left"]
         avg_xp_fight = int(eta["avg_xp_fight"])
+        normal_left = eta.get("normal_fights_left")
+        normal_mins = eta.get("normal_mins_left")
+        rifts_left = eta.get("rifts_left")
         self.hero_xp_bar.setValue(int(eta["progress_pct"]))
+        if eta_mode == "rift":
+            self.hero_xp_title_lbl.setText(f"XP · {tr('rift_tag')}")
+            self.hero_xp_title_lbl.setStyleSheet(
+                "color: #ddb0ff; font-size: 9px; font-weight: bold; letter-spacing: 0.4px; "
+                "background: transparent; border: none;"
+            )
+            self.hero_xp_bar.setStyleSheet(
+                "QProgressBar { background: rgba(10, 14, 20, 232); "
+                "border: 1px solid rgba(176, 118, 255, 130); border-radius: 3px; }"
+                "QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+                "stop:0 #9c52f2, stop:0.55 #c87aff, stop:1 #68dce8); border-radius: 2px; }"
+            )
+        else:
+            self.hero_xp_title_lbl.setText(tr("xp_lvl_card_title"))
+            self.hero_xp_title_lbl.setStyleSheet(
+                "color: #8ee0be; font-size: 9px; font-weight: bold; letter-spacing: 0.4px; "
+                "background: transparent; border: none;"
+            )
+            self.hero_xp_bar.setStyleSheet(
+                "QProgressBar { background: rgba(10, 14, 20, 232); "
+                "border: 1px solid rgba(92, 168, 178, 105); border-radius: 3px; }"
+                "QProgressBar::chunk { background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+                "stop:0 #4dc47e, stop:0.55 #62d8cf, stop:1 #f5dc82); border-radius: 2px; }"
+            )
         if ses.xp > 0:
             self.hero_xp_rate_lbl.setText(
                 f"{fmt_compact(xph)}/h" if xph > 0 else f"+{fmt_compact(ses.xp)}"
@@ -3311,19 +4135,55 @@ class DashboardWindow(QMainWindow):
                 if mins_left is not None
                 else ""
             )
-            self.hero_xp_eta_lbl.setText(
-                f'<span style="color:#96f0b6;">{html.escape(tr("xp_fights_remaining", n=fights_left))}</span>'
-                f"{mins_span}"
-            )
-            eta_short = (
-                tr("xp_eta_short", fights=fights_left, mins=mins_left)
-                if mins_left is not None
-                else tr("xp_eta_fights_only", fights=fights_left)
-            )
-            self.hero_xp_lbl.setText(
-                f'<span style="color:#8cd4e8;">{html.escape(tr("xp_per_fight_short", avg=fmt_compact(avg_xp_fight), rem=fmt_compact(xp_next)))}</span>'
-                f' <span style="color:#7f929b;">({html.escape(eta_short)})</span>{pj_note}'
-            )
+            if eta_mode == "rift":
+                rift_txt = (
+                    tr("xp_rifts_remaining_one")
+                    if fights_left == 1
+                    else tr("xp_rifts_remaining", n=fights_left)
+                )
+                r_min = (
+                    f' <span style="color:#78daf0; font-size:9.5px;">· ~{mins_left}m</span>'
+                    if mins_left is not None
+                    else ""
+                )
+                self.hero_xp_eta_lbl.setText(
+                    f'<span style="color:#f0d4ff;">{html.escape(rift_txt)}</span>'
+                    f"{r_min}"
+                )
+                if normal_left is not None:
+                    norm_ref = tr("xp_or_normal_fights", n=normal_left)
+                    if normal_mins is not None:
+                        norm_ref += f" (~{normal_mins}m)"
+                    self.hero_xp_lbl.setText(
+                        f'<span style="color:#96f0b6;">{html.escape(norm_ref)}</span><br/>'
+                        f'<span style="color:#8cd4e8;">{html.escape(tr("xp_banner_remaining", xp=fmt_compact(xp_next)))}</span>{pj_note}'
+                    )
+                else:
+                    self.hero_xp_lbl.setText(
+                        f'<span style="color:#cfa8f2;">{html.escape(tr("xp_per_rift_short", avg=fmt_compact(avg_xp_fight), rem=fmt_compact(xp_next)))}</span>{pj_note}'
+                    )
+            else:
+                self.hero_xp_eta_lbl.setText(
+                    f'<span style="color:#96f0b6;">{html.escape(tr("xp_fights_remaining", n=fights_left))}</span>'
+                    f"{mins_span}"
+                )
+                eta_short = (
+                    tr("xp_eta_short", fights=fights_left, mins=mins_left)
+                    if mins_left is not None
+                    else tr("xp_eta_fights_only", fights=fights_left)
+                )
+                rift_ref = ""
+                if rifts_left is not None:
+                    r_str = (
+                        tr("xp_or_rift_one")
+                        if rifts_left == 1
+                        else tr("xp_or_rifts", n=rifts_left)
+                    )
+                    rift_ref = f' <span style="color:#cfa8f2;">· {html.escape(r_str)}</span>'
+                self.hero_xp_lbl.setText(
+                    f'<span style="color:#8cd4e8;">{html.escape(tr("xp_per_fight_short", avg=fmt_compact(avg_xp_fight), rem=fmt_compact(xp_next)))}</span>'
+                    f' <span style="color:#7f929b;">({html.escape(eta_short)})</span>{rift_ref}{pj_note}'
+                )
         elif xp_next is not None and xp_next > 0:
             self.hero_xp_eta_lbl.setText(
                 f'<span style="color:#78daf0;">{html.escape(tr("rew_next_lvl"))}: {fmt_compact(xp_next)}</span>'
@@ -3395,34 +4255,7 @@ class DashboardWindow(QMainWindow):
         elif rebuild_lists:
             dirty.add(0)
 
-        self.states_view.update_states(state, self.main.cfg, fight, force=rebuild_lists)
-        self.party_view.update_party(
-            fight,
-            ses,
-            now_wall,
-            rebuild=rebuild_lists,
-            history=state.fight_history,
-            local_name=str(state.player_name or ""),
-            only_self=bool(self.main.cfg.get("states_only_self", False)),
-            hide_name=bool(self.main.cfg.get("hide_player_name")),
-        )
-        n_st = len(fight.active_states) if (fight is not None and state.in_fight) else 0
-        self.btn_rail_states.setText(
-            f"{tr('rail_tab_states')} ({n_st})" if n_st > 0 else tr("rail_tab_states")
-        )
-        p_members = fight.party_members.values() if fight is not None else ()
-        n_pt = len(fight.party_members) if fight is not None else 0
-        party_alert = any(
-            getattr(m, "ko", False)
-            or (getattr(m, "damage_taken", 0) > 0 and getattr(m, "healing_received", 0) == 0 and state.in_fight)
-            for m in p_members
-        )
-        self.btn_rail_party.setText(
-            f"{tr('rail_tab_party')} ({n_pt})" + (" •" if party_alert else "")
-            if n_pt > 0
-            else tr("rail_tab_party")
-        )
-        self._sync_rail_tab_styles(party_alert=party_alert)
+        self._refresh_rail_context(state, fight, ses, glb, now_wall)
         if not defer_hidden_tabs or cur_tab == 1:
             self.loot_view.update_loot(
                 fight,
@@ -3430,6 +4263,7 @@ class DashboardWindow(QMainWindow):
                 glb,
                 rebuild=rebuild_lists,
                 farm_goal=self.main.cfg.get("farm_goal"),
+                item_prices=self.main.cfg.get("item_prices"),
             )
             self.session_view.update_session(
                 ses, rebuild_lists, now_wall, fight_history=state.fight_history
@@ -3467,6 +4301,12 @@ class DashboardWindow(QMainWindow):
                     state,
                     force=False,
                     hide_name=bool(self.main.cfg.get("hide_player_name")),
+                )
+            if not defer_hidden_tabs or self._hist_sub_idx == 2:
+                self.profitability_view.update_profitability(
+                    state,
+                    item_prices=self.main.cfg.get("item_prices"),
+                    force=False,
                 )
             dirty.discard(2)
         elif rebuild_lists:
@@ -3596,7 +4436,7 @@ class _TutorialOverlay(QWidget):
         return [
             (None, lambda: d.title_bar, "tut_s1_title", "tut_s1_body"),
             (None, lambda: d.hero_xp_card, "tut_s2_title", "tut_s2_body"),
-            (None, lambda: getattr(d, "states_view", None), "tut_states_title", "tut_states_body"),
+            (None, lambda: getattr(d, "rail_context_card", None), "tut_rail_ctx_title", "tut_rail_ctx_body"),
             (0, lambda: d.main_tabs, "tut_tab0_title", "tut_tab0_body"),
             (1, lambda: d.main_tabs, "tut_tab1_title", "tut_tab1_body"),
             (2, lambda: d.main_tabs, "tut_tab3_title", "tut_tab3_body"),

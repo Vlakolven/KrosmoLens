@@ -54,6 +54,15 @@ _PROTECTOR_RE = re.compile(r"Update de la satisfaction du protecteur (\d+)\.")
 _FIGHT_CREATE_RE = re.compile(r" - CREATION DU COMBAT\b")
 _FL_RE = re.compile(
     r"\[_FL_\] fightId=(\d+) (.+?) breed : (\d+) \[(-?\d+)\] isControlledByAI=(true|false)"
+    r"(?:\s+obstacleId\s*:\s*(-?\d+))?"
+)
+_RIFT_EFFECT_RE = re.compile(
+    r"\((?:Artefacto Stasis|Stasis Artifact|Artéfact Stasis|Artefato Stasis)\)",
+    re.I,
+)
+_RIFT_ITEM_RE = re.compile(
+    r"\b(?:brecha dimensional|llave de la brecha|brecha de |dimensional rift|rift key|brèche dimensionnelle|cl[eé]f? de la brèche|brèche de |fenda dimensional|chave da fenda|fenda de )",
+    re.I,
 )
 _FIGHT_END_RE = re.compile(r"\[FIGHT\] End fight with id (\d+)")
 _GFX_RE = re.compile(r"acteur gfxId=(\d+)")
@@ -320,6 +329,9 @@ _BREED_NAME_TO_ID: dict[str, int] = {
 _USER_ERR_RE = re.compile(
     r"User\s*:\s*(.+?)\s+(" + "|".join(_BREED_NAME_TO_ID.keys()) + r")\b"
 )
+_DEATH_PLAYER_RE = re.compile(
+    r"\[DEATH\].*?pour le joueur\s+(.+?)\s+(" + "|".join(_BREED_NAME_TO_ID.keys()) + r")\b"
+)
 
 
 def _split_tagged_msg(line: str, tags: tuple[str, ...]) -> str | None:
@@ -419,6 +431,7 @@ class TurnStats:
     damage_taken_by: dict[str, int] = field(default_factory=dict)
     deaths: list[str] = field(default_factory=list)
     failed_challenges: list[str] = field(default_factory=list)
+    notable_states: list[str] = field(default_factory=list)
 
     def dominant_element(self) -> str:
         """Return element key with the highest damage in this turn."""
@@ -455,6 +468,8 @@ class ActiveState:
     max_turns: int | None = None
     remaining_turns: int | None = None
     last_clock: str = ""
+    _alerted_level: int = 0
+    _alerted_rem: int | None = None
 
 
 @dataclass
@@ -506,6 +521,8 @@ class FightStats:
     enemy_ko_counts: dict[str, int] = field(default_factory=dict)
     enemy_damage_taken: dict[str, int] = field(default_factory=dict)
     enemy_damage_dealt: dict[str, int] = field(default_factory=dict)
+    enemy_damage_by_actor: dict[str, dict[str, int]] = field(default_factory=dict)
+    enemy_damage_by_spell: dict[str, dict[str, int]] = field(default_factory=dict)
     initial_enemy_uids: set[str] = field(default_factory=set)
     initial_enemy_names: list[str] = field(default_factory=list)
     remaining_initial_enemies: list[str] = field(default_factory=list)
@@ -542,6 +559,11 @@ class FightStats:
     last_hits_taken: list[tuple[int, str, str, str]] = field(default_factory=list)
     xp: int = 0
     level_ups: int = 0
+    is_rift: bool = False
+    rift_waves: int = 0
+    _mid_spawn_cluster_ts: float | None = None
+    _mid_spawn_cluster_n: int = 0
+    _mid_spawn_cluster_counted: bool = False
     kamas: int = 0
     challenges_won: int = 0
     challenges_total: int = 0
@@ -825,6 +847,64 @@ class FightStats:
             key=self._state_sort_key,
         )
 
+    def enemy_breakdown(self, enemy_name: str) -> dict[str, Any]:
+        """Return damage breakdown dealt to a specific enemy by actor and by spell."""
+        total = int(self.enemy_damage_taken.get(enemy_name, 0))
+        by_actor = sorted(
+            (self.enemy_damage_by_actor.get(enemy_name) or {}).items(),
+            key=lambda kv: (-kv[1], kv[0].lower()),
+        )
+        by_spell = sorted(
+            (self.enemy_damage_by_spell.get(enemy_name) or {}).items(),
+            key=lambda kv: (-kv[1], kv[0].lower()),
+        )
+        return {
+            "enemy": enemy_name,
+            "breed_id": self.enemy_breeds.get(enemy_name),
+            "total_damage": total,
+            "by_actor": by_actor,
+            "by_spell": by_spell,
+        }
+
+    def build_timeline(self) -> list[dict[str, Any]]:
+        """Return chronological per-turn timeline rows for replay and review."""
+        turns = list(self.turn_history)
+        if (
+            self.current_turn not in turns
+            and (
+                self.current_turn.has_player_activity()
+                or self.current_turn.damage_taken > 0
+                or self.current_turn.deaths
+                or self.current_turn.failed_challenges
+                or self.current_turn.notable_states
+                or not turns
+            )
+        ):
+            turns.append(self.current_turn)
+        rows: list[dict[str, Any]] = []
+        for t in turns:
+            top_spells = sorted(
+                ((sn, sp.damage, sp.uses, sp.crits) for sn, sp in t.spells.items()),
+                key=lambda x: (-x[1], -x[2], x[0].lower()),
+            )[:4]
+            rows.append(
+                {
+                    "turn": t.number,
+                    "damage_dealt": t.damage_dealt,
+                    "damage_taken": t.damage_taken,
+                    "healing": t.healing,
+                    "armor": t.armor,
+                    "casts": t.casts,
+                    "crits": t.crits,
+                    "best_hit": t.best_hit,
+                    "top_spells": top_spells,
+                    "deaths": list(t.deaths),
+                    "failed_challenges": list(t.failed_challenges),
+                    "notable_states": list(t.notable_states),
+                }
+            )
+        return rows
+
 
 @dataclass
 class SessionStats:
@@ -847,6 +927,7 @@ class SessionStats:
     xp: int = 0
     xp_this_level: int = 0
     xp_to_next_level: int | None = None
+    last_xp_source: str = ""
     level_ups: int = 0
     kamas: int = 0
     challenges_won: int = 0
@@ -973,6 +1054,8 @@ class WakfuState:
         self.state_rules_version: int = 0
         self.state_expire_seq: int = 0
         self.last_expired_state: tuple[str, str, bool] | None = None
+        self.state_alert_seq: int = 0
+        self.last_state_alert: dict[str, Any] | None = None
         self.combat_events: list[dict[str, Any]] = []
         self.combat_event_seq: int = 0
         self.floating_deltas: deque[dict[str, Any]] = deque(maxlen=64)
@@ -1147,6 +1230,14 @@ class WakfuState:
                 entry: dict[str, Any] = {"mode": mode}
                 if mode == "turns":
                     entry["turns"] = max(1, min(30, int(v.get("turns", 2))))
+                al_lvl = max(0, min(9999, int(v.get("alert_level", 0) or 0)))
+                al_rem = max(0, min(30, int(v.get("alert_remaining", 0) or 0)))
+                if al_lvl > 0:
+                    entry["alert_level"] = al_lvl
+                if al_rem > 0:
+                    entry["alert_remaining"] = al_rem
+                if al_lvl > 0 or al_rem > 0:
+                    entry["alert_flash"] = bool(v.get("alert_flash", True))
                 clean[key] = entry
         self.state_rules = clean
         if self.current_fight is not None:
@@ -1154,6 +1245,53 @@ class WakfuState:
                 self._apply_rule_to_state(st, reset_remaining=False)
         self.state_rules_version += 1
         self.version += 1
+
+    def _check_state_alert(
+        self, fight: FightStats, st: ActiveState, bootstrap: bool = False
+    ) -> None:
+        """Fire custom alert when a watched state hits its configured level or remaining-turn threshold."""
+        rule = self.state_rules.get(st.name.lower())
+        if not isinstance(rule, dict):
+            return
+        al_lvl = int(rule.get("alert_level", 0) or 0)
+        al_rem = int(rule.get("alert_remaining", 0) or 0)
+        al_flash = bool(rule.get("alert_flash", True))
+        fired_reason = ""
+        if al_lvl > 0 and st.level >= al_lvl and st.level > st._alerted_level:
+            st._alerted_level = st.level
+            fired_reason = "level"
+        elif (
+            al_rem > 0
+            and st.duration_mode == "turns"
+            and st.remaining_turns is not None
+            and 0 < st.remaining_turns <= al_rem
+            and st._alerted_rem != st.remaining_turns
+        ):
+            st._alerted_rem = st.remaining_turns
+            fired_reason = "remaining"
+        if not fired_reason:
+            return
+        note_tag = (
+            f"{st.name} (Niv. {st.level})"
+            if fired_reason == "level"
+            else f"{st.name} ({st.remaining_turns}t)"
+        )
+        cur_t = fight.current_turn
+        if cur_t is not None and note_tag not in cur_t.notable_states:
+            cur_t.notable_states.append(note_tag)
+        if bootstrap:
+            return
+        self.state_alert_seq += 1
+        self.last_state_alert = {
+            "seq": self.state_alert_seq,
+            "state": st.name,
+            "target": st.target,
+            "is_player": st.is_player,
+            "level": st.level,
+            "remaining_turns": st.remaining_turns,
+            "reason": fired_reason,
+            "flash": al_flash,
+        }
 
     def _record_state_expired(
         self,
@@ -1388,34 +1526,74 @@ class WakfuState:
         return [self._active_profile]
 
     def level_up_eta(
-        self, now_wall: float, recent_xp_hint: int = 0
+        self,
+        now_wall: float,
+        recent_xp_hint: int = 0,
+        xp_source_hint: str = "",
     ) -> dict[str, Any]:
-        """Compute fights & minutes to next level from recent XP-bearing fights + live XP/h."""
+        """Compute fights & minutes to next level, separating normal combats from Dimensional Rifts."""
         ses = self.session
         xp_next = ses.xp_to_next_level
-        recent_xp = [f.xp for f in self.fight_history if f.xp > 0][-5:]
-        if self.current_fight is not None and self.current_fight.xp > 0:
-            recent_xp = (recent_xp + [self.current_fight.xp])[-5:]
-        if recent_xp:
-            avg_xp = sum(recent_xp) / len(recent_xp)
-        elif recent_xp_hint > 0:
-            avg_xp = float(recent_xp_hint)
-        elif ses.xp > 0:
-            avg_xp = ses.xp / max(1, ses.fights)
-        else:
-            avg_xp = 0.0
+
+        normal_fights = [f for f in self.fight_history if f.xp > 0 and not f.is_rift][-5:]
+        rift_fights = [f for f in self.fight_history if f.xp > 0 and f.is_rift][-3:]
+        cur = self.current_fight
+        if cur is not None and cur.xp > 0 and cur not in self.fight_history:
+            if cur.is_rift:
+                rift_fights = (rift_fights + [cur])[-3:]
+            else:
+                normal_fights = (normal_fights + [cur])[-5:]
+
+        def _bucket_stats(
+            bucket: list[FightStats], hint_xp: int = 0
+        ) -> tuple[float, int | None, int | None]:
+            if bucket:
+                avg_x = sum(f.xp for f in bucket) / len(bucket)
+                durs = [f.duration(now_wall if f.active else None) for f in bucket]
+                avg_dur_s = sum(d for d in durs if d > 0) / max(1, sum(1 for d in durs if d > 0))
+            elif hint_xp > 0:
+                avg_x = float(hint_xp)
+                avg_dur_s = (
+                    (ses.total_fight_duration / ses.fights)
+                    if (ses.total_fight_duration > 0 and ses.fights > 0)
+                    else 0.0
+                )
+            else:
+                avg_x = 0.0
+                avg_dur_s = 0.0
+            f_left: int | None = None
+            m_left: int | None = None
+            if xp_next is not None and xp_next > 0 and avg_x > 0:
+                f_left = max(1, int((xp_next + avg_x - 1) // avg_x))
+                if avg_dur_s > 0:
+                    m_left = max(1, int(round((f_left * avg_dur_s) / 60.0)))
+            return (avg_x, f_left, m_left)
+
+        src = (xp_source_hint or ses.last_xp_source or "").strip().lower()
+        normal_hint = recent_xp_hint if (recent_xp_hint > 0 and src not in ("rift", "quest")) else 0
+        rift_hint = recent_xp_hint if (recent_xp_hint > 0 and src == "rift") else 0
+        normal_avg, normal_left, normal_mins = _bucket_stats(normal_fights, hint_xp=normal_hint)
+        rift_avg, rifts_left, rift_mins = _bucket_stats(rift_fights, hint_xp=rift_hint)
+
+        # Fallback to legacy session avg only when no per-fight history exists and source wasn't quest/rift
+        if normal_avg <= 0 and rift_avg <= 0 and src != "quest" and ses.xp > 0 and ses.fights > 0:
+            normal_avg = ses.xp / max(1, ses.fights)
+            if xp_next is not None and xp_next > 0:
+                normal_left = max(1, int((xp_next + normal_avg - 1) // normal_avg))
+                if ses.total_fight_duration > 0:
+                    normal_mins = max(
+                        1, int(round((normal_left * (ses.total_fight_duration / ses.fights)) / 60.0))
+                    )
 
         xph = ses.xp_per_hour(now_wall)
-        fights_left: int | None = None
-        mins_left: int | None = None
-        if xp_next is not None and xp_next > 0:
-            if avg_xp > 0:
-                fights_left = max(1, int((xp_next + avg_xp - 1) // avg_xp))
-            if xph > 0:
-                mins_left = max(1, int(round((xp_next / xph) * 60.0)))
-            elif fights_left is not None and ses.total_fight_duration > 0 and ses.fights > 0:
-                avg_dur_s = ses.total_fight_duration / ses.fights
-                mins_left = max(1, int(round((fights_left * avg_dur_s) / 60.0)))
+        if normal_left is not None and normal_mins is None and xph > 0 and not rift_fights:
+            normal_mins = max(1, int(round((xp_next / xph) * 60.0)))  # type: ignore[operator]
+
+        use_rift = (src == "rift" and rift_avg > 0) or (normal_avg <= 0 and rift_avg > 0)
+        mode = "rift" if use_rift else "normal"
+        avg_xp = rift_avg if use_rift else normal_avg
+        fights_left = rifts_left if use_rift else normal_left
+        mins_left = rift_mins if use_rift else normal_mins
 
         progress_pct = 0
         if xp_next is not None and xp_next > 0 and ses.xp_this_level > 0:
@@ -1430,6 +1608,14 @@ class WakfuState:
             "mins_left": mins_left,
             "xph": xph,
             "progress_pct": progress_pct,
+            "mode": mode,
+            "last_xp_source": src,
+            "normal_avg_xp": int(round(normal_avg)),
+            "normal_fights_left": normal_left,
+            "normal_mins_left": normal_mins,
+            "rift_avg_xp": int(round(rift_avg)),
+            "rifts_left": rifts_left,
+            "rift_mins_left": rift_mins,
         }
 
     def ranking_history_summary(self, only_groups: bool = False) -> dict[str, Any]:
@@ -1612,6 +1798,17 @@ class WakfuState:
                 self._active_profile.name = name
                 prof = self._active_profile
                 self.characters.setdefault(name, prof)
+                if self.player_breed is None:
+                    b_raw = entry.get("breed_id")
+                    restored_breed = int(b_raw) if isinstance(b_raw, int) else None
+                    if restored_breed is None:
+                        for pf in reversed(parsed_fights):
+                            if name in pf.ally_breeds:
+                                restored_breed = int(pf.ally_breeds[name])
+                                break
+                    if restored_breed is not None:
+                        self.player_breed = restored_breed
+                        self._active_profile.breed_id = restored_breed
             else:
                 prof = self.characters.get(name)
                 if prof is None:
@@ -1736,6 +1933,61 @@ class WakfuState:
                     for d_nm, d_qty in f.drops_by_item.items():
                         cur["drops"][d_nm] = cur["drops"].get(d_nm, 0) + int(d_qty)
         return sorted(entries.values(), key=lambda e: (-e["fights"], e["name"].lower()))
+
+    def zone_profitability_summary(
+        self,
+        scope: str = "character",
+        item_prices: dict[str, int] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Group fight history by zone/encounter and compute XP/h, Kamas/h, Drops/h, and est. drop value/h."""
+        groups: dict[str, dict[str, Any]] = {}
+        seen_ids: set[tuple[str, int, str]] = set()
+        for prof in self._history_profiles(scope):
+            for f in prof.fight_history:
+                sig = (prof.name, f.number, f.recorded_at or f.start_clock)
+                if sig in seen_ids:
+                    continue
+                seen_ids.add(sig)
+                p_name, p_bid = f.primary_enemy()
+                label = p_name or f.enemy_summary() or "Combate"
+                key = label.lower()
+                g = groups.get(key)
+                if g is None:
+                    g = {
+                        "label": label,
+                        "breed_id": p_bid,
+                        "fights": 0,
+                        "wins": 0,
+                        "duration_s": 0.0,
+                        "xp": 0,
+                        "kamas": 0,
+                        "drops": 0,
+                        "est_drops_kamas": 0,
+                    }
+                    groups[key] = g
+                if g["breed_id"] is None and p_bid is not None:
+                    g["breed_id"] = p_bid
+                g["fights"] += 1
+                if not f.player_ko:
+                    g["wins"] += 1
+                g["duration_s"] += max(1.0, float(f.duration()))
+                g["xp"] += int(f.xp)
+                g["kamas"] += int(f.kamas)
+                g["drops"] += int(f.drops_count)
+                if item_prices:
+                    g["est_drops_kamas"] += estimate_drops_value(f.drops_by_item, item_prices)
+        out: list[dict[str, Any]] = []
+        for g in groups.values():
+            hrs = max(g["duration_s"] / 3600.0, 1.0 / 3600.0)
+            tot_k = g["kamas"] + g["est_drops_kamas"]
+            g["xp_per_hour"] = g["xp"] / hrs
+            g["kamas_per_hour"] = tot_k / hrs
+            g["drops_per_hour"] = g["drops"] / hrs
+            out.append(g)
+        return sorted(
+            out,
+            key=lambda r: (-r["kamas_per_hour"], -r["xp_per_hour"], -r["fights"], r["label"].lower()),
+        )
 
     def _is_player(self, name: str, fight: FightStats | None = None) -> bool:
         if fight is not None and fight.players:
@@ -1879,9 +2131,11 @@ class WakfuState:
         self._active_profile.last_fight = fight
         self.current_fight = None
 
+        final_kos: list[str] = []
         if not suppress_events and not fight.player_ko and fight.remaining_initial_enemies:
-            missing = len(fight.remaining_initial_enemies)
-            for ename in fight.remaining_initial_enemies:
+            final_kos = list(fight.remaining_initial_enemies)
+            missing = len(final_kos)
+            for ename in final_kos:
                 fight.enemy_ko_counts[ename] = fight.enemy_ko_counts.get(ename, 0) + 1
             fight.kills += missing
             fight.remaining_initial_enemies.clear()
@@ -1929,6 +2183,7 @@ class WakfuState:
                 enemy=primary_enemy or "",
                 mvp_name=mvp_name,
                 mvp_damage=mvp_damage,
+                final_kos=final_kos,
             )
 
         self.version += 1
@@ -1977,15 +2232,25 @@ class WakfuState:
             self.version += 1
             return
 
-        if not bootstrap and "Expected exception" in line and "User :" in line:
-            m_err = _USER_ERR_RE.search(line)
-            if m_err and (self.awaiting_character or self.player_name is None):
+        if not bootstrap and (
+            ("Expected exception" in line and "User :" in line)
+            or ("[DEATH]" in line and "pour le joueur" in line)
+        ):
+            m_err = _USER_ERR_RE.search(line) or _DEATH_PLAYER_RE.search(line)
+            if m_err:
                 uname, ubreed = m_err.groups()
-                self.switch_character(
-                    uname,
-                    breed_id=_BREED_NAME_TO_ID.get(ubreed),
-                    keep_active_fight=bool(self.current_fight),
-                )
+                uname = uname.strip()
+                bid_new = _BREED_NAME_TO_ID.get(ubreed)
+                if self.awaiting_character or self.player_name is None:
+                    self.switch_character(
+                        uname,
+                        breed_id=bid_new,
+                        keep_active_fight=bool(self.current_fight),
+                    )
+                elif self.player_name == uname and self.player_breed is None and bid_new is not None:
+                    self.player_breed = bid_new
+                    self._active_profile.breed_id = bid_new
+                    self.version += 1
             return
 
         if "on quitte le monde " in line:
@@ -2021,7 +2286,8 @@ class WakfuState:
         if "[_FL_]" in line:
             m = _FL_RE.search(line)
             if m:
-                fid, name, breed, uid, is_ai = m.groups()
+                fid, name, breed, uid, is_ai, raw_obs = m.groups()
+                obs_id = int(raw_obs) if raw_obs is not None else None
                 if not self.in_fight or self.current_fight is None:
                     self.current_fight = self._new_fight(ts, parse_clock(line))
                     self.in_fight = True
@@ -2068,6 +2334,29 @@ class WakfuState:
                             fight.initial_enemy_uids.add(uid)
                             fight.initial_enemy_names.append(name)
                             fight.remaining_initial_enemies.append(name)
+                        elif (
+                            not fight.placement_phase
+                            and (obs_id is None or obs_id >= 1)
+                            and name.strip().lower() not in fight._pending_summon_owner
+                        ):
+                            # Dimensional Rift waves spawn 2-6 AI enemies simultaneously after placement
+                            if (
+                                fight._mid_spawn_cluster_ts is not None
+                                and ts is not None
+                                and 0.0 <= ((ts - fight._mid_spawn_cluster_ts) % 86400) <= 2.5
+                            ):
+                                fight._mid_spawn_cluster_n += 1
+                            else:
+                                fight._mid_spawn_cluster_ts = ts
+                                fight._mid_spawn_cluster_n = 1
+                                fight._mid_spawn_cluster_counted = False
+                            if fight._mid_spawn_cluster_n >= 2 and not fight._mid_spawn_cluster_counted:
+                                fight._mid_spawn_cluster_counted = True
+                                fight.rift_waves = (
+                                    (fight.rift_waves + 1) if fight.rift_waves > 0 else 2
+                                )
+                            if fight._mid_spawn_cluster_n >= 3 or fight.rift_waves >= 3:
+                                fight.is_rift = True
                 if fight.placement_phase and fight.enemies:
                     p_enemy, _ = fight.primary_enemy()
                     self._emit_combat_event(
@@ -2281,6 +2570,12 @@ class WakfuState:
             if self.current_fight is not None:
                 self.current_fight.xp += xp_amt
                 self.current_fight.level_ups += lvls
+                xp_source = "rift" if self.current_fight.is_rift else "normal"
+                rift_waves = int(self.current_fight.rift_waves) if self.current_fight.is_rift else 0
+            else:
+                xp_source = "quest"
+                rift_waves = 0
+            self.session.last_xp_source = xp_source
             if not bootstrap and not self.awaiting_character and xp_amt > 0:
                 new_rem = int(self.session.xp_to_next_level or 0)
                 new_this_lvl = int(self.session.xp_this_level or 0)
@@ -2301,6 +2596,8 @@ class WakfuState:
                     "xp_to_next": new_rem,
                     "prev_pct": max(0.0, min(1.0, prev_pct)),
                     "new_pct": max(0.0, min(1.0, new_pct)),
+                    "source": xp_source,
+                    "rift_waves": rift_waves,
                     "wall": time.monotonic(),
                 }
             if lvls > 0:
@@ -2318,7 +2615,8 @@ class WakfuState:
                     or (fight.last_caster or "").strip()
                 )
                 fight.last_turn_actor = actor or None
-                if actor and self._is_local_player(actor, fight):
+                is_local_turn = bool(actor and self._is_local_player(actor, fight))
+                if is_local_turn:
                     fight.local_turn_ends += 1
                 fight.turn_actor = None
                 fight.last_spell = None
@@ -2333,6 +2631,7 @@ class WakfuState:
                     "turn_end",
                     bootstrap=bootstrap,
                     turn=closed_turn.number,
+                    is_local=is_local_turn,
                     damage=closed_turn.damage_dealt,
                     healing=closed_turn.healing,
                     armor=closed_turn.armor,
@@ -2346,6 +2645,8 @@ class WakfuState:
                         st.remaining_turns -= 1
                         if st.remaining_turns <= 0:
                             expired_keys.append(key)
+                        else:
+                            self._check_state_alert(fight, st, bootstrap=bootstrap)
                 for key in expired_keys:
                     st = fight.active_states.pop(key)
                     self._record_state_expired(
@@ -2365,6 +2666,8 @@ class WakfuState:
             if is_ally_summoner and low_sum in _ROGUE_BOMB_NAMES:
                 fight.ally_summons.add(low_sum)
                 fight.ally_summon_owners[low_sum] = summoner
+            if self._is_local_player(summoner, fight):
+                self._emit_combat_event("player_summon", bootstrap=bootstrap, name=summoned)
             return False
 
         m_cast = _SPELL_CAST_RE.match(msg)
@@ -2403,6 +2706,9 @@ class WakfuState:
                     t_sp.uses += 1
                     s_sp.uses += 1
                     turn.cast_list.append(TurnCast(spell=spell, is_crit=is_crit))
+                    self._emit_combat_event(
+                        "player_spell", bootstrap=bootstrap, name=spell, is_crit=is_crit
+                    )
                     if is_crit:
                         fight.crits += 1
                         turn.crits += 1
@@ -2418,6 +2724,9 @@ class WakfuState:
             fight.mark_combat_started(ts)
             turn = fight.current_turn
             target, sign, raw_amt, tail = m_pdv.groups()
+            if (not fight.is_rift) and "stasis" in tail.lower() and _RIFT_EFFECT_RE.search(tail):
+                fight.is_rift = True
+                fight.rift_waves = max(1, fight.rift_waves)
             if self._is_ally_summon(target, fight):
                 return False
             amount = _parse_int(raw_amt)
@@ -2546,6 +2855,10 @@ class WakfuState:
                         pm_a.hits += 1
                         pm_a.by_element[elem_key] = pm_a.by_element.get(elem_key, 0) + amount
                         sp_nm = fight.last_spell or (proc_tags[-1] if proc_tags else "Ataque")
+                        t_act = fight.enemy_damage_by_actor.setdefault(target, {})
+                        t_act[pm_a.name] = t_act.get(pm_a.name, 0) + amount
+                        t_sp = fight.enemy_damage_by_spell.setdefault(target, {})
+                        t_sp[sp_nm] = t_sp.get(sp_nm, 0) + amount
                         if amount > pm_a.best_hit[0]:
                             pm_a.best_hit = (amount, sp_nm)
                         self.session.party_damage[pm_a.name] = (
@@ -2601,6 +2914,10 @@ class WakfuState:
                         spell_label = "Efecto/DoT"
 
                     local_name = self.player_name or next(iter(fight.players), "Jugador")
+                    t_act = fight.enemy_damage_by_actor.setdefault(target, {})
+                    t_act[local_name] = t_act.get(local_name, 0) + amount
+                    t_sp = fight.enemy_damage_by_spell.setdefault(target, {})
+                    t_sp[spell_label] = t_sp.get(spell_label, 0) + amount
                     pm_l = self._ensure_party_member(
                         fight,
                         local_name,
@@ -2882,6 +3199,16 @@ class WakfuState:
                 st.applied_turn = fight.turns
                 st.last_clock = parse_clock(line)
             self._apply_rule_to_state(st, reset_remaining=True)
+            self._check_state_alert(fight, st, bootstrap=bootstrap)
+            if self._is_local_player(target, fight):
+                self._emit_combat_event(
+                    "player_state",
+                    bootstrap=bootstrap,
+                    name=sname,
+                    level=lvl,
+                    delta=0,
+                    is_aura=False,
+                )
             return True
 
         m_delta = _STATE_DELTA_RE.match(msg)
@@ -2909,6 +3236,16 @@ class WakfuState:
                 )
                 fight.active_states[key] = st
                 self._apply_rule_to_state(st, reset_remaining=True)
+                self._check_state_alert(fight, st, bootstrap=bootstrap)
+                if self._is_local_player(target, fight) and delta > 0:
+                    self._emit_combat_event(
+                        "player_state",
+                        bootstrap=bootstrap,
+                        name=sname,
+                        level=st.level,
+                        delta=delta,
+                        is_aura=False,
+                    )
             else:
                 new_lvl = st.level + delta
                 if new_lvl <= 0:
@@ -2921,6 +3258,16 @@ class WakfuState:
                     st.applied_turn = fight.turns
                     st.last_clock = parse_clock(line)
                     self._apply_rule_to_state(st, reset_remaining=True)
+                    self._check_state_alert(fight, st, bootstrap=bootstrap)
+                    if self._is_local_player(target, fight) and delta > 0:
+                        self._emit_combat_event(
+                            "player_state",
+                            bootstrap=bootstrap,
+                            name=sname,
+                            level=st.level,
+                            delta=delta,
+                            is_aura=False,
+                        )
             return True
 
         m_aura = _AURA_RE.match(msg)
@@ -2952,6 +3299,17 @@ class WakfuState:
                 st.applied_turn = fight.turns
                 st.last_clock = parse_clock(line)
             self._apply_rule_to_state(st, reset_remaining=True)
+            if self._is_local_player(target, fight):
+                if "belaura" in sname.lower() or "bellaura" in sname.lower():
+                    self._note_turn_actor(fight, target, authoritative=True)
+                self._emit_combat_event(
+                    "player_state",
+                    bootstrap=bootstrap,
+                    name=sname,
+                    level=st.level,
+                    delta=0,
+                    is_aura=True,
+                )
             return True
 
         m_res = _AP_MP_WP_RE.match(msg)
@@ -2975,6 +3333,17 @@ class WakfuState:
                         fight.mp_gained += val
                     elif res_k == "PW":
                         fight.wp_gained += val
+                    for tag_p in _PAREN_RE.findall(msg):
+                        low_p = tag_p.lower()
+                        if any(k in low_p for k in ("belaura", "bellaura", "dracón", "dracon")):
+                            self._emit_combat_event(
+                                "player_state",
+                                bootstrap=bootstrap,
+                                name=tag_p.strip(),
+                                level=val,
+                                delta=0,
+                                is_aura=False,
+                            )
                 else:
                     amt = abs(val)
                     if res_k == "PA":
@@ -3033,6 +3402,9 @@ class WakfuState:
             self.current_fight.drops_by_item[item] = (
                 self.current_fight.drops_by_item.get(item, 0) + qty
             )
+            if (not self.current_fight.is_rift) and _RIFT_ITEM_RE.search(item):
+                self.current_fight.is_rift = True
+                self.current_fight.rift_waves = max(1, self.current_fight.rift_waves)
 
     def _handle_game_info(self, msg: str, clock: str = "") -> bool:
         m_kamas = _KAMAS_RE.match(msg)
@@ -3201,6 +3573,14 @@ def fight_to_dict(fight: FightStats) -> dict[str, Any]:
         "enemy_ko_counts": dict(fight.enemy_ko_counts),
         "enemy_damage_taken": dict(fight.enemy_damage_taken),
         "enemy_damage_dealt": dict(fight.enemy_damage_dealt),
+        "enemy_damage_by_actor": {
+            str(e): {str(a): int(v) for a, v in m.items()}
+            for e, m in fight.enemy_damage_by_actor.items()
+        },
+        "enemy_damage_by_spell": {
+            str(e): {str(s): int(v) for s, v in m.items()}
+            for e, m in fight.enemy_damage_by_spell.items()
+        },
         "initial_enemy_names": list(fight.initial_enemy_names),
         "turns": fight.turns,
         "turn_history": [
@@ -3218,6 +3598,7 @@ def fight_to_dict(fight: FightStats) -> dict[str, Any]:
                 "by_element": dict(t.by_element),
                 "deaths": list(t.deaths),
                 "failed_challenges": list(t.failed_challenges),
+                "notable_states": list(t.notable_states),
                 "spells": {sn: _spell_to_dict(sp) for sn, sp in t.spells.items()},
                 "cast_list": [
                     {
@@ -3252,6 +3633,8 @@ def fight_to_dict(fight: FightStats) -> dict[str, Any]:
         "last_hits_taken": [list(item) for item in fight.last_hits_taken],
         "xp": fight.xp,
         "level_ups": fight.level_ups,
+        "is_rift": bool(fight.is_rift),
+        "rift_waves": int(fight.rift_waves),
         "kamas": fight.kamas,
         "challenges_won": fight.challenges_won,
         "challenges_total": fight.challenges_total,
@@ -3346,6 +3729,7 @@ def fight_from_dict(data: dict[str, Any]) -> FightStats:
                 },
                 deaths=[str(x) for x in (td.get("deaths") or []) if x],
                 failed_challenges=[str(x) for x in (td.get("failed_challenges") or []) if x],
+                notable_states=[str(x) for x in (td.get("notable_states") or []) if x],
             )
         )
 
@@ -3392,6 +3776,16 @@ def fight_from_dict(data: dict[str, Any]) -> FightStats:
         enemy_ko_counts={str(k): int(v) for k, v in (data.get("enemy_ko_counts") or {}).items()},
         enemy_damage_taken={str(k): int(v) for k, v in (data.get("enemy_damage_taken") or {}).items()},
         enemy_damage_dealt={str(k): int(v) for k, v in (data.get("enemy_damage_dealt") or {}).items()},
+        enemy_damage_by_actor={
+            str(e): {str(a): int(v) for a, v in (m or {}).items()}
+            for e, m in (data.get("enemy_damage_by_actor") or {}).items()
+            if isinstance(m, dict)
+        },
+        enemy_damage_by_spell={
+            str(e): {str(s): int(v) for s, v in (m or {}).items()}
+            for e, m in (data.get("enemy_damage_by_spell") or {}).items()
+            if isinstance(m, dict)
+        },
         initial_enemy_names=[str(x) for x in (data.get("initial_enemy_names") or [])],
         turns=max(1, int(data.get("turns", len(turns) or 1) or 1)),
         turn_history=turns,
@@ -3431,6 +3825,8 @@ def fight_from_dict(data: dict[str, Any]) -> FightStats:
         ],
         xp=int(data.get("xp", 0) or 0),
         level_ups=int(data.get("level_ups", 0) or 0),
+        is_rift=bool(data.get("is_rift", False)),
+        rift_waves=int(data.get("rift_waves", 0) or 0),
         kamas=int(data.get("kamas", 0) or 0),
         challenges_won=int(data.get("challenges_won", 0) or 0),
         challenges_total=int(data.get("challenges_total", 0) or 0),
@@ -3776,6 +4172,28 @@ class LogTailer:
             m = _GFX_RE.search(line)
             if m and state._record_gfx(int(m.group(1))):
                 state.version += 1
+        elif (
+            ("Expected exception" in line and "User :" in line)
+            or ("[DEATH]" in line and "pour le joueur" in line)
+        ):
+            m_id = _USER_ERR_RE.search(line) or _DEATH_PLAYER_RE.search(line)
+            if m_id:
+                uname, ubreed = m_id.groups()
+                uname = uname.strip()
+                new_breed = _BREED_NAME_TO_ID.get(ubreed)
+                if new_breed is not None and (
+                    state.player_name is None
+                    or state.awaiting_character
+                    or (state.player_name == uname and state.player_breed is None)
+                ):
+                    state.player_name = uname
+                    state.player_breed = new_breed
+                    state._active_profile.name = uname
+                    state._active_profile.breed_id = new_breed
+                    state._sync_active_profile_fields()
+                    state.characters[uname] = state._active_profile
+                    state.awaiting_character = False
+                    state.version += 1
         elif (state.player_name is None or state.awaiting_character) and (
             combat_msg := _split_tagged_msg(line, _COMBAT_TAGS)
         ) is not None:
@@ -3818,3 +4236,73 @@ class LogTailer:
         for line in lines:
             state.feed_line(line)
         return len(lines)
+
+
+def estimate_drops_value(
+    drops_by_item: dict[str, int] | None,
+    item_prices: dict[str, int] | None,
+) -> int:
+    """Estimate total kamas value of drops using user-configured per-item manual unit prices."""
+    if not drops_by_item or not item_prices:
+        return 0
+    norm = {str(k).strip().lower(): max(0, int(v)) for k, v in item_prices.items() if str(k).strip()}
+    total = 0
+    for nm, qty in drops_by_item.items():
+        unit = norm.get(str(nm).strip().lower(), 0)
+        if unit > 0 and int(qty) > 0:
+            total += unit * int(qty)
+    return total
+
+
+def format_discord_party_summary(
+    fight: FightStats,
+    *,
+    local_name: str = "",
+    hide_name: bool = False,
+    item_prices: dict[str, int] | None = None,
+) -> str:
+    """Format a Discord-ready Markdown group summary with DPS/heal/armor podium, challenges, and drops."""
+    def _mask(nm: str, is_local: bool = False) -> str:
+        if hide_name and (is_local or (local_name and nm == local_name)):
+            return "Jugador"
+        return nm
+
+    dur_s = max(0.0, float(fight.duration()))
+    mins, secs = divmod(int(round(dur_s)), 60)
+    dur_txt = f"{mins}m {secs:02d}s" if mins else f"{secs}s"
+    status = "💀 Derrota" if fight.player_ko else "🏆 Victoria"
+    enemies = fight.enemy_summary() or "Combate"
+    lines = [
+        f"**KrosmoLens · {status} — {enemies}**",
+        f"⏱️ `{dur_txt}` · 🔄 `{fight.turns} turnos` · 🎯 Retos: `{fight.challenges_won}/{fight.challenges_total}`",
+    ]
+    ranked = fight.party_ranking()
+    medals = ("🥇", "🥈", "🥉")
+    if ranked:
+        tot_party_dmg = max(1, sum(m.damage_dealt for m in ranked))
+        lines.append("**⚔️ Podio DPS**")
+        for idx, m in enumerate(ranked[:3]):
+            pct = int(round((m.damage_dealt * 100.0) / tot_party_dmg))
+            lines.append(
+                f"{medals[idx]} **{_mask(m.name, m.is_local_player)}** — `{m.damage_dealt:,}` ({pct}%)"
+            )
+        healers = sorted((m for m in ranked if m.healing_done > 0), key=lambda m: -m.healing_done)[:2]
+        if healers:
+            h_txt = " · ".join(f"{_mask(m.name, m.is_local_player)}: `{m.healing_done:,}`" for m in healers)
+            lines.append(f"💚 **Curas:** {h_txt}")
+        armors = sorted((m for m in ranked if m.armor > 0), key=lambda m: -m.armor)[:2]
+        if armors:
+            a_txt = " · ".join(f"{_mask(m.name, m.is_local_player)}: `{m.armor:,}`" for m in armors)
+            lines.append(f"🛡️ **Armadura:** {a_txt}")
+    else:
+        lines.append(f"⚔️ **Daño:** `{fight.damage_dealt:,}` · 💚 **Curas:** `{fight.healing:,}` · 🛡️ **Armadura:** `{fight.armor:,}`")
+
+    if fight.drops_by_item:
+        top_drops = sorted(fight.drops_by_item.items(), key=lambda kv: (-kv[1], kv[0].lower()))[:5]
+        d_txt = ", ".join(f"{qty}x {nm}" for nm, qty in top_drops)
+        est_v = estimate_drops_value(fight.drops_by_item, item_prices)
+        val_tail = f" (~`{est_v:,}` k)" if est_v > 0 else ""
+        lines.append(f"🎒 **Drops:** {d_txt}{val_tail}")
+    if fight.kamas:
+        lines.append(f"💰 **Kamas:** `{fight.kamas:+,}`")
+    return "\n".join(lines)

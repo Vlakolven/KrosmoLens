@@ -975,10 +975,7 @@ def _make_changelog_view(raw_md: str, max_height: int = 210) -> QTextBrowser:
         "QTextBrowser { background: rgba(14, 19, 30, 238); color: #dce3ee; "
         "border: 1px solid #4d4126; border-radius: 5px; padding: 8px 10px; "
         "selection-background-color: #6b582c; selection-color: #fff8e2; }"
-        "QScrollBar:vertical { background: #121722; width: 7px; border-radius: 3px; }"
-        "QScrollBar::handle:vertical { background: #6b5930; border-radius: 3px; min-height: 22px; }"
-        "QScrollBar::handle:vertical:hover { background: #f6dc7e; }"
-        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+        + _SCROLLBAR_QSS
     )
     view.setHtml(_format_changelog_html(raw_md))
     return view
@@ -1138,6 +1135,33 @@ class UpdateAvailableDialog(WakfuDialog):
         self.accept()
 
 
+def _resolve_whats_new_banner_path(version_tag: str, lang: str | None = None) -> Path | None:
+    """Locate bundled localized release banner image (skins/releases/whats_new_vX.Y.Z_<lang>.png)."""
+    raw = str(version_tag or "").strip()
+    if not raw:
+        return None
+    tag = raw if raw.lower().startswith("v") else f"v{raw}"
+    lc = str(lang or get_language() or "es").strip().lower()[:2]
+    lang_order: list[str] = []
+    for code in (lc, "es", "en"):
+        if code and code not in lang_order:
+            lang_order.append(code)
+    roots: list[Path] = []
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        roots.append(Path(meipass))
+    roots.append(Path(__file__).resolve().parent)
+    for root in roots:
+        rel_dir = root / "skins" / "releases"
+        if not rel_dir.is_dir():
+            continue
+        for code in lang_order:
+            cand = rel_dir / f"whats_new_{tag}_{code}.png"
+            if cand.is_file():
+                return cand
+    return None
+
+
 class WhatsNewDialog(WakfuDialog):
     """Themed post-update changelog dialog shown once after KrosmoLens updates to a new version."""
 
@@ -1159,7 +1183,21 @@ class WhatsNewDialog(WakfuDialog):
         tag = str(version_tag or "").strip()
         if tag and not tag.lower().startswith("v"):
             tag = f"v{tag}"
-        self.setFixedWidth(500)
+
+        banner_path = _resolve_whats_new_banner_path(tag)
+        banner_pm = QPixmap(str(banner_path)) if banner_path is not None else QPixmap()
+        has_banner = not banner_pm.isNull()
+        self.banner_path: Path | None = banner_path if has_banner else None
+        self.banner_label: QLabel | None = None
+
+        if has_banner:
+            scr = QApplication.primaryScreen()
+            avail_w = scr.availableGeometry().width() if scr is not None else 1280
+            dlg_w = min(840, max(540, avail_w - 80))
+            self.setFixedWidth(dlg_w)
+        else:
+            dlg_w = 500
+            self.setFixedWidth(dlg_w)
 
         hero = QFrame()
         hero.setStyleSheet(
@@ -1199,7 +1237,21 @@ class WhatsNewDialog(WakfuDialog):
         hl.addLayout(text_col, 1)
         self.body_layout.addWidget(hero)
 
-        self.body_layout.addWidget(_make_changelog_view(release_notes, max_height=270))
+        if has_banner:
+            banner_lbl = QLabel()
+            banner_lbl.setAlignment(Qt.AlignCenter)
+            banner_lbl.setStyleSheet(
+                "QLabel { background: #0a0e17; border: 1px solid #6b582e; border-radius: 7px; padding: 2px; }"
+            )
+            scaled = banner_pm.scaledToWidth(max(460, dlg_w - 42), Qt.SmoothTransformation)
+            banner_lbl.setPixmap(scaled)
+            banner_lbl.setFixedSize(scaled.width() + 6, scaled.height() + 6)
+            self.banner_label = banner_lbl
+            self.body_layout.addWidget(banner_lbl, 0, Qt.AlignHCenter)
+            if str(release_notes or "").strip():
+                self.body_layout.addWidget(_make_changelog_view(release_notes, max_height=135))
+        else:
+            self.body_layout.addWidget(_make_changelog_view(release_notes, max_height=270))
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)

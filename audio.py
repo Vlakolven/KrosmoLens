@@ -10,6 +10,7 @@ import math
 import struct
 import tempfile
 import wave
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "launch_mode": "overlay",
     "dashboard_notes": "",
     "narrator_voice_enabled": True,
+    "narrator_voice_lang": "",
     "narrator_voice_fx": "arena",
     "narrator_popup_enabled": True,
     "narrator_only_self": False,
@@ -76,12 +78,19 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "delta_overlay_side": "top",  # "left" | "right" | "top"
     "delta_overlay_pos": {},
     "screen_flash_enabled": True,
+    "class_vfx_enabled": True,
     "xp_banner_enabled": True,
+    "timeline_overlay_enabled": True,
+    "timeline_overlay_pos": {},
+    "monster_cdn_portraits": True,
     "farm_goal": {},
     "friend_watchlist": [],
     "active_build_tag": "",
     "theorycraft_calc": {},
     "builder_builds": {},
+    "item_prices": {},
+    "activity_profiles": {},
+    "active_activity_profile": "",
 }
 
 _VALID_PILL_CHANNELS = frozenset({"states", "farm", "alerts", "turns"})
@@ -107,6 +116,14 @@ def load_config(path: Path) -> dict[str, Any]:
     if not isinstance(raw_pm, list) or any(k not in _VALID_PILL_CHANNELS for k in raw_pm):
         # Migrate legacy generic stat pill keys cleanly to the 3 purposeful channels
         cfg["pills_metrics"] = list(DEFAULT_CONFIG["pills_metrics"])
+    vlang = str(cfg.get("narrator_voice_lang", "") or "").strip().lower()
+    if vlang in ("spanish", "es"):
+        cfg["narrator_voice_lang"] = "es"
+    elif vlang in ("english", "en"):
+        cfg["narrator_voice_lang"] = "en"
+    else:
+        ui_lang = str(cfg.get("language", "en") or "en").strip().lower()
+        cfg["narrator_voice_lang"] = "es" if ui_lang == "es" else "en"
     return cfg
 
 
@@ -215,3 +232,59 @@ def ensure_defaults(base_dir: Path) -> tuple[Path, dict[str, Any]]:
         save_config(cfg_path, cfg)
         return cfg_path, cfg
     return cfg_path, load_config(cfg_path)
+
+
+_BACKUP_ALLOWED_FILES = ("config.json", "history.json")
+
+
+def export_backup_zip(base_dir: Path, out_zip: Path) -> list[str]:
+    """Bundle config.json and history.json into a portable .zip backup archive."""
+    base_dir = Path(base_dir)
+    out_zip = Path(out_zip)
+    out_zip.parent.mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
+    tmp = out_zip.with_suffix(out_zip.suffix + ".tmp")
+    with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for fname in _BACKUP_ALLOWED_FILES:
+            src = base_dir / fname
+            if src.is_file():
+                zf.write(src, arcname=fname)
+                written.append(fname)
+    if not written:
+        tmp.unlink(missing_ok=True)
+        raise FileNotFoundError("No config.json or history.json found to back up")
+    tmp.replace(out_zip)
+    return written
+
+
+def import_backup_zip(zip_path: Path, base_dir: Path) -> list[str]:
+    """Validate and atomically restore config.json and/or history.json from a backup .zip."""
+    zip_path = Path(zip_path)
+    base_dir = Path(base_dir)
+    base_dir.mkdir(parents=True, exist_ok=True)
+    parsed: dict[str, dict[str, Any]] = {}
+    with zipfile.ZipFile(zip_path, "r") as zf:
+        for info in zf.infolist():
+            if info.is_dir():
+                continue
+            arc = info.filename.replace("\\", "/")
+            if "/" in arc or arc not in _BACKUP_ALLOWED_FILES:
+                continue
+            raw = zf.read(info)
+            data = json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict):
+                raise ValueError(f"Invalid JSON root in {arc}")
+            parsed[arc] = data
+    if not parsed:
+        raise ValueError("Archive does not contain a valid config.json or history.json")
+    restored: list[str] = []
+    for fname, data in parsed.items():
+        dest = base_dir / fname
+        if dest.is_file():
+            try:
+                dest.with_suffix(dest.suffix + ".pre_restore.bak").write_bytes(dest.read_bytes())
+            except OSError:
+                pass
+        save_config(dest, data)
+        restored.append(fname)
+    return restored

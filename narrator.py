@@ -295,10 +295,10 @@ _TEMPLATES_I18N: dict[str, dict[str, str]] = {
 }
 
 _MULTIKILL_LABELS: dict[str, dict[int, str]] = {
-    "es": {2: "DOBLE BAJA", 3: "TRIPLE BAJA", 4: "CUÁDRUPLE BAJA"},
-    "en": {2: "DOUBLE KILL", 3: "TRIPLE KILL", 4: "QUADRA KILL"},
-    "fr": {2: "DOUBLE K.O.", 3: "TRIPLE K.O.", 4: "QUADRUPLE K.O."},
-    "pt": {2: "ABATE DUPLO", 3: "ABATE TRIPLO", 4: "ABATE QUÁDRUPLO"},
+    "es": {2: "DOBLE BAJA", 3: "TRIPLE BAJA", 4: "CUÁDRUPLE BAJA", 5: "QUÍNTUPLE BAJA"},
+    "en": {2: "DOUBLE KILL", 3: "TRIPLE KILL", 4: "QUADRA KILL", 5: "PENTA KILL"},
+    "fr": {2: "DOUBLE K.O.", 3: "TRIPLE K.O.", 4: "QUADRUPLE K.O.", 5: "QUINTUPLE K.O."},
+    "pt": {2: "ABATE DUPLO", 3: "ABATE TRIPLO", 4: "ABATE QUÁDRUPLO", 5: "ABATE QUÍNTUPLO"},
 }
 
 
@@ -332,10 +332,33 @@ def _fmt_time(sec: float) -> str:
     return f"{m}:{s:02d}"
 
 
+VOICE_LANG_FOLDERS: dict[str, str] = {
+    "es": "spanish",
+    "en": "english",
+}
+VOICE_LANG_ORDER: tuple[str, ...] = ("es", "en")
+
+
+def normalize_voice_lang(lang: str | None) -> str:
+    """Normalize a narrator voice language code/folder to 'es' or 'en'."""
+    low = str(lang or "").strip().lower()
+    if low in ("es", "spanish", "es-es", "es-la"):
+        return "es"
+    if low in ("en", "english", "en-us", "en-gb"):
+        return "en"
+    return "es" if get_language() == "es" else "en"
+
+
+def has_voice_pack_for(lang: str | None) -> bool:
+    """Return True when KrosmoLens ships a dedicated narrator voice pack for `lang`."""
+    low = str(lang or "").strip().lower()
+    return low in ("es", "spanish", "en", "english")
+
+
 def ensure_voice_folders(base_dir: Path) -> Path:
     """Create the voices/ folder hierarchy cleanly and return voices root path."""
     root = Path(base_dir) / "voices"
-    for sub in ("events", "elements", "spells", "mobs"):
+    for sub in ("spanish", "english", "events", "elements", "spells", "mobs"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     return root
 
@@ -548,9 +571,15 @@ class NarratorEngine:
     COALESCE_PLACEMENT_S: float = 0.35
     MULTIKILL_WINDOW_S: float = 15.0
 
-    def __init__(self, base_dir: Path, rng: random.Random | None = None) -> None:
+    def __init__(
+        self,
+        base_dir: Path,
+        rng: random.Random | None = None,
+        voice_lang: str | None = None,
+    ) -> None:
         self.base_dir = Path(base_dir)
         self._rng = rng or random.Random()
+        self.voice_lang: str = normalize_voice_lang(voice_lang)
         self.last_event_seq: int = 0
         self.last_beat: NarrationBeat | None = None
 
@@ -574,6 +603,11 @@ class NarratorEngine:
         self._pending_hit: dict[str, Any] | None = None
         self._pending_ko: dict[str, Any] | None = None
         self._name_mask: tuple[str, str] | None = None
+
+    def set_voice_lang(self, lang: str | None) -> str:
+        """Select active narrator voice pack ('es' -> voices/spanish, 'en' -> voices/english)."""
+        self.voice_lang = normalize_voice_lang(lang)
+        return self.voice_lang
 
     def reset_fight_memory(self) -> None:
         """Clear per-fight milestone records and transient coalescing buffers."""
@@ -607,46 +641,87 @@ class NarratorEngine:
         spell: str = "",
         enemy: str = "",
         element: str = "",
+        count: int | None = None,
+        voice_lang: str | None = None,
     ) -> Path | None:
-        """Resolve local Option-A WAV clip: spell > mob > element > event category."""
+        """Resolve local Option-A WAV clip: spell > mob > element > exact multikill tier > language folder > events fallback."""
         vroots = _voice_roots(self.base_dir)
+        vlang = normalize_voice_lang(voice_lang if voice_lang is not None else self.voice_lang)
+        lang_folder = VOICE_LANG_FOLDERS.get(vlang, "spanish")
+        # Priority: selected language folder (voices/spanish or voices/english) -> legacy voices/events/
+        event_dirs = (lang_folder, "events")
 
-        def _find(subdir: str, key: str) -> Path | None:
-            for vroot in vroots:
-                sdir = vroot / subdir
-                if not sdir.is_dir():
-                    continue
-                matches = [
-                    p
-                    for p in sdir.glob("*.wav")
-                    if p.stem.lower() == key or p.stem.lower().startswith(f"{key}_")
-                ]
-                if matches:
-                    return self._pick_wav_from(f"{subdir}:{key}", matches)
+        def _find_exact(subdirs: tuple[str, ...], stem: str) -> Path | None:
+            low = stem.lower()
+            for subdir in subdirs:
+                names = (f"{low}_{subdir}.wav", f"{low}.wav") if subdir in ("spanish", "english") else (f"{low}.wav",)
+                for vroot in vroots:
+                    sdir = vroot / subdir
+                    if not sdir.is_dir():
+                        continue
+                    for fname in names:
+                        cand = sdir / fname
+                        if cand.is_file():
+                            return cand
+            return None
+
+        def _find(subdirs: tuple[str, ...], key: str) -> Path | None:
+            for subdir in subdirs:
+                for vroot in vroots:
+                    sdir = vroot / subdir
+                    if not sdir.is_dir():
+                        continue
+                    matches = [
+                        p
+                        for p in sdir.glob("*.wav")
+                        if p.stem.lower() == key or p.stem.lower().startswith(f"{key}_")
+                    ]
+                    if matches:
+                        return self._pick_wav_from(f"{subdir}:{key}", matches)
             return None
 
         if spell and category in {"best_crit", "best_hit"}:
             slug = slugify_voice_key(spell)
             if slug:
-                hit = _find("spells", slug)
+                hit = _find(("spells",), slug)
                 if hit is not None:
                     return hit
 
         if enemy and category in {"placement", "first_blood", "multikill"}:
             slug = slugify_voice_key(enemy)
             if slug:
-                hit = _find("mobs", slug)
+                hit = _find(("mobs",), slug)
                 if hit is not None:
                     return hit
 
         base_elem = element.split(" (", 1)[0].strip() if element else ""
         elem_cat = _ELEM_CATEGORY_MAP.get(base_elem, "")
         if elem_cat and category in {"best_crit", "best_hit"}:
-            hit = _find("elements", elem_cat)
+            hit = _find(("elements",), elem_cat)
             if hit is not None:
                 return hit
 
-        return _find("events", category)
+        # Dedicated multikill clips by exact kill count: 3->02, 4->03, 5->04 (01 generic fallback)
+        if category == "multikill" and count is not None:
+            tier_stems: tuple[str, ...]
+            if count == 3:
+                tier_stems = ("multikill_02", "multikill_01")
+            elif count == 4:
+                tier_stems = ("multikill_03", "multikill_01")
+            elif count == 5:
+                tier_stems = ("multikill_04", "multikill_01")
+            else:
+                tier_stems = ("multikill_01", "multikill_04")
+            for stem in tier_stems:
+                exact = _find_exact(event_dirs, stem)
+                if exact is not None:
+                    return exact
+
+        return _find(event_dirs, category)
+
+    def resolve_kill_voice(self, is_boss: bool = False, voice_lang: str | None = None) -> Path | None:
+        """Resolve bosskill clip for bosses or alternating enemykill_01/02 clips for normal single kills."""
+        return self.resolve_voice_clip("bosskill" if is_boss else "enemykill", voice_lang=voice_lang)
 
     def _can_emit(self, category: str, now_wall: float) -> bool:
         prio = _PRIORITY.get(category, 1)
@@ -671,6 +746,7 @@ class NarratorEngine:
         spell: str = "",
         enemy: str = "",
         element: str = "",
+        voice_count: int | None = None,
     ) -> NarrationBeat | None:
         if not self._can_emit(category, now_wall):
             return None
@@ -727,7 +803,7 @@ class NarratorEngine:
         subtitle_html = build_rich_subtitle_html(tpl, safe_vars, accent, element=element)
 
         wav_path = self.resolve_voice_clip(
-            category, spell=spell, enemy=enemy, element=element
+            category, spell=spell, enemy=enemy, element=element, count=voice_count
         )
         prio = _PRIORITY.get(category, 1)
         self._last_any_wall = now_wall
@@ -882,7 +958,8 @@ class NarratorEngine:
         had_first_blood = bool(buf.get("is_first_blood", False))
 
         if streak_total >= 3:
-            self._recent_kill_walls.clear()
+            if streak_total >= 5:
+                self._recent_kill_walls.clear()
             lang = get_language()
             tkey = "multikill" if killer else "multikill_no_actor"
             return self._build_beat(
@@ -898,6 +975,7 @@ class NarratorEngine:
                 template_key=tkey,
                 detail_chip=f"{streak_total}x K.O. · T{turn}",
                 enemy=targets[0],
+                voice_count=streak_total,
             )
         if had_first_blood:
             tkey = "first_blood" if killer else "first_blood_no_actor"

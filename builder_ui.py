@@ -715,12 +715,8 @@ class _ItemPickerDialog(WakfuDialog):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        scroll.setStyleSheet(
-            "QScrollArea { background: transparent; border: none; }"
-            "QScrollBar:vertical { background: #11151b; width: 8px; border-radius: 4px; }"
-            "QScrollBar::handle:vertical { background: #3c4350; border-radius: 4px; min-height: 24px; }"
-            "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }"
-        )
+        from ui_common import _SCROLLBAR_QSS
+        scroll.setStyleSheet(_SCROLLBAR_QSS)
         self._cards_host = QWidget()
         self._cards_lay = QVBoxLayout(self._cards_host)
         self._cards_lay.setContentsMargins(2, 2, 4, 2)
