@@ -352,30 +352,49 @@ def _normalize_wakfu_contents(candidate: Path | None) -> Path | None:
     return None
 
 
+def _scan_json_for_wakfu_paths(node: Any, out: list[Path]) -> None:
+    stack: list[Any] = [node]
+    while stack:
+        cur = stack.pop()
+        if isinstance(cur, dict):
+            stack.extend(cur.values())
+        elif isinstance(cur, list):
+            stack.extend(cur)
+        elif isinstance(cur, str) and "wakfu" in cur.lower() and (":\\" in cur or cur.startswith("/")):
+            out.append(Path(cur))
+
+
 def _zaap_candidate_dirs() -> list[Path]:
-    """Read Ankama Launcher (Zaap) local settings read-only to discover custom Wakfu install folders."""
+    """Read Ankama Launcher (Zaap 1 `zaap` / Launcher 2 `zaap2`) settings read-only to discover custom Wakfu install folders."""
     out: list[Path] = []
     appdata = os.environ.get("APPDATA", "")
     if not appdata:
         return out
-    zaap_dir = Path(appdata) / "zaap"
-    for rel in ("settings", "repositories/production/wakfu/main/release.json"):
-        cfg_file = zaap_dir / rel
-        if not cfg_file.is_file():
+    for launcher in ("zaap2", "zaap"):
+        base = Path(appdata) / launcher
+        if not base.is_dir():
             continue
+        cfg_files: list[Path] = [base / "settings", base / "games.json"]
         try:
-            raw = json.loads(cfg_file.read_text(encoding="utf-8", errors="ignore"))
-        except Exception:
-            continue
-        stack: list[Any] = [raw]
-        while stack:
-            node = stack.pop()
-            if isinstance(node, dict):
-                stack.extend(node.values())
-            elif isinstance(node, list):
-                stack.extend(node)
-            elif isinstance(node, str) and "wakfu" in node.lower() and (":\\" in node or node.startswith("/")):
-                out.append(Path(node))
+            cfg_files.extend(sorted(base.glob("repositories/**/release.json")))
+        except OSError:
+            pass
+        for cfg_file in cfg_files:
+            if not cfg_file.is_file():
+                continue
+            try:
+                raw = json.loads(cfg_file.read_text(encoding="utf-8", errors="ignore"))
+            except Exception:
+                continue
+            _scan_json_for_wakfu_paths(raw, out)
+            # Launcher 2 keeps per-game install folders in games.json -> gameReleases
+            releases = raw.get("gameReleases") if isinstance(raw, dict) else None
+            if isinstance(releases, dict):
+                for key, info in releases.items():
+                    if "wakfu" in str(key).lower() and isinstance(info, dict):
+                        loc = info.get("installLocation")
+                        if isinstance(loc, str) and loc.strip():
+                            out.append(Path(loc.strip()))
     return out
 
 

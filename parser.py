@@ -355,9 +355,43 @@ def _normalize_element_tag(tag: str) -> str:
     return _ELEM_NORM_MAP.get(head, tag.split(" - ")[0].strip().capitalize())
 
 
+def wakfu_log_candidates() -> list[Path]:
+    """Return possible Wakfu wakfu.log paths (Ankama Launcher 2 `zaap2` first, then legacy `zaap`)."""
+    out: list[Path] = []
+    appdata = os.environ.get("APPDATA", "")
+    if appdata:
+        zaap2 = Path(appdata) / "zaap2"
+        if zaap2.is_dir():
+            try:
+                found = sorted(zaap2.glob("repositories/production/wakfu/**/wakfu.log"))
+            except OSError:
+                found = []
+            out.extend(found)
+            rel_logs = [
+                "repositories/production/wakfu/main/windows/logs/logs/wakfu.log",
+                "repositories/production/wakfu/windows/main/logs/logs/wakfu.log",
+            ]
+            out.extend(zaap2.joinpath(*rel.split("/")) for rel in rel_logs)
+    out.append(Path(os.path.expandvars(r"%APPDATA%\zaap\gamesLogs\wakfu\logs\wakfu.log")))
+    return out
+
+
 def default_log_path() -> Path:
-    """Return the default Ankama Zaap Wakfu log file path on Windows."""
-    return Path(os.path.expandvars(r"%APPDATA%\zaap\gamesLogs\wakfu\logs\wakfu.log"))
+    """Return the freshest existing Wakfu log candidate, else the preferred path for the installed launcher."""
+    cands = wakfu_log_candidates()
+    best: Path | None = None
+    best_mtime = -1.0
+    for c in cands:
+        try:
+            if c.is_file():
+                mt = c.stat().st_mtime
+                if mt > best_mtime:
+                    best, best_mtime = c, mt
+        except OSError:
+            continue
+    if best is not None:
+        return best
+    return cands[0]
 
 
 def parse_timestamp(line: str) -> float | None:
@@ -2048,14 +2082,23 @@ class WakfuState:
         if not log_path:
             return 0
         try:
-            pref_dir = Path(log_path).resolve().parent.parent / "preferences"
-            if not pref_dir.is_dir():
-                return 0
+            base = Path(log_path).resolve()
+            pref_dirs = [
+                base.parent.parent / "preferences",
+                base.parent.parent.parent / "preferences",
+                base.parent / "preferences",
+            ]
+            seen: set[str] = set()
             added = 0
-            for fp in pref_dir.glob("characterPreferences-*.properties"):
-                m = _CHAR_PREF_RE.search(fp.name)
-                if m and self.register_owned_character(m.group(1)):
-                    added += 1
+            for pref_dir in pref_dirs:
+                key = str(pref_dir).lower()
+                if key in seen or not pref_dir.is_dir():
+                    continue
+                seen.add(key)
+                for fp in pref_dir.glob("characterPreferences-*.properties"):
+                    m = _CHAR_PREF_RE.search(fp.name)
+                    if m and self.register_owned_character(m.group(1)):
+                        added += 1
             return added
         except Exception:
             return 0

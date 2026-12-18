@@ -178,7 +178,7 @@ from parser import (
 )
 
 
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 GITHUB_RELEASES_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases/latest"
 GITHUB_RELEASES_LIST_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases?per_page=20"
 GITHUB_RELEASE_TAG_API_URL = "https://api.github.com/repos/Vlakolven/KrosmoLens/releases/tags/v{version}"
